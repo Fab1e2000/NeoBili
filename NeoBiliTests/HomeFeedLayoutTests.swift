@@ -22,17 +22,27 @@ final class HomeFeedLayoutTests: XCTestCase {
     }
 
     func testFailedRefreshKeepsContentAndRetriesRecommendationFirstBatch() async {
+        var accountReads = 0
         var requested: [Int] = []
-        let model = HomeViewModel(fetchRecommendations: { request in
+        let model = HomeViewModel(currentAccount: {
+            accountReads += 1
+            return .init(hasAppCredential: false)
+        }, fetchRecommendations: { request in
             let index = request.pageIndex
             requested.append(index)
             if requested.count == 2 { throw URLError(.notConnectedToInternet) }
-            return RecommendationBatch(videos: [self.video(requested.count)], nextRequest: request.next(appCursor: request.pageIndex + 1))
+            return RecommendationBatch(videos: [self.video(requested.count)], nextRequest: nil)
         })
         await model.loadInitial()
         await model.refresh()
         XCTAssertEqual(model.videos.map(\.aid), [1])
-        XCTAssertNotNil(model.errorMessage)
+        let refreshError = model.errorMessage
+        XCTAssertNotNil(refreshError)
+        await model.loadMoreIfNeeded(current: model.videos[0])
+        await model.loadReplacementPage()
+        XCTAssertEqual(accountReads, 2, "Without a cursor, pagination should not start loading")
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(model.errorMessage, refreshError)
         await model.refresh()
         XCTAssertEqual(requested, [0, 0, 0])
         XCTAssertNil(model.errorMessage)

@@ -377,9 +377,10 @@ final class HomeViewModel {
     /// 网络任务由 ViewModel 自己持有，不再依附某一张正在滚动的卡片。
     /// 因此 SwiftUI 回收卡片或结束下拉动画时，请求不会被意外取消。
     private func startLoad(reason: LoadReason, replacingActiveLoad: Bool) async {
-        // 淡出动画结束前，旧卡片仍可能触发分页回调。新批次尚未提交时
-        // 不能把它的下一页追加到旧列表，否则刷新边界与游标都会错位。
-        if reason == .loadMore, pendingRefresh != nil { return }
+        // 旧卡片仍可能触发分页。等新批次提交，并且还有下一页时，才改变加载和错误状态。
+        if reason == .loadMore {
+            guard pendingRefresh == nil, nextRequest != nil else { return }
+        }
         if let activeLoadTask {
             guard replacingActiveLoad else {
                 await activeLoadTask.value

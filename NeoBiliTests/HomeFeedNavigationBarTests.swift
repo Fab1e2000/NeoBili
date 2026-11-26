@@ -14,12 +14,22 @@ final class HomeFeedNavigationBarTests: XCTestCase {
                                  pic: "", desc: "", duration: 60, pubdate: 0,
                                  owner: VideoOwner(mid: 1, name: "Test", face: ""),
                                  stat: VideoStat(view: 0, danmaku: 0, like: 0, favorite: 0, coin: 0, share: 0, reply: 0))
-        @MainActor final class Fixture { var fails = true }
+        @MainActor final class Fixture {
+            var fails = true
+            var refreshRequests = 0
+        }
         let fixture = Fixture()
-        let model = HomeViewModel(fetchRecommendations: { request in
-            if request.isRefresh, fixture.fails { throw URLError(.notConnectedToInternet) }
-            return .init(videos: [video], nextRequest: nil)
-        })
+        let session = UUID()
+        let model = HomeViewModel(
+            currentAccount: { .init(hasAppCredential: false) },
+            currentSessionID: { session },
+            fetchRecommendations: { request in
+                if request.isRefresh {
+                    fixture.refreshRequests += 1
+                    if fixture.fails { throw URLError(.notConnectedToInternet) }
+                }
+                return .init(videos: [video], nextRequest: nil)
+            })
         let host = UIHostingController(rootView: HomeView(viewModel: model)
             .environment(AccountStore(monitorNetwork: false))
             .environment(NowPlayingStore())
@@ -31,24 +41,50 @@ final class HomeFeedNavigationBarTests: XCTestCase {
             window.rootViewController = nil
             previousWindow?.makeKey()
         }
+        try await TestWindowTransition.wait(for: host)
         func collection(in view: UIView) -> UICollectionView? {
             if let list = view as? UICollectionView { return list }
             return view.subviews.lazy.compactMap { collection(in: $0) }.first
         }
-        try await Task.sleep(for: .milliseconds(350))
+        func waitFor(_ message: String, until condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !condition(), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            _ = try XCTUnwrap(condition() ? true : nil,
+                              "\(message). Requests: \(fixture.refreshRequests), loading: \(model.isLoading), error: \(String(describing: model.errorMessage))")
+        }
+        try await waitFor("Initial feed should render before reselecting the tab") {
+            guard let list = collection(in: host.view) else { return false }
+            return window.isKeyWindow && list.window === window && host.transitionCoordinator == nil
+                && !model.isLoading && model.videos.map(\.bvid) == [video.bvid]
+                && list.verticalScrollIndicatorInsets.top > 0
+                && list.numberOfSections > 0 && list.numberOfItems(inSection: 0) > 0
+        }
         let list = try XCTUnwrap(collection(in: host.view))
         let originalTop = list.contentInset.top
-        XCTAssertEqual(model.videos.map(\.bvid), [video.bvid])
 
-        NotificationCenter.default.post(name: .mainTabReselected, object: MainTab.home)
-        try await Task.sleep(for: .milliseconds(450))
+        func reselectAtTop() {
+            list.setContentOffset(CGPoint(x: list.contentOffset.x, y: -list.adjustedContentInset.top), animated: false)
+            NotificationCenter.default.post(name: .mainTabReselected, object: MainTab.home)
+        }
+        reselectAtTop()
+        try await waitFor("Reselecting at the top should finish the failed refresh") {
+            fixture.refreshRequests == 1 && !model.isLoading && model.errorMessage != nil
+        }
         XCTAssertEqual(model.errorMessage, String(localized: "当前没有网络连接。"))
         XCTAssertEqual(model.videos.map(\.bvid), [video.bvid])
+        try await waitFor("The error banner should reserve space above retained cards") {
+            list.contentInset.top > originalTop + 44
+        }
         XCTAssertGreaterThan(list.contentInset.top, originalTop + 44)
 
         fixture.fails = false
-        NotificationCenter.default.post(name: .mainTabReselected, object: MainTab.home)
-        try await Task.sleep(for: .milliseconds(500))
+        reselectAtTop()
+        try await waitFor("A second reselect should complete and restore the initial inset") {
+            fixture.refreshRequests == 2 && !model.isLoading && model.errorMessage == nil
+                && abs(list.contentInset.top - originalTop) <= 1
+        }
         XCTAssertNil(model.errorMessage)
         XCTAssertEqual(list.contentInset.top, originalTop, accuracy: 1)
     }
