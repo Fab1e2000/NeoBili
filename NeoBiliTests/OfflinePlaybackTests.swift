@@ -73,6 +73,42 @@ final class OfflinePlaybackTests: XCTestCase {
         XCTAssertNotNil(store.detailViewModel)
     }
 
+    func testMiniPlayerCastExitResumesMatchingOfflineMediaWithoutClosingIt() async throws {
+        let defaults = defaults()
+        defaults.set(true, forKey: PlaybackWindowSettings.storageKey)
+        let store = NowPlayingStore(defaults: defaults, dependencies: .isolated(defaults: defaults))
+        defer { store.close() }
+        let descriptor = Self.descriptor()
+        try await store.openOffline(descriptor.entry.id, service: OfflineCacheService(playback: { _ in descriptor }), from: "test")
+        let player = try XCTUnwrap(store.player)
+        store.miniPlayerSourceDidLayout(request: try XCTUnwrap(store.pendingPresentationID))
+        store.dismissVideoPage()
+        store.finishDismissal()
+        XCTAssertTrue(store.isMiniPlayerPresented)
+        XCTAssertFalse(store.isExpanded)
+        let endpoint = URL(string: "http://192.168.1.9/av")!
+        let device = CastDevice(id: "receiver", name: "TV", location: endpoint, avTransportControlURL: endpoint)
+        let castSession = CastSessionModel(service: CastService(
+            startCastingOperation: { _, _ in },
+            stopOperation: { _ in },
+            stopServerOperation: {}
+        ), pollInterval: .seconds(60), recentDefaults: nil)
+        let media = CastMediaRequest(
+            id: player.castMediaID, title: descriptor.entry.video.title, kind: .offlineVideo,
+            startPosition: 3, duration: 6,
+            source: .localFile(url: descriptor.videoURLs[0], mimeType: "video/mp4")
+        )
+
+        let started = await castSession.startCasting(device: device, media: media)
+        XCTAssertTrue(started)
+        await store.exitCasting(in: castSession)
+
+        XCTAssertFalse(castSession.isCastModeActive)
+        XCTAssertTrue(store.isMiniPlayerPresented)
+        XCTAssertTrue(store.player === player)
+        XCTAssertEqual(player.currentTime, 3)
+    }
+
     func testSubtitleLanguageAndSeekBoundaries() {
         let track = OfflineSubtitleTrack(id: "en", language: "en", title: "English", cues: [
             .init(from: 0, to: 1, content: "First"), .init(from: 2, to: 4, content: "Second")])

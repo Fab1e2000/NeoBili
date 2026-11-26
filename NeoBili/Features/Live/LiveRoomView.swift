@@ -23,6 +23,7 @@ struct LiveRoomView: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var keepsControlsForMenu = false
     @State private var isCastPickerPresented = false
+    @State private var manualCastTarget: CastSessionModel.HandoffTarget?
     @State private var castSelectedQuality: Int?
     @State private var danmaku = LiveDanmakuModel()
     @Environment(\.scenePhase) private var scenePhase
@@ -47,7 +48,7 @@ struct LiveRoomView: View {
     }
 
     private var shareURL: URL { URL(string: "https://live.bilibili.com/\(player.room.roomID)")! }
-    private var castMediaID: String { "live:\(player.danmakuRoomID)" }
+    private var castMediaID: String { player.castMediaID }
     private var isCastingCurrentLive: Bool { castSession?.isCasting(mediaID: castMediaID) == true }
     private var canControlPlayback: Bool {
         player.hasRenderedFirstFrame && player.errorMessage == nil && !player.isOffline
@@ -105,15 +106,17 @@ struct LiveRoomView: View {
                 player.pause()
             }
         }
+        .task(id: "\(castMediaID)-\(manualCastTarget?.id.uuidString ?? "")") {
+            guard let target = manualCastTarget else { return }
+            if target.mediaID == castMediaID { await startCasting(to: target) }
+            if manualCastTarget?.id == target.id { manualCastTarget = nil }
+        }
         // 投屏模式下进入新的直播间，待直播流就绪后自动切换到当前投屏设备。
         .task(id: "\(castMediaID)-\(player.preferredCastCandidate()?.id ?? "")-\(castSession?.activeDevice?.id ?? "")") {
-            guard let castSession,
-                  castSession.isCastModeActive,
-                  let device = castSession.activeDevice,
-                  castSession.activeMedia?.id != castMediaID,
+            guard let target = castSession?.handoffTarget(for: castMediaID),
                   player.preferredCastCandidate() != nil else { return }
             player.pause()
-            startCasting(to: device)
+            await startCasting(to: target)
         }
         .onChange(of: voiceOverEnabled) { scheduleHide(afterInteraction: false) }
         .onChange(of: player.displayAspectRatio) { if isFullScreen { applyFullScreenOrientation() } }
@@ -130,7 +133,7 @@ struct LiveRoomView: View {
                 CastDevicePickerSheet(
                     castSession: castSession,
                     mediaTitle: player.room.title,
-                    onSelectDevice: startCasting(to:)
+                    onSelectDevice: { manualCastTarget = castSession.selectedTarget(for: castMediaID, device: $0) }
                 )
             }
         }
@@ -398,8 +401,9 @@ struct LiveRoomView: View {
         }
     }
 
-    private func startCasting(to device: CastDevice) {
-        guard let castSession else { return }
+    private func startCasting(to target: CastSessionModel.HandoffTarget) async {
+        guard let castSession, target.mediaID == castMediaID, !Task.isCancelled else { return }
+        let device = target.device
         guard let candidate = player.preferredCastCandidate() else {
             feedback.show(String(localized: "当前直播地址暂不可投屏"))
             return
@@ -419,24 +423,22 @@ struct LiveRoomView: View {
             kind: .live,
             source: .remoteHTTP(url: candidate.url, headers: headers, mimeType: mimeType)
         )
-        Task {
-            let started = await castSession.startCasting(device: device, media: request)
-            if started {
-                castSelectedQuality = candidate.quality
-                player.pause()
-                feedback.show(String(localized: "已投屏到 \(device.name)"))
-            } else if case .error(let message) = castSession.phase {
-                feedback.show(message)
-            }
+        let started = await castSession.startHandoff(to: target, media: request)
+        guard !Task.isCancelled else { return }
+        if started {
+            castSelectedQuality = candidate.quality
+            player.pause()
+            feedback.show(String(localized: "已投屏到 \(device.name)"))
+        } else if castSession.isCasting(mediaID: target.mediaID),
+                  castSession.activeDevice?.id == device.id,
+                  case .error(let message) = castSession.phase {
+            feedback.show(message)
         }
     }
 
     private func exitCasting() {
         guard let castSession else { return }
-        Task {
-            _ = await castSession.stopCasting()
-            player.play()
-        }
+        Task { await player.resumeAfterCasting(in: castSession) }
     }
 
 }

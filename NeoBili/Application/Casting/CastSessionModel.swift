@@ -17,6 +17,18 @@ final class CastSessionModel {
         case error(String)
     }
 
+    struct HandoffTarget: Identifiable {
+        let id: UUID
+        let device: CastDevice
+        let mediaID: String
+        fileprivate let sessionToken: UUID
+    }
+
+    enum LocalResume: Equatable {
+        case onDemand(TimeInterval?)
+        case live
+    }
+
     private let service: CastService
     private let pollInterval: Duration
     private let recentDefaults: UserDefaults?
@@ -43,7 +55,10 @@ final class CastSessionModel {
     private var baseTimeOffset: TimeInterval = 0
     private var discoverTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var transportChange: Task<Void, Error>?
+    @ObservationIgnored private var transportDevice: CastDevice?
     private var sessionToken = UUID()
+    @ObservationIgnored private var handoffIntent: UUID?
     private var endedNotifiedToken: UUID?
 
     init(service: CastService = CastService(),
@@ -71,6 +86,26 @@ final class CastSessionModel {
 
     func isCasting(mediaID: String) -> Bool {
         activeMedia?.id == mediaID && phase != .idle
+    }
+
+    func handoffTarget(for mediaID: String) -> HandoffTarget? {
+        guard let activeDevice, isCastModeActive, !isCasting(mediaID: mediaID) else { return nil }
+        return selectedTarget(for: mediaID, device: activeDevice)
+    }
+
+    func selectedTarget(for mediaID: String, device: CastDevice) -> HandoffTarget {
+        let id = UUID()
+        handoffIntent = id
+        return HandoffTarget(id: id, device: device, mediaID: mediaID, sessionToken: sessionToken)
+    }
+
+    @discardableResult
+    func startHandoff(to target: HandoffTarget, media: CastMediaRequest) async -> Bool {
+        guard !Task.isCancelled,
+              handoffIntent == target.id,
+              sessionToken == target.sessionToken,
+              media.id == target.mediaID else { return false }
+        return await startCasting(device: target.device, media: media)
     }
 
     func discover(timeout: TimeInterval = 3.0) {
@@ -133,16 +168,18 @@ final class CastSessionModel {
         isSwitchingStream = false
 
         do {
-            try await service.startCasting(device: device, media: media)
+            try await startMedia(media, on: device, token: token)
             guard sessionToken == token else { return false }
             rememberRecentDevice(device)
             phase = .casting
             transportState = .playing
             isSwitchingStream = false
-            if device.renderingControlURL != nil {
-                volume = try? await service.volume(device: device)
-            }
             startPolling(token: token, device: device, media: media)
+            if device.renderingControlURL != nil {
+                let initialVolume = try? await service.volume(device: device)
+                guard sessionToken == token else { return false }
+                if volume == nil { volume = initialVolume }
+            }
             return true
         } catch {
             guard sessionToken == token else { return false }
@@ -158,7 +195,7 @@ final class CastSessionModel {
     /// 投屏期间热更新媒体源（如切换点播画质或直播清晰度）：保持当前投屏会话与进度上下文，失败不退出投屏模式。
     @discardableResult
     func hotUpdateMedia(_ media: CastMediaRequest) async -> Bool {
-        guard let device = activeDevice, isCastModeActive else { return false }
+        guard let device = activeDevice, isCasting(mediaID: media.id) else { return false }
         pollTask?.cancel()
         let token = UUID()
         sessionToken = token
@@ -166,7 +203,7 @@ final class CastSessionModel {
         controlError = nil
 
         do {
-            try await service.startCasting(device: device, media: media)
+            try await startMedia(media, on: device, token: token)
             guard sessionToken == token else { return false }
             activeMedia = media
             baseTimeOffset = media.source.usesServerSideTimeSeek ? media.startPosition : 0
@@ -190,17 +227,15 @@ final class CastSessionModel {
 
     func togglePlayPause() async {
         guard let device = activeDevice, phase == .casting else { return }
-        controlError = nil
-        do {
-            if transportState.isPlaying {
-                try await service.pause(device: device)
-                transportState = .paused
+        await controlTransport { token in
+            let shouldPause = self.transportState.isPlaying
+            if shouldPause {
+                try await self.service.pause(device: device)
             } else {
-                try await service.play(device: device)
-                transportState = .playing
+                try await self.service.play(device: device)
             }
-        } catch {
-            controlError = error.localizedDescription
+            guard self.sessionToken == token else { return }
+            self.transportState = shouldPause ? .paused : .playing
         }
     }
 
@@ -208,35 +243,46 @@ final class CastSessionModel {
         guard let device = activeDevice,
               let media = activeMedia,
               media.kind.supportsSeeking,
+              seconds.isFinite,
               phase == .casting else { return }
         let clamped = max(0, duration > 0 ? min(seconds, duration) : seconds)
         currentTime = clamped
-        controlError = nil
         if media.source.usesServerSideTimeSeek {
             _ = await hotUpdateMedia(media.withStartPosition(clamped))
             return
         }
-        do {
-            try await service.seek(device: device, to: clamped)
-        } catch {
-            controlError = error.localizedDescription
+        await controlTransport { _ in
+            try await self.service.seek(device: device, to: clamped)
         }
     }
 
     func adjustVolume(by delta: Int) async {
         guard let device = activeDevice, device.renderingControlURL != nil else { return }
-        controlError = nil
-        do {
+        await controlTransport { token in
             let current: Int
-            if let existing = volume {
+            if let existing = self.volume {
                 current = existing
             } else {
-                current = (try? await service.volume(device: device)) ?? 50
+                current = (try? await self.service.volume(device: device)) ?? 50
             }
+            guard self.sessionToken == token else { return }
             let target = max(0, min(100, current + delta))
-            try await service.setVolume(device: device, to: target)
-            volume = target
+            try await self.service.setVolume(device: device, to: target)
+            guard self.sessionToken == token else { return }
+            self.volume = target
+        }
+    }
+
+    private func controlTransport(_ operation: @escaping @MainActor (UUID) async throws -> Void) async {
+        let token = sessionToken
+        controlError = nil
+        do {
+            try await changeTransport {
+                guard self.sessionToken == token else { return }
+                try await operation(token)
+            }
         } catch {
+            guard sessionToken == token else { return }
             controlError = error.localizedDescription
         }
     }
@@ -244,8 +290,22 @@ final class CastSessionModel {
     @discardableResult
     func stopCasting() async -> TimeInterval {
         let resumeTime = currentTime
-        let previousDevice = activeDevice
-        sessionToken = UUID()
+        _ = await endCasting()
+        return resumeTime
+    }
+
+    func exitCasting(for mediaID: String) async -> LocalResume? {
+        guard let activeMedia, isCasting(mediaID: mediaID) else { return nil }
+        let resume: LocalResume = activeMedia.kind.supportsSeeking
+            ? .onDemand(phase == .casting ? currentTime : nil)
+            : .live
+        return await endCasting() ? resume : nil
+    }
+
+    private func endCasting() async -> Bool {
+        guard activeDevice != nil else { return false }
+        let token = UUID()
+        sessionToken = token
         pollTask?.cancel()
         pollTask = nil
         activeDevice = nil
@@ -258,11 +318,38 @@ final class CastSessionModel {
         controlError = nil
         isSwitchingStream = false
 
-        if let previousDevice {
-            try? await service.stop(device: previousDevice)
+        try? await changeTransport {
+            if let device = self.transportDevice {
+                try? await self.service.stop(device: device)
+                self.transportDevice = nil
+            }
+            await self.service.stopServer()
         }
-        await service.stopServer()
-        return resumeTime
+        return sessionToken == token
+    }
+
+    private func startMedia(_ media: CastMediaRequest, on device: CastDevice, token: UUID) async throws {
+        try await changeTransport {
+            guard self.sessionToken == token else { throw CancellationError() }
+            if let previousDevice = self.transportDevice, previousDevice.id != device.id {
+                try? await self.service.stop(device: previousDevice)
+                self.transportDevice = nil
+                guard self.sessionToken == token else { throw CancellationError() }
+            }
+            self.transportDevice = device
+            try await self.service.startCasting(device: device, media: media)
+        }
+    }
+
+    // 在主 actor 上按会话请求的顺序排队。拆除必须等前一次起播结束，后续起播也要等清理完成。
+    private func changeTransport(_ operation: @escaping @MainActor () async throws -> Void) async throws {
+        let previous = transportChange
+        let task = Task {
+            _ = await previous?.result
+            try await operation()
+        }
+        transportChange = task
+        try await task.value
     }
 
     func stopIfCasting(mediaID: String) async {
@@ -338,17 +425,37 @@ final class CastSessionModel {
                 if media.kind.supportsSeeking,
                    let info = try? await service.positionInfo(device: device) {
                     guard self.sessionToken == token else { break }
-                    if !self.isScrubbing {
-                        let resolved = media.source.usesServerSideTimeSeek
-                            ? (self.baseTimeOffset + info.position)
-                            : info.position
-                        self.currentTime = self.duration > 0 ? min(resolved, self.duration) : resolved
-                    }
                     if !media.source.usesServerSideTimeSeek, info.duration > 0 {
                         self.duration = info.duration
+                    }
+                    if !self.isScrubbing, let position = info.position {
+                        let resolved = media.source.usesServerSideTimeSeek
+                            ? (self.baseTimeOffset + position)
+                            : position
+                        guard resolved.isFinite else { continue }
+                        self.currentTime = self.duration > 0 ? min(resolved, self.duration) : resolved
                     }
                 }
             }
         }
+    }
+}
+
+extension PlayerViewModel {
+    var castMediaID: String { "\(isOffline ? "offline" : "video"):\(bvid):\(cid)" }
+
+    func resumeAfterCasting(in castSession: CastSessionModel) async {
+        guard case .onDemand(let position)? = await castSession.exitCasting(for: castMediaID) else { return }
+        if let position { await seek(to: position) }
+        if !castSession.isCastModeActive { play() }
+    }
+}
+
+extension LivePlayerModel {
+    var castMediaID: String { "live:\(danmakuRoomID)" }
+
+    func resumeAfterCasting(in castSession: CastSessionModel) async {
+        guard await castSession.exitCasting(for: castMediaID) == .live else { return }
+        play()
     }
 }

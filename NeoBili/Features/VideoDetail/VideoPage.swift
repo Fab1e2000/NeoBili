@@ -38,7 +38,7 @@ struct VideoPage: View {
     private var isPortraitVideo: Bool { VideoFullscreenOrientation.preferred(for: inlineAspectRatio) == .portrait }
     private var isCastingCurrentVideo: Bool {
         guard let player = store.player else { return false }
-        let mediaID = player.isOffline ? "offline:\(player.bvid):\(player.cid)" : "video:\(player.bvid):\(player.cid)"
+        let mediaID = player.castMediaID
         return castSession?.isCasting(mediaID: mediaID) == true
     }
 

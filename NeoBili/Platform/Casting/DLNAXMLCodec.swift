@@ -236,15 +236,15 @@ enum DLNAXMLCodec {
     static func parseTime(_ text: String) -> TimeInterval? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.uppercased() != "NOT_IMPLEMENTED" else { return nil }
-        let parts = trimmed.split(separator: ":")
+        let parts = trimmed.split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count == 3,
-              let h = Double(parts[0]),
-              let m = Double(parts[1]),
+              let h = Int(parts[0]), h >= 0,
+              let m = Int(parts[1]), (0..<60).contains(m),
               let s = Double(parts[2]),
-              h.isFinite, m.isFinite, s.isFinite else {
+              (0..<60).contains(s) else {
             return nil
         }
-        return max(0, h * 3600 + m * 60 + s)
+        return Double(h) * 3600 + Double(m) * 60 + s
     }
 
     static func parseSOAPValues(_ data: Data) -> [String: String] {
@@ -257,7 +257,7 @@ enum DLNAXMLCodec {
 
     static func parsePositionInfo(_ data: Data) -> CastPlaybackPosition {
         let values = parseSOAPValues(data)
-        let position = values["RelTime"].flatMap(parseTime) ?? 0
+        let position = values["RelTime"].flatMap(parseTime)
         let duration = values["TrackDuration"].flatMap(parseTime) ?? 0
         return CastPlaybackPosition(position: position, duration: duration)
     }

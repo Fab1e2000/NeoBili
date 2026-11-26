@@ -128,8 +128,7 @@ struct MiniPlayerBar: View {
 
     private func handleClose() {
         if isCastMode, let castSession {
-            Task { _ = await castSession.stopCasting() }
-            if store.hasMedia { store.close() }
+            Task { await store.exitCasting(in: castSession) }
         } else {
             store.close()
         }

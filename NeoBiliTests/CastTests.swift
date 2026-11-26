@@ -73,7 +73,7 @@ final class CastTests: XCTestCase {
         XCTAssertFalse(envelope.contains("Tom & Jerry <4K>"))
     }
 
-    func testSOAPResponseParsing() {
+    func testSOAPResponseParsing() throws {
         let positionXML = """
         <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
           <s:Body>
@@ -86,7 +86,7 @@ final class CastTests: XCTestCase {
         """
         let pos = DLNAXMLCodec.parsePositionInfo(Data(positionXML.utf8))
         XCTAssertEqual(pos.duration, 12 * 60 + 34, accuracy: 0.01)
-        XCTAssertEqual(pos.position, 3 * 60 + 21.5, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(pos.position), 3 * 60 + 21.5, accuracy: 0.01)
         XCTAssertEqual(DLNAXMLCodec.formatTime(3665), "01:01:05")
 
         let stateXML = """
@@ -102,6 +102,19 @@ final class CastTests: XCTestCase {
 
         let volumeXML = "<CurrentVolume>42</CurrentVolume>"
         XCTAssertEqual(DLNAXMLCodec.parseVolume(Data(volumeXML.utf8)), 42)
+    }
+
+    func testSOAPPositionDistinguishesUnavailableFromZero() {
+        for value in ["NOT_IMPLEMENTED", "", "00:00:NaN", "00:00:-1", "1e308:00:00", "00::00:00", "00:61:00"] {
+            let xml = "<Position><RelTime>\(value)</RelTime><TrackDuration>00:01:30</TrackDuration></Position>"
+            let info = DLNAXMLCodec.parsePositionInfo(Data(xml.utf8))
+            XCTAssertNil(info.position, value)
+            XCTAssertEqual(info.duration, 90)
+        }
+        let missingPosition = "<Position><TrackDuration>00:01:30</TrackDuration></Position>"
+        XCTAssertNil(DLNAXMLCodec.parsePositionInfo(Data(missingPosition.utf8)).position)
+        let zeroPosition = "<Position><RelTime>00:00:00</RelTime></Position>"
+        XCTAssertEqual(DLNAXMLCodec.parsePositionInfo(Data(zeroPosition.utf8)).position, 0)
     }
 
     // MARK: - LocalMediaProxyServer
@@ -352,7 +365,7 @@ final class CastTests: XCTestCase {
     }
 
     @MainActor
-    func testCastModePersistsAndSwitchesMediaOnSameDevice() async {
+    func testCastModePersistsAndSwitchesMediaOnSameDevice() async throws {
         let device = CastDevice(
             id: "kodi-mode",
             name: "Kodi",
@@ -385,16 +398,68 @@ final class CastTests: XCTestCase {
         XCTAssertTrue(model.isCastModeActive)
         XCTAssertTrue(model.isCasting(mediaID: "video:BV1:1"))
 
-        let switched = await model.startCasting(device: device, media: second)
+        XCTAssertNil(model.handoffTarget(for: first.id))
+        let supersededTarget = try XCTUnwrap(model.handoffTarget(for: second.id))
+        let target = try XCTUnwrap(model.handoffTarget(for: second.id))
+        XCTAssertEqual(target.device, device)
+        let superseded = await model.startHandoff(to: supersededTarget, media: second)
+        XCTAssertFalse(superseded)
+        let cancelled = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await model.startHandoff(to: target, media: second)
+        }.value
+        XCTAssertFalse(cancelled)
+        let mismatched = await model.startHandoff(to: target, media: first)
+        XCTAssertFalse(mismatched)
+        let switched = await model.startHandoff(to: target, media: second)
         XCTAssertTrue(switched)
         XCTAssertTrue(model.isCastModeActive)
         XCTAssertFalse(model.isCasting(mediaID: "video:BV1:1"))
         XCTAssertTrue(model.isCasting(mediaID: "live:1001"))
 
-        _ = await model.stopCasting()
+        let unrelatedExit = await model.exitCasting(for: first.id)
+        XCTAssertNil(unrelatedExit)
+        XCTAssertTrue(model.isCasting(mediaID: second.id))
+        let staleTarget = try XCTUnwrap(model.handoffTarget(for: first.id))
+        let liveExit = await model.exitCasting(for: second.id)
+        XCTAssertEqual(liveExit, .live)
+        let restarted = await model.startHandoff(to: staleTarget, media: first)
+        XCTAssertFalse(restarted)
         XCTAssertFalse(model.isCastModeActive)
         let calls = await recorder.calls
         XCTAssertEqual(calls, ["cast:kodi-mode:video:BV1:1", "cast:kodi-mode:live:1001", "stop", "stopServer"])
+    }
+
+    @MainActor
+    func testOnDemandCastExitPreservesProgressUnlessReceiverReportsZero() async {
+        let endpoint = URL(string: "http://192.168.1.9/av")!
+        let device = CastDevice(id: "receiver", name: "TV", location: endpoint, avTransportControlURL: endpoint)
+        let media = CastMediaRequest(
+            id: "offline:BV1:1", title: "Cached video", kind: .offlineVideo, startPosition: 45,
+            source: .localFile(url: URL(fileURLWithPath: "/test.mp4"), mimeType: "video/mp4")
+        )
+
+        for position: TimeInterval? in [nil, .infinity, 0] {
+            let polled = expectation(description: "The first position response has been applied")
+            let recorder = CastCallRecorder()
+            let model = CastSessionModel(service: CastService(
+                startCastingOperation: { _, _ in },
+                stopOperation: { _ in },
+                positionInfoOperation: { _ in
+                    await recorder.record("poll")
+                    if await recorder.calls.count == 2 { polled.fulfill() }
+                    return CastPlaybackPosition(position: position, duration: 90)
+                },
+                stopServerOperation: {}
+            ), pollInterval: .milliseconds(1), recentDefaults: nil)
+
+            let started = await model.startCasting(device: device, media: media)
+            XCTAssertTrue(started)
+            await fulfillment(of: [polled], timeout: 2)
+            XCTAssertEqual(model.duration, 90)
+            let exit = await model.exitCasting(for: media.id)
+            XCTAssertEqual(exit, .onDemand(position == 0 ? 0 : 45))
+        }
     }
 
     func testDASHRemuxCancellationInterruptsOpenBeforeUpstreamResponds() async throws {

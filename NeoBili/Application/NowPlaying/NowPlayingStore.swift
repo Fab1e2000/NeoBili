@@ -43,6 +43,16 @@ final class NowPlayingStore {
         else { requestPlayback() }
     }
 
+    func exitCasting(in castSession: CastSessionModel) async {
+        if let player, castSession.isCasting(mediaID: player.castMediaID) {
+            await player.resumeAfterCasting(in: castSession)
+        } else if let livePlayer, castSession.isCasting(mediaID: livePlayer.castMediaID) {
+            await livePlayer.resumeAfterCasting(in: castSession)
+        } else if castSession.isCastModeActive {
+            await castSession.stopCasting()
+        }
+    }
+
     func requestPlayback() {
         guard route != nil, !hasRequestedPlayback else { return }
         hasRequestedPlayback = true
@@ -562,8 +572,7 @@ final class NowPlayingStore {
 
     func handleCastPlaybackEnded(mediaID: String, castSession: CastSessionModel) {
         guard let player else { return }
-        let expectedID = player.isOffline ? "offline:\(player.bvid):\(player.cid)" : "video:\(player.bvid):\(player.cid)"
-        guard expectedID == mediaID else { return }
+        guard player.castMediaID == mediaID else { return }
         let action = resolveEndAction(sleepsAfterVideoEnd: player.sleepsAfterVideoEnd, player: player)
         applyEndAction(action, onSleep: { player.cancelSleepTimer() },
                        onLoop: { Task { await castSession.replayCurrentMedia() } })
