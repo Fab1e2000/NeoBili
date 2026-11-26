@@ -46,6 +46,57 @@ final class SearchViewModelTests: XCTestCase {
         XCTAssertEqual(model.pageNumber, 1)
     }
 
+    func testSearchPresentationReadsPersistedMinimumDurationWithoutWritingItBack() async throws {
+        let suite = "SearchViewModelTests.duration.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let duration = VideoDurationFilterSettings(defaults: defaults)
+        duration.minimumMinutes = 10
+
+        let reopenedDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let filtering = VideoFilterDependencies(
+            duration: VideoDurationFilterSettings(defaults: reopenedDefaults),
+            metadata: PortraitVideoStore(defaults: reopenedDefaults, metadataLoader: { _ in
+                XCTFail("Search results with known durations do not require metadata")
+                return .init(dimension: nil, durationSeconds: nil)
+            })
+        )
+        let savedPreferences = try XCTUnwrap(reopenedDefaults.persistentDomain(forName: suite)) as NSDictionary
+        XCTAssertEqual(filtering.duration.minimumMinutes, 10)
+
+        let samples = ["9:00", "9:59", "10:00", "11:00"].map { duration in
+            SearchResultItem(bvid: duration, title: duration, author: "UP", pic: "", duration: duration, play: 0)
+        }
+        let model = SearchViewModel(searchVideos: { keyword, _ in
+            SearchResultPage(result: keyword == "all" ? samples : Array(samples.prefix(1)))
+        }, recordHistory: { _ in })
+        let presentation = FilteredVideosMemo<SearchResultItem>()
+
+        model.submit(keyword: "all")
+        try await waitUntil { !model.isLoading }
+        XCTAssertEqual(
+            presentation.videos(model.results, revision: model.resultsRevision,
+                                hidesPortraitVideos: false, filtering: filtering).map(\.bvid),
+            ["10:00", "11:00"]
+        )
+        XCTAssertFalse(model.results.hasPendingVideoDimensions(false, filtering: filtering))
+        XCTAssertEqual(model.results.map(\.bvid), samples.map(\.bvid))
+
+        model.submit(keyword: "short")
+        try await waitUntil { !model.isLoading }
+        XCTAssertTrue(presentation.videos(model.results, revision: model.resultsRevision,
+                                          hidesPortraitVideos: false, filtering: filtering).isEmpty)
+        XCTAssertEqual(filtering.duration.minimumMinutes, 10)
+        XCTAssertEqual(try XCTUnwrap(reopenedDefaults.persistentDomain(forName: suite)) as NSDictionary, savedPreferences)
+
+        filtering.duration.minimumMinutes = 0
+        XCTAssertEqual(
+            presentation.videos(model.results, revision: model.resultsRevision,
+                                hidesPortraitVideos: false, filtering: filtering).map(\.bvid),
+            ["9:00"]
+        )
+    }
+
     func testResetInvalidatesUncancelledSuggestionResponse() async throws {
         var response: CheckedContinuation<[SearchSuggestion], Error>?
         let model = SearchViewModel(searchSuggestions: { _ in
