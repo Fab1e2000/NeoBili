@@ -309,6 +309,28 @@ final class CommentFeatureTests: XCTestCase {
         XCTAssertEqual(model.displayCount, 0)
     }
 
+    func testLateDetailCountAppliesOnlyMutationsAfterTheRequestStarted() async throws {
+        let root = try fixture(1, uid: 42, count: 1, replies: [object(11)])
+        let session = TestCommentSession()
+        let model = CommentsViewModel(oid: 1, type: 1, services: services(session),
+                                      fetchComments: { _, _, _, _ in self.page([root], count: 1) })
+        await model.loadInitial()
+        model.acceptSubmission(try fixture(2, uid: 42), root: nil)
+        // A retried details request already includes the first submission.
+        let revision = model.mutationRevision
+        model.acceptSubmission(try fixture(3, uid: 42), root: nil)
+        model.acceptSubmission(try fixture(12, uid: 42), root: root.id)
+        let transient = try fixture(4, uid: 42)
+        model.acceptSubmission(transient, root: nil)
+        for comment in [root, transient] {
+            let deletion = try XCTUnwrap(model.deletion(for: comment, root: nil, accountID: 42, isLoggedIn: true))
+            await model.delete(deletion, accountID: 42, isLoggedIn: true)
+        }
+        model.updateVideoContext(uploaderID: 42, initialCount: 10, since: revision)
+        XCTAssertEqual(model.displayCount, 9, "Add the late root and subtract the deleted thread; transient submissions cancel out")
+        XCTAssertEqual(model.comments.map(\.id), [3, 2])
+    }
+
     func testDeletionBindsSessionPreventsDuplicatesAndIgnoresLateAccountResponse() async throws {
         let mine = try fixture(1, uid: 42)
         let session = TestCommentSession(), writer = ControlledCommentDeletion()

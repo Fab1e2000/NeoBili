@@ -78,13 +78,13 @@ final class CommentEmoteStore {
     }
 
     /// 返回已按目标高度缩放的表情。未就绪时调用方使用同尺寸占位图。
-    func image(for url: URL, height: CGFloat, scale: CGFloat = 1) -> UIImage? {
+    func image(for url: URL, height: CGFloat, scale: CGFloat = 1, observesChanges: Bool = true) -> UIImage? {
         let request = RenderRequest(url: url, size: RenderSize(height: height, scale: scale))
         if let cached = scaledCache.value(for: request) { return cached }
-        let entry = state(for: url)
-        _ = entry.renderRevision
+        let entry = observesChanges ? state(for: url) : emoteStates[url]
+        if observesChanges { _ = entry?.renderRevision }
         // Layout fixtures can supply bitmaps without a view lifecycle.
-        guard let fixture = entry.fixture else { return nil }
+        guard let fixture = entry?.fixture else { return nil }
         let rendered = Self.scaled(fixture, toHeight: height, scale: scale)
         scaledCache.insert(rendered, for: request, cost: Self.pixelCost(rendered))
         return rendered
@@ -124,6 +124,27 @@ final class CommentEmoteStore {
         entry.renderRevision &+= 1
     }
 
+    func preload(renderSizes: [URL: Set<RenderSize>]) async {
+        await withTaskGroup(of: Void.self) { group in
+            for (url, sizes) in renderSizes where sizes.contains(where: {
+                scaledCache.value(for: RenderRequest(url: url, size: $0)) == nil
+            }) {
+                guard !Task.isCancelled else { break }
+                group.addTask { [weak self] in await self?.load(url: url, sizes: sizes) }
+            }
+        }
+    }
+
+    @ObservationIgnored private var renderObservers: [UUID: (urls: Set<URL>, callback: (URL) -> Void)] = [:]
+
+    func observeRenders(_ urls: Set<URL>, observer: UUID, onChange: @escaping (URL) -> Void) {
+        renderObservers[observer] = (urls, onChange)
+    }
+
+    func stopObservingRenders(_ observer: UUID) {
+        renderObservers.removeValue(forKey: observer)
+    }
+
     private func load(url: URL, sizes: Set<RenderSize>) async {
         do {
             let prepared: UIImage
@@ -144,7 +165,12 @@ final class CommentEmoteStore {
     private func prepareRender(_ request: RenderRequest, from image: UIImage) async throws {
         guard scaledCache.value(for: request) == nil else { return }
         defer {
-            if scaledCache.value(for: request) != nil { state(for: request.url).renderRevision &+= 1 }
+            if scaledCache.value(for: request) != nil {
+                emoteStates[request.url]?.renderRevision &+= 1
+                for entry in renderObservers.values where entry.urls.contains(request.url) {
+                    entry.callback(request.url)
+                }
+            }
         }
         try await renderRequests.value(for: request) { [scaledCache] in
             try await Self.render(image, request: request, cache: scaledCache)
@@ -429,7 +455,7 @@ struct CommentEmoteText: View {
     }
 
     /// 把 SwiftUI 的档位枚举翻成 UIKit 的内容大小分类。
-    nonisolated private static func contentCategory(_ size: DynamicTypeSize) -> UIContentSizeCategory {
+    nonisolated static func contentCategory(_ size: DynamicTypeSize) -> UIContentSizeCategory {
         switch size {
         case .xSmall: .extraSmall
         case .small: .small

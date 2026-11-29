@@ -12,6 +12,15 @@ final class CommentsViewModel {
     private(set) var comments: [Comment] = []
     private(set) var rootRowModels: [CommentRowModel] = []
     private(set) var rowsRevision = 0
+    struct RowChange {
+        let baseRevision: Int
+        let changedIDs: Set<Int>
+        let appendedCount: Int
+    }
+
+    @ObservationIgnored private(set) var rootRowChange: RowChange?
+    typealias PageWarmup = @Sendable ([CommentRowModel]) async throws -> Void
+    @ObservationIgnored private var pageWarmups: [UUID: (rootID: Int?, run: PageWarmup)] = [:]
     @ObservationIgnored private var rootRowIndices: [Int: Int] = [:]
     private(set) var pinnedIDs: Set<Int> = []
     private(set) var totalCount = 0
@@ -66,7 +75,7 @@ final class CommentsViewModel {
         let revision: Int
         var count = 1
     }
-    @ObservationIgnored private var mutationRevision = 0
+    @ObservationIgnored private(set) var mutationRevision = 0
     @ObservationIgnored private var submissions: [Int: Mutation] = [:]
     @ObservationIgnored private var deletions: [Int: Mutation] = [:]
     @ObservationIgnored private let fetchReplies: @MainActor (Int, Int, Int, Int) async throws -> CommentReplyPage
@@ -85,6 +94,59 @@ final class CommentsViewModel {
     }
 
     convenience init(aid: Int) { self.init(oid: aid, type: 1) }
+
+    func registerPageWarmup(for owner: UUID, rootID: Int?, run: @escaping PageWarmup) {
+        pageWarmups[owner] = (rootID, run)
+    }
+
+    func unregisterPageWarmup(for owner: UUID) {
+        pageWarmups.removeValue(forKey: owner)
+    }
+
+    /// Late video details enrich the existing model without changing its request generation.
+    func updateVideoContext(uploaderID: Int?, initialCount: Int, since revision: Int) {
+        if allCount == nil {
+            allCount = max(totalCount, reconciledAllCount(initialCount, incoming: [], since: revision))
+        }
+        guard let uploaderID, uploaderID > 0, uploaderID != self.uploaderID else { return }
+        let previous = self.uploaderID
+        self.uploaderID = uploaderID
+        func changed(_ comment: Comment) -> Bool {
+            comment.isAuthored(by: previous) != comment.isAuthored(by: uploaderID)
+        }
+        let affected = rootRowModels.compactMap { row in
+            changed(row.comment) || row.previewReplies.contains(where: { changed($0.comment) }) ? row.comment.id : nil
+        }
+        updateRootRows(Set(affected))
+    }
+
+    private func warmPage(_ comments: [Comment], pinned: Set<Int> = [], uploader: Int? = nil,
+                          root: Comment? = nil) async throws {
+        async let segments: Void = CommentEmoteSegments.warmComments(comments)
+        let warmups = pageWarmups.values.filter { $0.rootID == root?.id }
+        if !warmups.isEmpty {
+            let author = uploaderID ?? uploader
+            let rows = comments.map { comment in
+                let previews = root == nil
+                    ? visibleUnique((submittedReplies[comment.id] ?? []) + (comment.replies ?? [])) : []
+                let count = root == nil ? max(comment.rcount, previews.count) : 0
+                return CommentRowModel(comment: comment, root: root, showsReplies: root == nil,
+                    isUploader: comment.isAuthored(by: author), isPinned: pinned.contains(comment.id),
+                    isDeleting: deletingIDs.contains(comment.id), isExpanded: isExpanded(comment),
+                    isLiked: isLiked(comment), likeCount: likeCount(comment), replyCount: count,
+                    previewReplies: previews.map { .init(comment: $0, isUploader: $0.isAuthored(by: author),
+                                                       isDeleting: deletingIDs.contains($0.id)) },
+                    showsAllReplies: count > 0)
+            }
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for warmup in warmups {
+                    group.addTask { try await warmup.run(rows) }
+                }
+                try await group.waitForAll()
+            }
+        }
+        try await segments
+    }
 
     func isUploader(_ comment: Comment) -> Bool { comment.isAuthored(by: uploaderID) }
     func isPinned(_ comment: Comment) -> Bool { pinnedIDs.contains(comment.id) }
@@ -125,6 +187,7 @@ final class CommentsViewModel {
         guard rows != rootRowModels else { return }
         rootRowModels = rows
         indexRootRows(startingAt: 0)
+        rootRowChange = nil
         rowsRevision += 1
     }
 
@@ -138,22 +201,24 @@ final class CommentsViewModel {
     private func updateRootRows(_ ids: Set<Int>, inserting inserted: [Comment] = [], at start: Int = 0,
                                 appending appended: [Comment] = []) {
         var rows = rootRowModels
-        var changed = !inserted.isEmpty || !appended.isEmpty
+        var changedIDs: Set<Int> = []
         for id in ids {
             guard let index = rootRowIndices[id] else { continue }
             let row = rowModel(for: rows[index].comment)
             if row != rows[index] {
                 rows[index] = row
-                changed = true
+                changedIDs.insert(id)
             }
         }
-        guard changed else { return }
+        guard !changedIDs.isEmpty || !inserted.isEmpty || !appended.isEmpty else { return }
         let oldCount = rows.count
         rows.insert(contentsOf: inserted.map { rowModel(for: $0) }, at: start)
         rows.append(contentsOf: appended.map { rowModel(for: $0) })
         rootRowModels = rows
         if !inserted.isEmpty { indexRootRows(startingAt: start) }
         else if !appended.isEmpty { indexRootRows(startingAt: oldCount) }
+        rootRowChange = inserted.isEmpty
+            ? RowChange(baseRevision: rowsRevision, changedIDs: changedIDs, appendedCount: appended.count) : nil
         rowsRevision += 1
     }
 
@@ -161,6 +226,7 @@ final class CommentsViewModel {
         guard let index = rootRowIndices.removeValue(forKey: id) else { return }
         rootRowModels.remove(at: index)
         indexRootRows(startingAt: index)
+        rootRowChange = nil
         rowsRevision += 1
     }
 
@@ -229,7 +295,8 @@ final class CommentsViewModel {
         do {
             let page = try await fetchComments(oid, type, 1, requestedSort)
             guard request == generation else { return }
-            try await CommentEmoteSegments.warmComments(page.pinnedReplies + (page.replies ?? []))
+            try await warmPage(page.pinnedReplies + (page.replies ?? []),
+                               pinned: Set(page.pinnedReplies.map(\.id)), uploader: page.uploaderID)
             try Task.checkCancellation()
             guard request == generation else { return }
             sort = requestedSort
@@ -297,7 +364,8 @@ final class CommentsViewModel {
         do {
             let page = try await fetchComments(oid, type, number, requestedSort)
             guard request == generation else { return }
-            try await CommentEmoteSegments.warmComments(page.pinnedReplies + (page.replies ?? []))
+            try await warmPage(page.pinnedReplies + (page.replies ?? []),
+                               pinned: pinnedIDs.union(page.pinnedReplies.map(\.id)))
             try Task.checkCancellation()
             guard request == generation else { return }
             let incoming = page.replies ?? []
@@ -352,11 +420,6 @@ final class CommentsViewModel {
         return visibleUnique((submittedReplies[comment.id] ?? []) + (currentRoot(comment).replies ?? []))
     }
 
-    func shouldShowAllReplies(_ comment: Comment) -> Bool {
-        // 回复详情使用独立入口，避免与昵称的个人主页跳转冲突。
-        replyCount(for: comment) > 0
-    }
-
     func replyCount(for comment: Comment) -> Int {
         guard !deletedIDs.contains(comment.id) else { return 0 }
         if let count = replyCountOverrides[comment.id] { return max(count, allReplies(for: comment).count) }
@@ -409,7 +472,7 @@ final class CommentsViewModel {
         do {
             let page = try await fetchReplies(oid, type, root, number)
             guard replyGeneration[root, default: 0] == request, !deletedIDs.contains(root) else { return }
-            try await CommentEmoteSegments.warmComments(page.replies ?? [])
+            try await warmPage(page.replies ?? [], root: comment)
             try Task.checkCancellation()
             guard replyGeneration[root, default: 0] == request, !deletedIDs.contains(root) else { return }
             let incoming = page.replies ?? []
@@ -579,13 +642,17 @@ final class CommentsViewModel {
         guard let count = page.page.allCount else { return }
         let roots = page.pinnedReplies + (page.replies ?? [])
         let incoming = Set(roots.flatMap { [$0.id] + ($0.replies ?? []).map(\.id) })
-        let removed = deletions.filter { $0.value.revision > revision || incoming.contains($0.key) }
-            .reduce(0) { $0 + $1.value.count }
-        let added = submissions.filter {
-            $0.value.revision > revision && !incoming.contains($0.key) && !deletedIDs.contains($0.key)
-                && !deletedIDs.contains($0.value.root ?? $0.key)
-        }.count
-        allCount = max(0, count - removed + added)
+        allCount = reconciledAllCount(count, incoming: incoming, since: revision)
+    }
+
+    private func reconciledAllCount(_ count: Int, incoming: Set<Int>, since revision: Int) -> Int {
+        let removed = deletions.reduce(0) { total, entry in
+            total + (entry.value.revision > revision || incoming.contains(entry.key) ? entry.value.count : 0)
+        }
+        // A post-request submission still contributes +1 if a later deletion
+        // already contributes -1 (including a deletion of its parent thread).
+        let added = submissions.filter { $0.value.revision > revision && !incoming.contains($0.key) }.count
+        return max(0, count - removed + added)
     }
 
     /// Pagination uses raw server coverage, never the merged pin/submission count.

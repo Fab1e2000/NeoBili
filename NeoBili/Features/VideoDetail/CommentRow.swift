@@ -322,7 +322,7 @@ struct CommentPreviewMessage: View {
 }
 
 /// 紧凑的普通图文按钮，整块留白都可点击。
-struct CommentActionLabel: View {
+private struct CommentActionLabel: View {
     let title: String
     let symbol: String
     var isSelected = false

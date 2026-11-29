@@ -413,7 +413,10 @@ final class NowPlayingStore {
         descriptionScroll = VideoDescriptionScrollState()
         commentsScroll = ScrollPosition(edge: .top)
         commentScrollBox.offset = 0
-        commentsViewModel = nil
+        commentsViewModel = newRoute.aid.flatMap { aid in
+            guard aid > 0 else { return nil }
+            return CommentsViewModel(oid: aid, type: 1, services: dependencies.services)
+        }
 
         let viewModel = detailModelFactory(newRoute)
         detailViewModel = viewModel
@@ -438,6 +441,7 @@ final class NowPlayingStore {
 
     private func loadDetail(_ viewModel: VideoDetailViewModel) {
         detailLoadTask = Task { [weak self] in
+            let commentRevision = self?.commentsViewModel?.mutationRevision
             await viewModel.load()
             guard !Task.isCancelled, let self, self.detailViewModel === viewModel else { return }
             defer {
@@ -446,7 +450,7 @@ final class NowPlayingStore {
             guard viewModel.detail != nil else { return }
             self.startPlayerIfPossible()
             self.refreshSystemMediaMetadata()
-            self.buildCommentsIfNeeded()
+            self.buildCommentsIfNeeded(since: commentRevision)
             await viewModel.loadExtras()
         }
     }
@@ -501,13 +505,14 @@ final class NowPlayingStore {
         )
     }
 
-    private func buildCommentsIfNeeded() {
-        guard let aid = detailViewModel?.detail?.aid else { return }
-        // 评论接口要用 av 号，所以只能等详情回来才能建这个视图模型。
-        if commentsViewModel?.oid != aid {
-            commentsViewModel = CommentsViewModel(oid: aid, type: 1, uploaderID: detailViewModel?.detail?.owner.mid,
-                                                 initialCount: detailViewModel?.detail?.stat.reply,
-                                                 services: dependencies.services)
+    private func buildCommentsIfNeeded(since commentRevision: Int?) {
+        guard let detail = detailViewModel?.detail, detail.aid > 0 else { return }
+        if let commentsViewModel, commentsViewModel.oid == detail.aid {
+            commentsViewModel.updateVideoContext(uploaderID: detail.owner.mid, initialCount: detail.stat.reply,
+                                                 since: commentRevision ?? commentsViewModel.mutationRevision)
+        } else {
+            commentsViewModel = CommentsViewModel(oid: detail.aid, type: 1, uploaderID: detail.owner.mid,
+                                                 initialCount: detail.stat.reply, services: dependencies.services)
         }
     }
 

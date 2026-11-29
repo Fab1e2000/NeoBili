@@ -482,6 +482,7 @@ struct VideoPage: View {
                          collapseConsume: consumeVideoScroll, collapseEnd: finishVideoCollapse,
                          canCollapse: canConsumeVideoScroll, collapseCanContinue: canContinueCollapseMomentum)
                 .environment(\.commentTimeJump, commentTimeJump)
+                .id(ObjectIdentifier(commentsViewModel))
         } else {
             VideoCommentsLoadingView(consume: consumeVideoScroll, canConsume: canConsumeVideoScroll,
                                      showsSkeleton: viewModel?.errorMessage == nil)

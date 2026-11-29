@@ -134,6 +134,59 @@ final class CommentFeatureLayoutTests: XCTestCase {
         }
     }
 
+    func testNativeReplyListPaginatesWithoutTakingOverTheTopPullGesture() async throws {
+        let root = try comment(1, replies: true)
+        let replies = try [comment(10), comment(11)]
+        var pages: [Int] = []
+        let session = UUID()
+        var services = ApplicationServices(session: .init(
+            currentID: { session }, homeAccount: { .init(accountID: 42, hasAppCredential: false) }))
+        services.comment.deleteCommentOperation = { _, _, _, _ in }
+        let model = CommentsViewModel(oid: 1, type: 1, services: services, fetchReplies: { _, _, _, page in
+            pages.append(page)
+            return .init(page: .init(num: page, size: 1, count: 2), replies: [replies[page - 1]])
+        }, fetchComments: { _, _, _, _ in
+            .init(page: .init(num: 1, size: 20, count: 1, allCount: 3), replies: [root])
+        })
+        await model.loadInitial()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: CommentThreadView(root: root, viewModel: model, showsLoadingSkeleton: true)
+            .environment(AccountStore(monitorNetwork: false)).environment(ActionFeedback()).environment(NowPlayingStore()))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+        try await TestWindowTransition.wait(for: host)
+        for _ in 0..<60 where model.allReplies(for: root).count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        window.layoutIfNeeded()
+        let list = try XCTUnwrap(descendants(host.view).compactMap { $0 as? CommentCollectionScrollView }.first)
+        XCTAssertNil(list.refreshControl)
+        XCTAssertEqual(list.selfSizingInvalidation, .disabled)
+        XCTAssertEqual(pages, [1, 2])
+        XCTAssertEqual(model.allReplies(for: root).map(\.id), [10, 11])
+        let cells = list.visibleCells.compactMap { $0 as? NativeCommentCell }
+        XCTAssertTrue(cells.contains { $0.commentID == root.id })
+        XCTAssertTrue(cells.contains { $0.commentID == 10 })
+        let initialInset = list.adjustedContentInset.bottom
+        model.commentDraft(root: root.id).text = "第一行\n第二行\n第三行"
+        try await Task.sleep(for: .milliseconds(250))
+        window.layoutIfNeeded()
+        XCTAssertGreaterThan(list.adjustedContentInset.bottom, initialInset)
+        let input = try XCTUnwrap(descendants(host.view).first { $0 is UITextView || $0 is UITextField })
+        XCTAssertGreaterThan(list.convert(list.bounds, to: window).maxY, input.convert(input.bounds, to: window).minY)
+
+        let markers = descendants(list).compactMap { $0 as? ResolvedMenuMarkerView<CommentMenuTarget> }
+        let target = try XCTUnwrap(markers.first { $0.id?.comment.id == root.id }?.id)
+        XCTAssertNil(target.root, "The native sheet's top row must target a root deletion")
+        XCTAssertTrue(markers.contains { $0.id?.comment.id == 10 && $0.id?.root?.id == root.id })
+        let deletion = try XCTUnwrap(model.deletion(for: target.comment, root: target.root, accountID: 42, isLoggedIn: true))
+        await model.delete(deletion, accountID: 42, isLoggedIn: true)
+        XCTAssertTrue(model.comments.isEmpty)
+        XCTAssertTrue(model.rootRowModels.isEmpty)
+        XCTAssertEqual(model.displayCount, 0)
+    }
+
     private func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }
     private func controllers(_ controller: UIViewController) -> [UIViewController] {
         [controller] + controller.children.flatMap(controllers)

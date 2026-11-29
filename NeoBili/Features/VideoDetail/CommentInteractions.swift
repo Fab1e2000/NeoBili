@@ -216,6 +216,10 @@ struct CommentSortHeader: View {
     private static let bottomInset: CGFloat = 2
     private static let menuHeight: CGFloat = 44
     static let minimumHeight = topInset + menuHeight + bottomInset
+
+    static func height(forLineHeight lineHeight: CGFloat) -> CGFloat {
+        max(minimumHeight, topInset + lineHeight + bottomInset)
+    }
     var body: some View {
         HStack(spacing: 10) {
             Text(viewModel.displayCount > 0 ? String(localized: "评论 \(viewModel.displayCount)") : String(localized: "评论"))

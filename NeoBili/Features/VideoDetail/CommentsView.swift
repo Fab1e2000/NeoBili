@@ -3,9 +3,7 @@ import SwiftUI
 
 /// 评论列表本体（没有自己的 ScrollView）。
 ///
-/// 视频页把它放进 `CommentsView` 的滚动容器里；动态详情页要在同一个滚动区
-/// 里先放动态内容再接评论，所以需要这层不带容器的版本——两个 ScrollView
-/// 套在一起没法正常滚动。
+/// 动态详情页在同一个滚动区里先放动态内容，再接评论。
 struct CommentsList: View {
     let viewModel: CommentsViewModel
     private let actions: CommentRowActions
@@ -111,7 +109,7 @@ struct CommentsView: View {
                 }
             }
         }
-        .task { await viewModel.loadInitial() }
+        .task(id: ObjectIdentifier(viewModel)) { await viewModel.loadInitial() }
         .commentThreadHost(viewModel: viewModel, showsLoadingSkeleton: true)
         .commentLinkHost()
         // 和视频页一样走非模态浮层，别用 alert 去和 fullScreenCover 抢 present。
@@ -135,7 +133,7 @@ struct CommentListFooter: View {
             } else if viewModel.isLoadingMore {
                 LoadingTaskAnchor()
                     .frame(maxWidth: .infinity)
-                    .padding()
+                    .padding(CommentLayout.paginationFooterPadding)
             }
             if let message = viewModel.errorMessage, !viewModel.comments.isEmpty, !viewModel.didFailReload {
                 CommentListLoadFailure(viewModel: viewModel, message: message)

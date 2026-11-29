@@ -1,8 +1,8 @@
 import NeoBiliDomain
 import SwiftUI
+@testable import NeoBili
 
-/// 由评论模型即时快照的入口，供测试与不便持有模型的地方使用；
-/// 列表本身直接构建 `CommentRowModel`，让相等比较生效。
+/// 布局测试用真实评论行渲染模型当前的快照。
 struct SnapshotCommentRow: View {
     let comment: Comment
     let viewModel: CommentsViewModel

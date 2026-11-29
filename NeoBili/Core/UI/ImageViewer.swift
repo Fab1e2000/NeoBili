@@ -21,7 +21,7 @@ struct ViewerImage: Identifiable, Hashable, Sendable {
         return parts.url
     }
 
-    private static func canResize(_ url: URL) -> Bool {
+    static func canResize(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
         return (host == "hdslb.com" || host.hasSuffix(".hdslb.com"))
             && url.path.hasPrefix("/bfs/") && url.query == nil && url.fragment == nil

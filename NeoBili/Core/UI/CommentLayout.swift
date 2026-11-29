@@ -14,10 +14,12 @@ enum CommentLayout {
     static let replyHorizontalPadding: CGFloat = 12
     static let replyVerticalPadding: CGFloat = 10
     static let replySpacing: CGFloat = 6
+    static let previewReplyLimit = 3
     /// 昵称、回复人名字与操作按钮的颜色强度（相对主文字色）。
     static let emphasisOpacity: Double = 0.8
     /// 时间与 IP 属地的颜色强度（相对主文字色），深浅色下都保持足够对比。
     static let metadataOpacity: Double = 0.6
     /// 长评论收起时显示几行。想让收起状态更高或更矮，改这个数字即可。
     static let collapsedMessageLines = 6
+    static let paginationFooterPadding: CGFloat = 16
 }

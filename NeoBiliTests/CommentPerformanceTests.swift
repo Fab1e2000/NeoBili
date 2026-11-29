@@ -42,6 +42,268 @@ final class CommentPerformanceTests: XCTestCase {
         await fulfillment(of: [cancelled], timeout: 2)
     }
 
+    func testVisibleCellTakesOwnershipBeforeUIKitCancelsPrefetch() async throws {
+        let started = expectation(description: "shared emote request started")
+        let cancelled = expectation(description: "shared emote request cancelled after display")
+        let store = CommentEmoteStore { _ in
+            started.fulfill()
+            try await withTaskCancellationHandler {
+                try await Task.sleep(for: .seconds(10))
+            } onCancel: {
+                cancelled.fulfill()
+            }
+            throw URLError(.cancelled)
+        }
+        let comment = try JSONDecoder().decode(Comment.self, from: Data("""
+        {"rpid":83,"ctime":1,"like":0,"rcount":0,"member":{"uname":"测试","avatar":""},
+         "content":{"message":"[doge]","emote":{"[doge]":{"url":"https://example.invalid/transfer.png"}}}}
+        """.utf8))
+        let row = CommentsViewModel(aid: 1).rowModel(for: comment)
+        let environment = CommentGeometryEnvironment(width: 390, size: .large, scale: 3, bold: false,
+            scheme: .light, theme: .pink, includesTimes: false, allowsReply: true)
+        let prefetch = CommentPrefetchController()
+        defer { prefetch.cancelAll() }
+        let path = IndexPath(item: 1, section: 0)
+        let cell = NativeCommentCell()
+        prefetch.prefetch(at: path, row: row, environment: environment, store: store, pipeline: .live)
+        await fulfillment(of: [started], timeout: 2)
+        let owner = ObjectIdentifier(cell)
+        prefetch.willDisplay(cellID: owner, at: path, id: comment.id)
+        prefetch.cancel(at: [path])
+        let count = await store.loadingConsumerCount
+        XCTAssertEqual(count, 1)
+        prefetch.didEndDisplaying(cellID: owner)
+        await fulfillment(of: [cancelled], timeout: 2)
+    }
+
+    func testPreparedNativeGeometryKeepsEmotesLinksAndPreviewSpacing() async throws {
+        let comment = try JSONDecoder().decode(Comment.self, from: Data("""
+        {"rpid":42,"ctime":1,"like":0,"rcount":1,
+         "member":{"mid":42,"uname":"测试","avatar":"https://i0.hdslb.com/bfs/face/test.jpg@96w.webp"},
+         "reply_control":{"location":"IP 属地： 上海"},
+         "content":{"message":"时间 1:23 [small] [large] [unknown]",
+          "emote":{"[small]":{"url":"https://example.invalid/small.png","meta":{"size":1}},
+                   "[large]":{"url":"https://example.invalid/large.png","meta":{"size":2}}},
+          "pictures":[{"img_src":"https://example.invalid/image.png","img_width":100,"img_height":500}]},
+         "replies":[{"rpid":52,"ctime":1,"like":0,"rcount":0,"member":{"mid":42,"uname":"回复","avatar":""},
+                     "content":{"message":"短回复"}}]}
+        """.utf8))
+        let session = UUID()
+        var services = ApplicationServices(session: .init(
+            currentID: { session }, homeAccount: { .init(accountID: 42, hasAppCredential: false) }))
+        services.comment.likeCommentOperation = { _, _, _, _ in }
+        let model = CommentsViewModel(oid: 1, type: 1, uploaderID: 42, services: services)
+        let row = model.rowModel(for: comment)
+        await model.toggleLike(comment, isLoggedIn: true)
+        let likedRow = model.rowModel(for: comment)
+        XCTAssertEqual(likedRow.likeCount, row.likeCount + 1)
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            let environment = CommentGeometryEnvironment(width: 390, size: size, scale: 3, bold: false,
+                scheme: .light, theme: .pink, includesTimes: true, allowsReply: true)
+            let layouts = try await CommentRowGeometry.prepare([row], environment: environment)
+            let layout = try XCTUnwrap(layouts.first)
+            let block = try XCTUnwrap(layout.replyBlock)
+            let preview = try XCTUnwrap(layout.previews.first)
+            XCTAssertEqual(layout.totalHeight - block.maxY, CommentLayout.rowVerticalPadding, accuracy: 0.01)
+            XCTAssertEqual(preview.frame.width, block.width - 2 * CommentLayout.replyHorizontalPadding, accuracy: 0.01)
+            XCTAssertEqual(preview.frame.height, preview.text.height)
+            XCTAssertEqual(preview.text.links.first?.url.host, "comment-author")
+            let allReplies = try XCTUnwrap(layout.allReplies)
+            XCTAssertEqual(allReplies.symbol, "chevron.right")
+            XCTAssertTrue(allReplies.trailingSymbol)
+            XCTAssertGreaterThanOrEqual(allReplies.frame.width, 44)
+            XCTAssertLessThan(allReplies.frame.maxX, preview.frame.maxX, "Trailing empty space must not open the thread")
+            XCTAssertTrue(layout.metadata.title.hasSuffix(" · 上海"))
+            XCTAssertTrue(layout.message.text.spokenText.contains("[unknown]"))
+            XCTAssertEqual(layout.message.text.emotes.count, 2)
+            let emotes = layout.message.text.emotes
+            if emotes.count == 2 {
+                XCTAssertEqual(emotes[0].frame.size.width, environment.font(.subheadline).ascender.rounded())
+                XCTAssertEqual(emotes[1].frame.size.width, (environment.font(.subheadline).pointSize * 2.4).rounded())
+            }
+            let link = try XCTUnwrap(layout.message.text.links.first)
+            XCTAssertEqual(CommentTimeLinks.seconds(from: link.url), 83)
+            XCTAssertFalse(link.frames.contains { $0.contains(CGPoint(x: 0, y: 0)) })
+            XCTAssertEqual(layout.pictures.first?.frame.maxX ?? 0, 390 - 2 * CommentLayout.pageHorizontalInset, accuracy: 0.5)
+            let resources = CommentResources(comment: comment, layout: layout)
+            XCTAssertEqual(resources.images.first?.url.path, "/bfs/face/test.jpg@160w_160h_1e_1c.webp")
+            XCTAssertEqual(resources.images.last?.url, comment.pictures.first?.secureURL)
+            XCTAssertTrue(CommentRowGeometry.cached(row, environment: environment)?.message.text === layout.message.text)
+            let liked = CommentRowGeometry.prepared(likedRow, environment: environment)
+            XCTAssertTrue(liked.message.text === layout.message.text)
+            XCTAssertTrue(liked.previews.first?.text === preview.text)
+            XCTAssertEqual(liked.totalHeight, layout.totalHeight)
+        }
+    }
+
+    func testCommentThumbnailsUseViewerPreviewForSinglesAndCenterCropForGrid() throws {
+        let publicImage = "https://i0.hdslb.com/bfs/new_dyn/tall.png@96w.webp"
+        let signedImage = "https://i0.hdslb.com/bfs/new_dyn/signed.png?token=fixture"
+        let environment = CommentGeometryEnvironment(width: 390, size: .large, scale: 3, bold: false,
+            scheme: .light, theme: .pink, includesTimes: false, allowsReply: true)
+        let model = CommentsViewModel(aid: 1)
+        func resources(_ urls: [String]) throws -> [CommentResources.Image] {
+            let pictures = urls.map { ["img_src": $0, "img_width": 1080, "img_height": 2400] as [String: Any] }
+            let data = try JSONSerialization.data(withJSONObject: [
+                "rpid": 20, "ctime": 1, "like": 0, "rcount": 0,
+                "member": ["uname": "测试", "avatar": ""],
+                "content": ["message": "长截图", "pictures": pictures]
+            ])
+            let comment = try JSONDecoder().decode(Comment.self, from: data)
+            let row = model.rowModel(for: comment)
+            let layout = CommentRowGeometry.prepared(row, environment: environment)
+            return CommentResources(comment: comment, layout: layout).images
+        }
+        let single = try XCTUnwrap(resources([publicImage]).first)
+        XCTAssertEqual(single.url, ViewerImage(url: URL(string: publicImage)).previewURL)
+        XCTAssertTrue(single.url.absoluteString.hasSuffix("@960w_960h_1e_75q.webp"))
+        let grid = try resources([publicImage, signedImage])
+        XCTAssertEqual(grid.count, 2)
+        let tile = try XCTUnwrap(grid.first)
+        let side = tile.pixels.width
+        XCTAssertEqual(tile.pixels.height, side)
+        XCTAssertEqual(side % 64, 0)
+        XCTAssertTrue(tile.url.absoluteString.hasSuffix("@\(side)w_\(side)h_1e_1c_75q.webp"))
+        XCTAssertEqual(grid.last?.url.absoluteString, signedImage)
+    }
+
+    func testCollectionAttributesStayInBoundsWhenSnapshotShrinksBeforeMetrics() {
+        let layout = CommentCollectionLayout()
+        let list = UICollectionView(frame: CGRect(x: 0, y: 0, width: 390, height: 600), collectionViewLayout: layout)
+        let registration = UICollectionView.CellRegistration<UICollectionViewCell, Int> { _, _, _ in }
+        let source = UICollectionViewDiffableDataSource<Int, Int>(collectionView: list) { view, path, id in
+            view.dequeueConfiguredReusableCell(using: registration, for: path, item: id)
+        }
+        func apply(count: Int) {
+            var snapshot = NSDiffableDataSourceSnapshot<Int, Int>()
+            snapshot.appendSections([0])
+            snapshot.appendItems(Array(0..<count))
+            source.applySnapshotUsingReloadData(snapshot)
+        }
+        let region = CGRect(x: 0, y: 0, width: 390, height: 2000)
+        layout.stageHeights(Array(repeating: 50, count: 40), width: 390, reservation: 0)
+        apply(count: 40)
+        layout.prepare()
+        XCTAssertEqual(layout.layoutAttributesForElements(in: region)?.count, 40)
+
+        // UIKit has applied the smaller snapshot, but neither the old active
+        // metrics nor the staged medium snapshot matches it yet.
+        layout.stageHeights(Array(repeating: 50, count: 10), width: 390, reservation: 0)
+        apply(count: 2)
+        layout.prepare()
+        XCTAssertEqual(layout.layoutAttributesForElements(in: region)?.map(\.indexPath.item), [0, 1])
+        XCTAssertNil(layout.layoutAttributesForItem(at: IndexPath(item: 2, section: 0)))
+        XCTAssertNil(layout.layoutAttributesForItem(at: IndexPath(item: 0, section: 1)))
+
+        layout.stageHeights([30, 45], width: 390, reservation: 0)
+        layout.prepare()
+        XCTAssertEqual(layout.layoutAttributesForItem(at: IndexPath(item: 1, section: 0))?.frame,
+                       CGRect(x: 0, y: 30, width: 390, height: 45))
+    }
+
+    func testSwitchingCommentModelsReplacesSnapshotAndGeometryImmediately() async throws {
+        let oldModel = CommentsViewModel(aid: 1)
+        for id in 1...16 { oldModel.acceptSubmission(try comment(id), root: nil) }
+        let newModel = CommentsViewModel(aid: 2)
+        newModel.acceptSubmission(try comment(1, message: "新视频的评论"), root: nil)
+        func worker(_ model: CommentsViewModel) -> CommentCollectionView {
+            CommentCollectionView(viewModel: model, rows: model.rootRowModels,
+                                  rowsRevision: model.rowsRevision, scrollRevision: model.scrollRevision)
+        }
+
+        let layout = CommentCollectionLayout()
+        let list = UICollectionView(frame: CGRect(x: 0, y: 0, width: 390, height: 600), collectionViewLayout: layout)
+        let coordinator = worker(oldModel).makeCoordinator()
+        coordinator.attach(list)
+        defer { coordinator.detach() }
+        let environment = EnvironmentValues()
+        coordinator.update(worker: worker(oldModel), environment: environment)
+        let oldCount = oldModel.rootRowModels.count + 2
+        for _ in 0..<100 where list.numberOfItems(inSection: 0) != oldCount {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let region = CGRect(x: 0, y: 0, width: 390, height: 10_000)
+        layout.prepare()
+        XCTAssertGreaterThan(layout.layoutAttributesForElements(in: region)?.count ?? 0, 10)
+
+        coordinator.update(worker: worker(newModel), environment: environment)
+        XCTAssertEqual(list.numberOfItems(inSection: 0), 3)
+        layout.prepare()
+        XCTAssertEqual(layout.layoutAttributesForElements(in: region)?.map(\.indexPath.item), [0, 1])
+        XCTAssertNil(layout.layoutAttributesForItem(at: IndexPath(item: 3, section: 0)))
+    }
+
+    func testListRestoresOffsetAfterSortAndResetsWhenUnchangedRowsAreSortedAgain() async throws {
+        let comments = try (1...8).map { try comment($0) }
+        let model = CommentsViewModel(oid: 1, type: 1, fetchComments: { _, _, _, _ in
+            .init(page: .init(num: 1, size: 20, count: comments.count), replies: comments)
+        })
+        await model.loadInitial()
+        await model.changeSort(to: .latest)
+        let rowRevision = model.rowsRevision
+        let initialSortRevision = model.scrollRevision
+        XCTAssertGreaterThan(initialSortRevision, 0)
+
+        func worker() -> CommentCollectionView {
+            CommentCollectionView(viewModel: model, rows: model.rootRowModels,
+                                  rowsRevision: model.rowsRevision, scrollRevision: model.scrollRevision, initialOffset: 120)
+        }
+        let layout = CommentCollectionLayout()
+        let list = UICollectionView(frame: CGRect(x: 0, y: 0, width: 390, height: 250), collectionViewLayout: layout)
+        let coordinator = worker().makeCoordinator()
+        coordinator.attach(list)
+        defer { coordinator.detach() }
+        let environment = EnvironmentValues()
+        coordinator.update(worker: worker(), environment: environment)
+        for _ in 0..<100 where list.contentOffset.y != 120 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(list.contentOffset.y, 120, accuracy: 0.5)
+
+        await model.changeSort(to: .hot)
+        XCTAssertEqual(model.rowsRevision, rowRevision)
+        XCTAssertEqual(model.scrollRevision, initialSortRevision + 1)
+        coordinator.update(worker: worker(), environment: environment)
+        XCTAssertEqual(list.contentOffset.y, -list.adjustedContentInset.top, accuracy: 0.5)
+    }
+
+    func testLateVideoContextKeepsInitialRequestAndUpdatesLoadedBadges() async throws {
+        let root = try JSONDecoder().decode(Comment.self, from: Data("""
+        {"rpid":1,"ctime":1,"like":0,"rcount":0,"member":{"mid":42,"uname":"测试","avatar":""},
+         "content":{"message":"正文"}}
+        """.utf8))
+        let started = expectation(description: "initial request started")
+        var pending: CheckedContinuation<CommentPage, Never>?
+        var requests = 0
+        let model = CommentsViewModel(oid: 1, type: 1, fetchComments: { _, _, _, _ in
+            requests += 1
+            started.fulfill()
+            return await withCheckedContinuation { pending = $0 }
+        })
+        let environment = CommentGeometryEnvironment(width: 390, size: .large, scale: 3, bold: false,
+            scheme: .light, theme: .pink, includesTimes: true, allowsReply: true)
+        model.registerPageWarmup(for: UUID(), rootID: nil) { rows in
+            _ = try await CommentRowGeometry.prepare(rows, environment: environment)
+        }
+        let load = Task { await model.loadInitial() }
+        await fulfillment(of: [started], timeout: 2)
+        model.updateVideoContext(uploaderID: 123, initialCount: 20, since: model.mutationRevision)
+        XCTAssertTrue(model.isLoading)
+        try XCTUnwrap(pending).resume(returning: .init(page: .init(num: 1, size: 20, count: 1), replies: [root]))
+        await load.value
+        XCTAssertEqual(model.displayCount, 20)
+        let loadedRow = try XCTUnwrap(model.rootRowModels.first)
+        XCTAssertFalse(loadedRow.isUploader)
+        XCTAssertNotNil(CommentRowGeometry.cached(loadedRow, environment: environment))
+        let revision = model.rowsRevision
+        model.updateVideoContext(uploaderID: 42, initialCount: 20, since: model.mutationRevision)
+        XCTAssertEqual(model.rootRowModels.first?.isUploader, true)
+        XCTAssertEqual(model.rootRowChange?.changedIDs, [1])
+        XCTAssertEqual(model.rowsRevision, revision + 1)
+        await model.loadInitial()
+        XCTAssertEqual(requests, 1)
+    }
+
     func testEmoteCacheTracksMetadataAndPreservesUnknownText() {
         let small = CommentEmote(url: "https://example.invalid/a.png", meta: .init(size: 1))
         let large = CommentEmote(url: "https://example.invalid/b.png", meta: .init(size: 2))

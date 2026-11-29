@@ -2,8 +2,7 @@ import NeoBiliDomain
 import SwiftUI
 import UIKit
 
-/// 评论列表的集合视图容器。行由 `UIHostingConfiguration` 宿主，随滚动复用；
-/// 只有值快照变化的行会重新配置。滚动位置、折叠距离、分页与下拉刷新都在这里衔接。
+/// The video canvas and reply sheet share the same deterministic native rows.
 struct CommentCollectionView: UIViewRepresentable {
     let viewModel: CommentsViewModel
     let rows: [CommentRowModel]
@@ -14,34 +13,28 @@ struct CommentCollectionView: UIViewRepresentable {
     var collapseConsume: ((CGFloat) -> CGFloat)? = nil
     var collapseEnd: (() -> Void)? = nil
     var canCollapse: ((CGFloat) -> Bool)? = nil
-    /// 动画总开关开着、且没开减弱动态效果时，删除评论才补位。
     var animatesRemoval = false
+    var thread: Comment? = nil
+    var showsReplySkeleton = false
+    var threadBottomInset: CGFloat = 0
+    @Environment(AccountStore.self) private var account: AccountStore?
 
     func makeCoordinator() -> Coordinator { Coordinator(worker: self) }
 
     func makeUIView(context: Context) -> UICollectionView {
-        let coordinator = context.coordinator
-        let layout = RemovalFillLayout { [weak coordinator] _, _ in
-            let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1),
-                                              heightDimension: .estimated(120))
-            let item = NSCollectionLayoutItem(layoutSize: size)
-            let group = NSCollectionLayoutGroup.vertical(layoutSize: size, subitems: [item])
-            let section = NSCollectionLayoutSection(group: group)
-            section.interGroupSpacing = 0
-            // 顶部预留放在内容里，而不是滚动视图的 contentInset：
-            // 折叠观察器据此按「内容偏移 == 视频折叠距离」平移列表。
-            section.contentInsets = NSDirectionalEdgeInsets(top: coordinator?.reservation ?? 0,
-                                                            leading: 0, bottom: 0, trailing: 0)
-            return section
-        }
-        let view = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        let view = CommentCollectionScrollView(frame: .zero, collectionViewLayout: CommentCollectionLayout())
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
-        view.selfSizingInvalidation = .enabledIncludingConstraints
-        view.automaticallyAdjustsScrollIndicatorInsets = false
-        view.delegate = coordinator
-        view.prefetchDataSource = coordinator
-        coordinator.attach(view)
+        view.selfSizingInvalidation = .disabled
+        view.automaticallyAdjustsScrollIndicatorInsets = thread != nil
+        if thread != nil {
+            view.contentInsetAdjustmentBehavior = .never
+            view.topEdgeEffect.style = .soft
+            view.bottomEdgeEffect.isHidden = true
+        }
+        view.delegate = context.coordinator
+        view.prefetchDataSource = context.coordinator
+        context.coordinator.attach(view)
         return view
     }
 
@@ -57,30 +50,73 @@ struct CommentCollectionView: UIViewRepresentable {
         case header
         case comment(Int)
         case footer
+
+        var commentID: Int? {
+            if case .comment(let id) = self { return id }
+            return nil
+        }
     }
 
     @MainActor
     final class Coordinator: NSObject, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
+        private struct ChromeState: Equatable {
+            let count: Int
+            let waiting: Bool
+            let loading: Bool
+            let error: String?
+            let reloadFailed: Bool
+            let isEmpty: Bool
+            let showsReplySkeleton: Bool
+        }
+
+        private enum ChromeHeight: Equatable {
+            enum Measurement: Equatable {
+                case skeleton
+                case noReplies
+                case failure(String, isEmpty: Bool, paging: Bool)
+            }
+
+            case sort
+            case replyTitle
+            case empty
+            case paging
+            case measured(Measurement)
+        }
+
         private var worker: CommentCollectionView
         private weak var collectionView: UICollectionView?
         private var dataSource: UICollectionViewDiffableDataSource<Int, ItemID>?
-        private var rowsByID: [Int: CommentRowModel] = [:]
-        private var appliedCommentIDs: [Int] = []
+        private var rows: [CommentRowModel] = []
+        private var indices: [Int: Int] = [:]
+        private var rowGeometries: [CommentRowGeometry] = []
+        private var appliedRowsRevision: Int?
+        private var appliedEnvironment: CommentGeometryEnvironment?
+        private var requestedEnvironment: CommentGeometryEnvironment?
         private var environment = EnvironmentValues()
         private var actions: CommentRowActions
-        private var appliedRowsRevision: Int?
-        private var lastScrollRevision = 0
+        private var layoutTask: Task<Void, Never>?
+        private var layoutVersion = 0
+        private var requestedRevision: Int?
+        private var needsRebind = false
+        private var requestedThreadRows: [CommentRowModel] = []
+        private let warmupOwner = UUID()
+        private var chrome: ChromeState?
+        private var chromeHeights: [ItemID: CGFloat] = [:]
+        private var stagedChromeHeights: [ItemID: CGFloat] = [:]
+        private var chromeEnvironment: CommentGeometryEnvironment?
+        private var chromeLocale: Locale?
+        private var chromeHeightKinds: [ItemID: ChromeHeight] = [:]
+        private var chromeMeasurer: UIHostingController<AnyView>?
+        private var lastScrollRevision: Int
         private var restoredOffset = false
-        private struct Prefetch {
-            let id: ItemID
-            let tasks: [Task<Void, Never>]
-        }
-        private var prefetches: [IndexPath: Prefetch] = [:]
+        private var lastInsetInputs: (content: CGFloat, minimum: CGFloat)?
+        private let prefetch = CommentPrefetchController()
         private var menuCoordinator: ResolvedMenuInstaller<CommentMenuTarget>.Coordinator?
         private let menuHost = ResolvedMenuInstaller<CommentMenuTarget>.Host()
-        var reservation: CGFloat = 0
+        private var reservation: CGFloat = 0
         private var minimumContentHeight: CGFloat = 0
-        let collapse = PausedVideoCollapseScroll.Observer()
+        private let collapse = PausedVideoCollapseScroll.Observer()
+        private var pagination: Task<Void, Never>?
         private lazy var refreshControl: UIRefreshControl = {
             let control = UIRefreshControl()
             control.addTarget(self, action: #selector(refreshPulled(_:)), for: .valueChanged)
@@ -89,149 +125,365 @@ struct CommentCollectionView: UIViewRepresentable {
 
         init(worker: CommentCollectionView) {
             self.worker = worker
+            self.lastScrollRevision = worker.scrollRevision
             actions = CommentRowActions(viewModel: worker.viewModel)
+        }
+
+        private var layout: CommentCollectionLayout? {
+            collectionView?.collectionViewLayout as? CommentCollectionLayout
         }
 
         func attach(_ view: UICollectionView) {
             collectionView = view
-            view.refreshControl = refreshControl
+            if worker.thread == nil { view.refreshControl = refreshControl }
+            (view as? CommentCollectionScrollView)?.onWidthChange = { [weak self] _ in self?.requestLayout() }
             menuHost.isUserInteractionEnabled = false
             view.addSubview(menuHost)
-            view.addSubview(collapse)
-            collapse.isUserInteractionEnabled = false
-            let registration = UICollectionView.CellRegistration<UICollectionViewCell, ItemID> { [weak self] cell, _, id in
+            if worker.thread == nil {
+                collapse.isUserInteractionEnabled = false
+                view.addSubview(collapse)
+            }
+            let native = UICollectionView.CellRegistration<NativeCommentCell, ItemID> { [weak self] cell, _, id in
                 self?.configure(cell, id: id)
             }
-            dataSource = UICollectionViewDiffableDataSource(collectionView: view) { view, indexPath, id in
-                view.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: id)
+            let chrome = UICollectionView.CellRegistration<UICollectionViewCell, ItemID> { [weak self] cell, _, id in
+                self?.configureChrome(cell, id: id)
             }
+            dataSource = UICollectionViewDiffableDataSource(collectionView: view) { view, path, id in
+                if id.commentID != nil { return view.dequeueConfiguredReusableCell(using: native, for: path, item: id) }
+                return view.dequeueConfiguredReusableCell(using: chrome, for: path, item: id)
+            }
+            dataSource?.apply(Self.emptySnapshot(), animatingDifferences: false)
+        }
+
+        private static func emptySnapshot() -> NSDiffableDataSourceSnapshot<Int, ItemID> {
+            var snapshot = NSDiffableDataSourceSnapshot<Int, ItemID>()
+            snapshot.appendSections([0])
+            snapshot.appendItems([.header, .footer])
+            return snapshot
         }
 
         func detach() {
-            prefetches.values.forEach { $0.tasks.forEach { $0.cancel() } }
-            prefetches.removeAll()
+            worker.viewModel.unregisterPageWarmup(for: warmupOwner)
+            layoutTask?.cancel()
+            pagination?.cancel()
+            pagination = nil
+            collectionView?.visibleCells.compactMap { $0 as? NativeCommentCell }.forEach { $0.endDisplaying() }
+            prefetch.cancelAll()
             menuCoordinator?.detach()
             collapse.detach()
         }
 
         func update(worker: CommentCollectionView, environment: EnvironmentValues) {
             let modelChanged = self.worker.viewModel !== worker.viewModel
-            let previous = self.environment
-            let appearanceChanged = previous.dynamicTypeSize != environment.dynamicTypeSize
-                || previous.displayScale != environment.displayScale || previous.colorScheme != environment.colorScheme
-                || previous.legibilityWeight != environment.legibilityWeight || previous.locale != environment.locale
-                || previous.layoutDirection != environment.layoutDirection || previous.appThemeColor != environment.appThemeColor
-                || previous.commentMenuRegistry !== environment.commentMenuRegistry
+            let registryChanged = self.environment.commentMenuRegistry !== environment.commentMenuRegistry
+            let environmentActionsChanged = registryChanged || self.environment.commentEmoteStore !== environment.commentEmoteStore
+                || self.environment.imagePipeline.cache !== environment.imagePipeline.cache
+            if modelChanged {
+                detach()
+                actions = CommentRowActions(viewModel: worker.viewModel)
+            }
             self.worker = worker
             self.environment = environment
-            if modelChanged {
-                actions = CommentRowActions(viewModel: worker.viewModel)
-                prefetches.values.forEach { $0.tasks.forEach { $0.cancel() } }
-                prefetches.removeAll()
-            }
-            if let registry = environment.commentMenuRegistry?.markers, menuCoordinator?.registry !== registry {
+            if modelChanged { resetRowsForModelChange() }
+            let registry = environment.commentMenuRegistry?.markers
+            if menuCoordinator?.registry !== registry || modelChanged {
                 menuCoordinator?.detach()
-                menuCoordinator = .init(registry: registry)
+                menuCoordinator = registry.map { .init(registry: $0) }
                 menuHost.coordinator = menuCoordinator
                 menuHost.attachIfNeeded()
             }
-            let geometry = environment.videoScrollContext
-            minimumContentHeight = geometry?.minimumContentHeight ?? 0
-            let nextReservation = geometry?.reservation ?? 0
+
+            let video = worker.thread == nil ? environment.videoScrollContext : nil
+            minimumContentHeight = video?.minimumContentHeight ?? 0
+            let nextReservation = video?.reservation ?? 0
             if nextReservation != reservation {
                 reservation = nextReservation
-                collectionView?.collectionViewLayout.invalidateLayout()
+                updateLayoutMetrics()
             }
-            apply(rows: worker.rows, revision: worker.rowsRevision, reconfigureAll: modelChanged || appearanceChanged)
-            updateMinimumHeightInset()
-            configureCollapse()
-            guard let collectionView else { return }
-            if worker.scrollRevision != lastScrollRevision {
-                lastScrollRevision = worker.scrollRevision
-                collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top),
-                                                animated: false)
+            requestLayout(rebind: modelChanged || environmentActionsChanged)
+            if worker.thread == nil {
+                updateMinimumHeightInset()
+                configureCollapse()
+            } else if let view = collectionView, abs(view.contentInset.bottom - worker.threadBottomInset) > 0.5 {
+                view.contentInset.bottom = worker.threadBottomInset
+                view.verticalScrollIndicatorInsets.bottom = worker.threadBottomInset
             }
         }
 
-        private func apply(rows: [CommentRowModel], revision: Int, reconfigureAll: Bool) {
-            guard let dataSource, reconfigureAll || appliedRowsRevision != revision else { return }
-            let hadSnapshot = appliedRowsRevision != nil
-            appliedRowsRevision = revision
-            let previousRows = rowsByID
-            let previousIDs = appliedCommentIDs
-            var newByID: [Int: CommentRowModel] = [:]
-            newByID.reserveCapacity(rows.count)
-            var commentIDs: [Int] = []
-            commentIDs.reserveCapacity(rows.count)
-            var ids: [ItemID] = [.header]
-            ids.reserveCapacity(rows.count + 2)
-            var changed: [ItemID] = reconfigureAll && hadSnapshot ? [.header, .footer] : []
-            for row in rows {
-                let id = row.comment.id
-                newByID[id] = row
-                commentIDs.append(id)
-                ids.append(.comment(id))
-                if let previous = previousRows[id], reconfigureAll || previous != row { changed.append(.comment(id)) }
+        private func resetRowsForModelChange() {
+            layoutTask = nil
+            layoutVersion &+= 1
+            rows.removeAll()
+            indices.removeAll()
+            rowGeometries.removeAll()
+            appliedRowsRevision = nil
+            appliedEnvironment = nil
+            requestedRevision = nil
+            requestedEnvironment = nil
+            requestedThreadRows.removeAll()
+            restoredOffset = false
+            lastScrollRevision = worker.scrollRevision
+            lastInsetInputs = nil
+            chrome = nil
+            chromeHeights.removeAll()
+            chromeHeightKinds.removeAll()
+            chromeMeasurer?.rootView = AnyView(EmptyView())
+            layout?.shrinksDeletedItems = false
+            updateLayoutMetrics(invalidate: false)
+            dataSource?.applySnapshotUsingReloadData(Self.emptySnapshot())
+            layout?.invalidateLayout()
+            if let view = collectionView {
+                view.setContentOffset(CGPoint(x: 0, y: -view.adjustedContentInset.top), animated: false)
             }
-            ids.append(.footer)
-            rowsByID = newByID
-            appliedCommentIDs = commentIDs
-            if previousIDs != appliedCommentIDs {
-                for (indexPath, prefetch) in prefetches
-                where !ids.indices.contains(indexPath.item) || ids[indexPath.item] != prefetch.id {
-                    cancelPrefetch(at: indexPath)
+        }
+
+        private func geometryEnvironment() -> CommentGeometryEnvironment {
+            let width = collectionView?.bounds.width ?? 0
+            return CommentGeometryEnvironment(width: width > 0 ? width : 390, size: environment.dynamicTypeSize,
+                scale: max(1, environment.displayScale), bold: environment.legibilityWeight == .bold,
+                scheme: environment.colorScheme, theme: environment.appThemeColor,
+                includesTimes: environment.commentTimeJump != nil, allowsReply: environment.replyToComment != nil)
+        }
+
+        private func requestLayout(rebind: Bool = false) {
+            guard let collectionView else { return }
+            needsRebind = needsRebind || rebind
+            guard collectionView.bounds.width > 0 else { return }
+            let spec = geometryEnvironment()
+            if rebind || requestedEnvironment != spec {
+                worker.viewModel.registerPageWarmup(for: warmupOwner, rootID: worker.thread?.id) { rows in
+                    _ = try await CommentRowGeometry.prepare(rows, environment: spec)
+                }
+            }
+            let chromeChanged = updateChrome(spec)
+            let isThread = worker.thread != nil
+            let inputsChanged = isThread ? requestedThreadRows != worker.rows : requestedRevision != worker.rowsRevision
+            guard rebind || inputsChanged || requestedEnvironment != spec else {
+                if chromeChanged && layoutTask == nil { updateLayoutMetrics() }
+                applyScrollChanges()
+                schedulePagination()
+                return
+            }
+            layoutTask?.cancel()
+            layoutTask = nil
+            layoutVersion &+= 1
+            let version = layoutVersion
+            requestedRevision = worker.rowsRevision
+            requestedThreadRows = isThread ? worker.rows : []
+            requestedEnvironment = spec
+
+            let next = worker.rows
+            let revision = worker.rowsRevision
+            let refresh = needsRebind || appliedEnvironment != spec
+            let delta = refresh || isThread ? nil : worker.viewModel.rootRowChange
+            let incremental = delta?.baseRevision == appliedRowsRevision && delta != nil
+                && rows.count + (delta?.appendedCount ?? 0) == next.count
+            var changedIndices: [Int] = []
+            if incremental, let delta {
+                changedIndices = delta.changedIDs.compactMap { indices[$0] }
+                changedIndices.append(contentsOf: rows.count..<next.count)
+            } else {
+                changedIndices = next.indices.filter { index in
+                    let row = next[index]
+                    guard !refresh, let old = indices[row.comment.id] else { return true }
+                    return rows[old] != row
                 }
             }
 
-            var snapshot = NSDiffableDataSourceSnapshot<Int, ItemID>()
-            snapshot.appendSections([0])
-            snapshot.appendItems(ids, toSection: 0)
-            // 新出现的行由 cell 配置自然补齐；已有行只有快照变化时才重新配置。
-            if !changed.isEmpty { snapshot.reconfigureItems(changed) }
-            let animate = worker.animatesRemoval && !reconfigureAll && !previousIDs.isEmpty
-            let removal = animate && RemovalFill.isRemovalOnly(previousIDs, appliedCommentIDs)
-            let nested = animate && previousIDs == appliedCommentIDs && Self.removedPreviewReplies(from: previousRows, to: rows)
-            if removal || nested,
-               let layout = collectionView?.collectionViewLayout as? RemovalFillLayout {
-                layout.shrinksDeletedItems = removal
-                RemovalFill.perform {
-                    dataSource.apply(snapshot, animatingDifferences: true)
-                    self.collectionView?.layoutIfNeeded()
-                } completion: { [weak self] _ in
-                    layout.shrinksDeletedItems = false
-                    self?.updateMinimumHeightInset()
+            // Network pages warm this cache before publishing. Small changes
+            // complete in the current update so taps can update immediately.
+            var prepared: [Int: CommentRowGeometry] = [:]
+            var misses: [GeometryMiss] = []
+            for index in changedIndices {
+                let row = next[index]
+                if let geometry = CommentRowGeometry.cached(row, environment: spec) {
+                    prepared[index] = geometry
+                } else {
+                    let previous = indices[row.comment.id].map { rowGeometries[$0] }
+                    misses.append(GeometryMiss(index: index, row: row, previous: previous))
+                }
+            }
+            let finish: ([Int: CommentRowGeometry]) -> Void = { [weak self] prepared in
+                guard let self, self.layoutVersion == version else { return }
+                self.layoutTask = nil
+                self.needsRebind = false
+                self.commit(next, revision: revision, spec: spec, prepared: prepared,
+                            incremental: incremental, rebind: refresh)
+            }
+            if misses.count <= 4 {
+                for miss in misses { prepared[miss.index] = miss.prepare(environment: spec) }
+                finish(prepared)
+            } else {
+                layoutTask = Task { [misses, prepared] in
+                    guard let completed = try? await Self.prepareMisses(misses, into: prepared, environment: spec),
+                          !Task.isCancelled else { return }
+                    finish(completed)
+                }
+            }
+        }
+
+        private struct GeometryMiss: Sendable {
+            let index: Int
+            let row: CommentRowModel
+            let previous: CommentRowGeometry?
+
+            func prepare(environment: CommentGeometryEnvironment) -> CommentRowGeometry {
+                CommentRowGeometry.prepared(row, environment: environment, reusing: previous)
+            }
+        }
+
+        @concurrent private static func prepareMisses(_ misses: [GeometryMiss], into prepared: [Int: CommentRowGeometry],
+                                                      environment: CommentGeometryEnvironment) async throws -> [Int: CommentRowGeometry] {
+            var result = prepared
+            for miss in misses {
+                try Task.checkCancellation()
+                result[miss.index] = miss.prepare(environment: environment)
+            }
+            return result
+        }
+
+        private func commit(_ next: [CommentRowModel], revision: Int, spec: CommentGeometryEnvironment,
+                            prepared: [Int: CommentRowGeometry], incremental: Bool, rebind: Bool) {
+            guard let dataSource else { return }
+            let initial = appliedRowsRevision == nil
+            let previousCount = rows.count
+            var nestedRemoval = false
+            let changed = prepared.keys.compactMap { index -> ItemID? in
+                let row = next[index]
+                let id = row.comment.id
+                guard let oldIndex = indices[id] else { return nil }
+                if worker.animatesRemoval && !rebind {
+                    nestedRemoval = nestedRemoval || RemovalFill.isRemovalOnly(
+                        rows[oldIndex].previewReplies.map(\.comment.id), row.previewReplies.map(\.comment.id))
+                }
+                return .comment(id)
+            }
+
+            var structurallyChanged = initial
+            var removal = false
+            var replacementIDs: [Int]?
+            if incremental {
+                structurallyChanged = next.count > previousCount
+            } else {
+                let oldIDs = rows.map(\.comment.id)
+                let ids = next.map(\.comment.id)
+                structurallyChanged = initial || oldIDs != ids
+                if structurallyChanged {
+                    replacementIDs = ids
+                    removal = worker.animatesRemoval && !rebind && RemovalFill.isRemovalOnly(oldIDs, ids)
+                }
+            }
+
+            var metricsChanged = structurallyChanged || appliedEnvironment?.width != spec.width
+                || stagedChromeHeights != chromeHeights
+            if let ids = replacementIDs {
+                rowGeometries = next.indices.map { index in
+                    if let geometry = prepared[index] { return geometry }
+                    return rowGeometries[indices[next[index].comment.id]!]
+                }
+                indices.removeAll(keepingCapacity: true)
+                for (index, id) in ids.enumerated() { indices[id] = index }
+            } else {
+                for (index, geometry) in prepared where index < previousCount {
+                    metricsChanged = metricsChanged || rowGeometries[index].totalHeight != geometry.totalHeight
+                    rowGeometries[index] = geometry
+                }
+                for index in previousCount..<next.count {
+                    indices[next[index].comment.id] = index
+                    rowGeometries.append(prepared[index]!)
+                }
+            }
+            rows = next
+            appliedRowsRevision = revision
+            appliedEnvironment = spec
+            if rebind, !initial {
+                prefetch.cancelAll()
+            } else if !changed.isEmpty {
+                prefetch.invalidate(ids: Set(changed.compactMap(\.commentID)))
+            }
+
+            if metricsChanged {
+                var snapshot = dataSource.snapshot()
+                if let ids = replacementIDs {
+                    snapshot = NSDiffableDataSourceSnapshot<Int, ItemID>()
+                    snapshot.appendSections([0])
+                    var items = ids.map(ItemID.comment)
+                    items.insert(.header, at: worker.thread == nil || items.isEmpty ? 0 : 1)
+                    items.append(.footer)
+                    snapshot.appendItems(items)
+                } else if structurallyChanged {
+                    snapshot.insertItems(next[previousCount...].map { .comment($0.comment.id) }, beforeItem: .footer)
+                }
+                if structurallyChanged {
+                    let items = snapshot.itemIdentifiers(inSection: 0)
+                    prefetch.reconcile { items.indices.contains($0.item) ? items[$0.item].commentID : nil }
+                }
+                if !changed.isEmpty { snapshot.reconfigureItems(changed) }
+                if rebind, !initial { snapshot.reconfigureItems([.header, .footer]) }
+                let changes = { [self] in
+                    self.updateLayoutMetrics(invalidate: false)
+                    if structurallyChanged || rebind || !changed.isEmpty {
+                        dataSource.apply(snapshot, animatingDifferences: removal || nestedRemoval) { [weak self] in
+                            self?.collectionView?.setNeedsLayout()
+                            self?.updateMinimumHeightInset()
+                            self?.schedulePagination()
+                        }
+                    }
+                    self.layout?.invalidateLayout()
+                }
+                if removal || nestedRemoval {
+                    layout?.shrinksDeletedItems = removal
+                    RemovalFill.perform {
+                        changes()
+                        self.collectionView?.layoutIfNeeded()
+                    } completion: { [weak self] _ in
+                        self?.layout?.shrinksDeletedItems = false
+                        self?.updateMinimumHeightInset()
+                    }
+                } else {
+                    changes()
                 }
             } else {
-                dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
-                    self?.updateMinimumHeightInset()
+                // UIKit also returns already prepared cells that have yet to appear.
+                for id in changed {
+                    guard let path = dataSource.indexPath(for: id),
+                          let cell = collectionView?.cellForItem(at: path) as? NativeCommentCell else { continue }
+                    configure(cell, id: id)
                 }
             }
+            updateMinimumHeightInset()
+            applyScrollChanges()
+            schedulePagination()
+        }
 
-            if !restoredOffset, !rows.isEmpty {
+        private func applyScrollChanges() {
+            guard let view = collectionView else { return }
+            if worker.scrollRevision != lastScrollRevision {
+                lastScrollRevision = worker.scrollRevision
+                restoredOffset = true
+                view.setContentOffset(CGPoint(x: 0, y: -view.adjustedContentInset.top), animated: false)
+            } else if !restoredOffset, !rows.isEmpty {
                 restoredOffset = true
                 let offset = worker.initialOffset
                 guard offset > 0 else { return }
-                // 首次内容布局完成后再恢复，避免内容高度还是估算值时被限位。
-                DispatchQueue.main.async { [weak self] in
-                    guard let view = self?.collectionView else { return }
-                    view.layoutIfNeeded()
-                    view.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+                let revision = lastScrollRevision
+                DispatchQueue.main.async { [weak self, weak view, model = worker.viewModel] in
+                    guard let self, self.worker.viewModel === model, self.worker.scrollRevision == revision else { return }
+                    view?.layoutIfNeeded()
+                    view?.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
                 }
             }
         }
 
-        /// 根评论还在，只是楼中楼预览少了。这一行变矮，下面的评论要跟着上移。
-        private static func removedPreviewReplies(from previous: [Int: CommentRowModel], to rows: [CommentRowModel]) -> Bool {
-            var shrank = false
-            for row in rows {
-                guard let old = previous[row.comment.id] else { return false }
-                let oldIDs = old.previewReplies.map(\.comment.id)
-                let newIDs = row.previewReplies.map(\.comment.id)
-                if oldIDs == newIDs { continue }
-                guard RemovalFill.isRemovalOnly(oldIDs, newIDs) else { return false }
-                shrank = true
-            }
-            return shrank
+        private func updateLayoutMetrics(invalidate: Bool = true) {
+            guard let layout else { return }
+            var values = rowGeometries.map(\.totalHeight)
+            stagedChromeHeights = chromeHeights
+            values.insert(chromeHeights[.header] ?? 0, at: worker.thread == nil || values.isEmpty ? 0 : 1)
+            values.append(chromeHeights[.footer] ?? 0)
+            layout.stageHeights(values, width: appliedEnvironment?.width ?? geometryEnvironment().width, reservation: reservation)
+            if invalidate { layout.invalidateLayout() }
         }
 
         private func configureCollapse() {
@@ -242,60 +494,175 @@ struct CommentCollectionView: UIViewRepresentable {
             collapse.attach()
         }
 
-        /// 评论区不足一屏时仍能完整收起头部：把差额补到内容底部。
         private func updateMinimumHeightInset() {
-            guard let view = collectionView else { return }
-            let needed = max(0, minimumContentHeight - view.contentSize.height)
-            if abs(view.contentInset.bottom - needed) > 0.5 {
-                view.contentInset.bottom = needed
+            guard worker.thread == nil, let view = collectionView else { return }
+            let content = layout?.contentHeight ?? view.contentSize.height
+            if let lastInsetInputs, abs(lastInsetInputs.content - content) <= 0.5,
+               abs(lastInsetInputs.minimum - minimumContentHeight) <= 0.5 { return }
+            lastInsetInputs = (content, minimumContentHeight)
+            let needed = max(0, minimumContentHeight - content)
+            if abs(view.contentInset.bottom - needed) > 0.5 { view.contentInset.bottom = needed }
+        }
+
+        private func configure(_ cell: NativeCommentCell, id: ItemID) {
+            guard let commentID = id.commentID, let index = indices[commentID] else { return }
+            bind(cell, row: rows[index], geometry: rowGeometries[index])
+        }
+
+        private func bind(_ cell: NativeCommentCell, row: CommentRowModel, geometry: CommentRowGeometry) {
+            let actions = NativeCommentActions(
+                author: { [weak self] in self?.environment.openCommentAuthor?($0) },
+                link: { [weak self] url in
+                    if let time = CommentTimeLinks.seconds(from: url) { self?.environment.commentTimeJump?(time) }
+                    else { self?.environment.openURL(url) }
+                },
+                like: { [weak self] comment in
+                    guard let self else { return }
+                    self.actions.toggleLike(comment, isLoggedIn: self.worker.account?.isLoggedIn ?? false)
+                },
+                reply: { [weak self] in self?.environment.replyToComment?($0) },
+                expand: { [weak self] in self?.actions.toggleExpansion($0) },
+                thread: { [weak self] in self?.environment.openCommentThread($0) },
+                picture: { [weak self] in self?.environment.openImageViewer($0) },
+                menu: environment.commentMenuRegistry)
+            cell.configure(row: row, layout: geometry, resources: CommentResources(comment: row.comment, layout: geometry),
+                           actions: actions, store: environment.commentEmoteStore, pipeline: environment.imagePipeline)
+        }
+
+        private func updateChrome(_ spec: CommentGeometryEnvironment) -> Bool {
+            let model = worker.viewModel
+            let state: ChromeState
+            if let root = worker.thread {
+                state = ChromeState(count: model.replyCount(for: root), waiting: model.isWaitingForFirstReplies(root),
+                    loading: model.isLoadingReplies(root), error: model.replyErrors[root.id], reloadFailed: false,
+                    isEmpty: worker.rows.count <= 1, showsReplySkeleton: worker.showsReplySkeleton)
+            } else {
+                state = ChromeState(count: model.displayCount, waiting: model.isWaitingForFirstComments,
+                    loading: model.isLoadingMore, error: model.errorMessage, reloadFailed: model.didFailReload,
+                    isEmpty: worker.rows.isEmpty, showsReplySkeleton: false)
+            }
+            let appearanceChanged = chromeEnvironment != spec || chromeLocale != environment.locale
+            guard state != chrome || appearanceChanged else { return false }
+            let oldCount = chrome?.count
+            chrome = state
+            chromeEnvironment = spec
+            chromeLocale = environment.locale
+            let thread = worker.thread != nil
+            let header: ChromeHeight
+            let footer: ChromeHeight
+            if thread {
+                header = .replyTitle
+                if state.showsReplySkeleton && state.waiting { footer = .measured(.skeleton) }
+                else if state.loading { footer = .paging }
+                else if let error = state.error { footer = .measured(.failure(error, isEmpty: state.isEmpty, paging: false)) }
+                else { footer = state.isEmpty ? .measured(.noReplies) : .empty }
+            } else {
+                header = state.error.flatMap { state.reloadFailed && !state.isEmpty
+                    ? .measured(.failure($0, isEmpty: false, paging: false)) : nil } ?? .sort
+                if state.waiting { footer = .measured(.skeleton) }
+                else if let error = state.error, !state.reloadFailed, !state.isEmpty {
+                    footer = .measured(.failure(error, isEmpty: false, paging: state.loading))
+                } else { footer = state.loading ? .paging : .empty }
+            }
+            var needsLayout = false
+            for (id, kind) in [(ItemID.header, header), (.footer, footer)] {
+                let kindChanged = chromeHeightKinds[id] != kind
+                if kindChanged || appearanceChanged {
+                    chromeHeightKinds[id] = kind
+                    let height = chromeHeight(for: id, kind: kind, spec: spec)
+                    needsLayout = needsLayout || chromeHeights[id] != height
+                    chromeHeights[id] = height
+                }
+                if kindChanged || appearanceChanged || (id == .header && thread && oldCount != state.count) {
+                    reconfigureVisibleChrome(id)
+                }
+            }
+            return needsLayout
+        }
+
+        private func chromeHeight(for id: ItemID, kind: ChromeHeight, spec: CommentGeometryEnvironment) -> CGFloat {
+            switch kind {
+            case .sort:
+                // The sort button and count are single-line in the native list.
+                return spec.aligned(CommentSortHeader.height(forLineHeight: spec.font(.subheadline, weight: .semibold).lineHeight))
+            case .replyTitle:
+                return Self.replyTitleTop + Self.replyTitleBottom + 1 / spec.scale
+                    + spec.aligned(spec.font(.footnote, weight: .semibold).lineHeight)
+            case .empty:
+                return 0
+            case .paging:
+                return LoadingTaskAnchor.side + 2 * CommentLayout.paginationFooterPadding
+            case .measured:
+                let host = chromeMeasurer ?? UIHostingController(rootView: AnyView(EmptyView()))
+                chromeMeasurer = host
+                host.rootView = AnyView(chromeContent(for: id)
+                    .environment(\.dynamicTypeSize, spec.size)
+                    .environment(\.displayScale, spec.scale)
+                    .environment(\.legibilityWeight, environment.legibilityWeight)
+                    .environment(\.locale, environment.locale)
+                    .environment(\.layoutDirection, environment.layoutDirection))
+                let size = host.sizeThatFits(in: CGSize(width: spec.width, height: .greatestFiniteMagnitude))
+                host.rootView = AnyView(EmptyView())
+                return max(0, spec.aligned(size.height))
             }
         }
 
-        private func configure(_ cell: UICollectionViewCell, id: ItemID) {
+        private func reconfigureVisibleChrome(_ id: ItemID) {
+            guard let path = dataSource?.indexPath(for: id),
+                  let cell = collectionView?.cellForItem(at: path) else { return }
+            configureChrome(cell, id: id)
+        }
+
+        private static let replyTitleTop: CGFloat = 14
+        private static let replyTitleBottom: CGFloat = 6
+
+        private func configureChrome(_ cell: UICollectionViewCell, id: ItemID) {
             cell.contentConfiguration = UIHostingConfiguration {
-                content(for: id)
-                    .environment(\.self, environment)
-                    .environment(\.removalFillTracksIdentity, false)
-            }
-            .margins(.all, 0)
-            .minSize(height: 0)
+                chromeContent(for: id).environment(\.self, environment)
+            }.margins(.all, 0).minSize(height: 0)
         }
 
         @ViewBuilder
-        private func content(for id: ItemID) -> some View {
-            switch id {
-            case .header:
+        private func chromeContent(for id: ItemID) -> some View {
+            if let root = worker.thread, let chrome {
+                if id == .header {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Divider()
+                        Text(chrome.count > 0 ? String(localized: "全部回复 \(chrome.count)") : String(localized: "全部回复"))
+                            .font(.app(.footnote, weight: .semibold))
+                            .foregroundStyle(.primary.opacity(CommentLayout.emphasisOpacity))
+                            .padding(.horizontal, CommentLayout.pageHorizontalInset)
+                            .lineLimit(1)
+                            .padding(.top, Self.replyTitleTop).padding(.bottom, Self.replyTitleBottom)
+                    }
+                } else if chrome.showsReplySkeleton, chrome.waiting {
+                    VideoCommentSkeleton(rowCount: 2, label: "正在加载回复")
+                } else if chrome.loading {
+                    LoadingTaskAnchor().frame(maxWidth: .infinity).padding(CommentLayout.paginationFooterPadding)
+                } else if let error = chrome.error {
+                    let viewModel = worker.viewModel
+                    InlineLoadFailure(title: chrome.isEmpty ? "回复加载失败" : "无法加载更多回复", message: error) {
+                        Task { await viewModel.retryReplies(for: root) }
+                    }
+                } else if chrome.isEmpty {
+                    ContentUnavailableView("还没有回复", systemImage: "bubble.left").padding(.vertical, 40)
+                }
+            } else if id == .header {
                 VStack(spacing: 0) {
-                    CommentSortHeader(viewModel: worker.viewModel)
-                    if let message = worker.viewModel.errorMessage, !worker.viewModel.comments.isEmpty,
-                       worker.viewModel.didFailReload {
+                    CommentSortHeader(viewModel: worker.viewModel).lineLimit(1)
+                    if let message = chrome?.error, chrome?.isEmpty == false, chrome?.reloadFailed == true {
                         CommentListLoadFailure(viewModel: worker.viewModel, message: message)
                     }
                 }
-            case .comment(let commentID):
-                if let model = rowsByID[commentID] {
-                    CommentRow(model: model, actions: actions)
-                        .equatable()
-                        .id(ObjectIdentifier(actions))
-                        .padding(.horizontal, CommentLayout.pageHorizontalInset)
-                        .padding(.vertical, CommentLayout.rowVerticalPadding)
-                }
-            case .footer:
+            } else {
                 CommentListFooter(viewModel: worker.viewModel)
             }
         }
 
-        // MARK: 下拉刷新
-
         @objc private func refreshPulled(_ control: UIRefreshControl) {
-            let viewModel = worker.viewModel
-            Task {
-                await viewModel.refresh()
-                control.endRefreshing()
-            }
+            let model = worker.viewModel
+            Task { await model.refresh(); control.endRefreshing() }
         }
-
-        // MARK: 滚动
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             updateMinimumHeightInset()
@@ -305,59 +672,62 @@ struct CommentCollectionView: UIViewRepresentable {
         func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell,
                             forItemAt indexPath: IndexPath) {
             updateMinimumHeightInset()
-            guard let id = dataSource?.itemIdentifier(for: indexPath),
-                  case .comment(let commentID) = id,
-                  let comment = rowsByID[commentID]?.comment else { return }
-            let viewModel = worker.viewModel
-            guard viewModel.isInPaginationWindow(commentID) else { return }
-            Task { await viewModel.loadMoreIfNeeded(current: comment) }
+            guard let cell = cell as? NativeCommentCell,
+                  let id = dataSource?.itemIdentifier(for: indexPath)?.commentID else { return }
+            prefetch.willDisplay(cellID: ObjectIdentifier(cell), at: indexPath, id: id)
+            cell.willDisplay(pipeline: environment.imagePipeline)
+            schedulePagination(entering: id)
         }
 
-        // MARK: 预取
+        func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell,
+                            forItemAt indexPath: IndexPath) {
+            let id = ObjectIdentifier(cell)
+            prefetch.didEndDisplaying(cellID: id)
+            // UIKit may redisplay a prepared cell without running its registration again.
+            // Its background layout is still useful. Image consumers are tied to visibility.
+            (cell as? NativeCommentCell)?.endDisplaying()
+        }
+
+        private func schedulePagination(entering id: Int? = nil) {
+            let model = worker.viewModel
+            guard pagination == nil, let collectionView, let dataSource else { return }
+            let tail: [CommentRowModel]
+            if let root = worker.thread {
+                guard model.hasMoreReplies(root), !model.isLoadingReplies(root), model.replyErrors[root.id] == nil else { return }
+                tail = Array(rows.dropFirst().suffix(3))
+            } else {
+                guard model.hasMore, !model.isLoading, !model.isRefreshing, !model.isLoadingMore, model.errorMessage == nil else { return }
+                tail = Array(rows.suffix(CommentsViewModel.paginationWindow))
+            }
+            let visible = id.map { [$0] } ?? collectionView.indexPathsForVisibleItems.compactMap {
+                dataSource.itemIdentifier(for: $0)?.commentID
+            }
+            guard let comment = tail.last(where: { visible.contains($0.comment.id) })?.comment else { return }
+            pagination = Task { [weak self, root = worker.thread] in
+                if let root { await model.loadMoreRepliesIfNeeded(current: comment, root: root) }
+                else { await model.loadMoreIfNeeded(current: comment) }
+                guard !Task.isCancelled else { return }
+                self?.pagination = nil
+            }
+        }
 
         func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-            let scale = collectionView.traitCollection.displayScale
-            let typeSize = environment.dynamicTypeSize
-            let emoteScale = environment.displayScale
-            let pipeline = environment.imagePipeline
-            let emoteStore = environment.commentEmoteStore
-            for indexPath in indexPaths {
-                guard let id = dataSource?.itemIdentifier(for: indexPath),
-                      case .comment(let commentID) = id,
-                      prefetches[indexPath] == nil,
-                      let comment = rowsByID[commentID]?.comment else { continue }
-                let width = collectionView.bounds.width - 2 * CommentLayout.pageHorizontalInset
-                    - CommentLayout.avatarSize - 2 * CommentLayout.avatarTextSpacing
-                let metrics = CommentMessageMetrics(message: comment.message, emotes: comment.emotes,
-                    links: comment.content.jumpURLs, size: typeSize, scale: emoteScale,
-                    includesTimes: environment.commentTimeJump != nil, bold: environment.legibilityWeight == .bold,
-                    locale: environment.locale, direction: environment.layoutDirection)
-                var tasks: [Task<Void, Never>] = [Task.detached(priority: .utility) {
-                    guard !Task.isCancelled else { return }
-                    _ = metrics.canExpand(at: width)
-                }]
-                if let task = BiliImageLoader.prefetch(comment.member.secureAvatarURL,
-                                                       pointSize: CGSize(width: CommentLayout.avatarSize,
-                                                                         height: CommentLayout.avatarSize),
-                                                       scale: scale, pipeline: pipeline) {
-                    tasks.append(task)
-                }
-                if !comment.emotes.isEmpty {
-                    tasks.append(Task {
-                        await CommentEmoteText.preload(comment.emotes, store: emoteStore, textStyle: .subheadline,
-                                                       typeSize: typeSize, scale: emoteScale)
-                    })
-                }
-                prefetches[indexPath] = Prefetch(id: id, tasks: tasks)
+            let spec = appliedEnvironment ?? geometryEnvironment()
+            for path in indexPaths {
+                let id = dataSource?.itemIdentifier(for: path)?.commentID
+                let index = id.flatMap { indices[$0] }
+                let row: CommentRowModel
+                if let index { row = rows[index] }
+                else if !(collectionView is CommentCollectionScrollView), worker.rows.indices.contains(path.item - 1) {
+                    row = worker.rows[path.item - 1]
+                } else { continue }
+                prefetch.prefetch(at: path, row: row, environment: spec, store: environment.commentEmoteStore,
+                                  pipeline: environment.imagePipeline, geometry: index.map { rowGeometries[$0] })
             }
         }
 
         func collectionView(_ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath]) {
-            for indexPath in indexPaths { cancelPrefetch(at: indexPath) }
-        }
-
-        private func cancelPrefetch(at indexPath: IndexPath) {
-            prefetches.removeValue(forKey: indexPath)?.tasks.forEach { $0.cancel() }
+            prefetch.cancel(at: indexPaths)
         }
     }
 }
