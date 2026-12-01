@@ -42,6 +42,44 @@ final class SystemNowPlayingCenterTests: XCTestCase {
         XCTAssertFalse(idleDisabled)
     }
 
+    func testMetadataRefreshOnlyPublishesChangesAndUsesLatestControls() {
+        var play: (@MainActor () -> Void)?
+        var commands: [Bool] = [], seeks: [Bool] = [], remoteEvents: [Bool] = []
+        var states: [MPNowPlayingPlaybackState] = [], titles: [String] = []
+        let output = SystemMediaOutput(setInfo: { titles.append($0?[MPMediaItemPropertyTitle] as? String ?? "") },
+            setPlaybackState: { states.append($0) }, setCommandsEnabled: { commands.append($0) },
+            setSeekEnabled: { seeks.append($0) }, receiveRemoteEvents: { remoteEvents.append($0) },
+            installHandlers: { action, _, _, _ in play = action; return {} })
+        let center = SystemNowPlayingCenter(output: output, notifications: NotificationCenter(),
+            interruptionObject: nil, idleTimer: PlaybackIdleTimer(isApplicationActive: true, setDisabled: { _ in }),
+            artworkLoader: { _ in throw URLError(.notConnectedToInternet) })
+        let session = UUID(), replacement = UUID()
+        var selected = 0
+        func activate(_ id: UUID, _ title: String, _ control: Int, live: Bool = false) {
+            center.activate(sessionID: id, metadata: .init(identifier: "fixture", title: title, artist: "", isLiveStream: live),
+                            onPlay: { selected = control }, onPause: {}, onToggle: {}, onSeek: { _ in })
+        }
+        activate(session, "Entry", 1)
+        activate(session, "Entry", 2)
+        play?()
+        XCTAssertEqual(selected, 2)
+        XCTAssertEqual(titles, ["Entry"])
+        activate(session, "Detail", 3)
+        XCTAssertEqual(titles, ["Entry", "Detail"])
+        activate(replacement, "Detail", 4)
+        XCTAssertEqual(titles, ["Entry", "Detail", "Detail"])
+        center.deactivate(sessionID: session)
+        play?()
+        XCTAssertEqual(selected, 4)
+        activate(replacement, "Live", 5, live: true)
+        XCTAssertEqual(seeks, [true, false])
+        XCTAssertEqual(commands, [false, true])
+        XCTAssertEqual(remoteEvents, [true])
+        XCTAssertEqual(states, [.paused, .paused])
+        center.deactivate(sessionID: replacement)
+        XCTAssertEqual(remoteEvents, [true, false])
+    }
+
     func testAudioInterruptionPausesActivePlayerWithoutAutomaticallyResuming() {
         let notifications = NotificationCenter()
         var idleDisabled = false

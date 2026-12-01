@@ -163,15 +163,19 @@ final class DanmakuEngine: UIView {
     // MARK: - 时间轴注入（视频）
 
     func prepare(items: [DanmakuItem]) {
-        var needsSort = false
-        for index in items.indices.dropFirst() {
-            if !(items[index - 1].time <= items[index].time) {
-                needsSort = true
-                break
-            }
+        prepare(orderedItems: Self.ordered(items), at: 0)
+    }
+
+    nonisolated static func ordered(_ items: [DanmakuItem]) -> [DanmakuItem] {
+        for index in items.indices.dropFirst() where !(items[index - 1].time <= items[index].time) {
+            return items.sorted { $0.time < $1.time }
         }
-        self.items = needsSort ? items.sorted { $0.time < $1.time } : items
-        clear(keepTimelineAt: 0)
+        return items
+    }
+
+    func prepare(orderedItems: [DanmakuItem], at time: TimeInterval) {
+        items = orderedItems
+        clear(keepTimelineAt: time)
     }
 
     func update(currentTime: TimeInterval) {

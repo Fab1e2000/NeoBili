@@ -148,7 +148,8 @@ struct HistoryView: View {
                     cid: summary.cid > 0 ? summary.cid : nil,
                     cover: summary.pic,
                     title: summary.title,
-                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .history
+                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .history,
+                    dimension: summary.dimension
                 ),
                 from: "history-\(summary.bvid)"
             )

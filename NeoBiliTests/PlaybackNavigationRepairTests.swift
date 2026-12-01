@@ -34,6 +34,21 @@ final class PlaybackNavigationRepairTests: XCTestCase {
         XCTAssertEqual(store.activeCid, 103)
     }
 
+    func testRelatedCardWithZeroCidUsesResolvedPartForPlayback() async throws {
+        let gate = NavigationDetailGate()
+        let store = try makeStore(loader: { _ in try await gate.load() })
+        defer { store.close(); gate.cancelAll() }
+        let video = detail(bvid: "BVRelated", aid: 2, cid: 201)
+        store.openRelated(VideoSummary(bvid: video.bvid, aid: video.aid, cid: 0, title: video.title, pic: "", desc: "",
+                                       duration: 1, pubdate: 0, owner: video.owner, stat: video.stat), forceAutoPlay: true)
+        XCTAssertNil(store.activeCid)
+        XCTAssertNil(store.player)
+        try await waitUntil { gate.pending[1] != nil }
+        gate.resolve(1, value: video)
+        try await waitUntil { store.player != nil }
+        XCTAssertEqual(store.player?.cid, video.cid)
+    }
+
     func testSameVideoReopenKeepsSelectedPart() throws {
         let store = try makeStore()
         defer { store.close() }
@@ -66,6 +81,26 @@ final class PlaybackNavigationRepairTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
         XCTAssertEqual(store.player?.cid, 777)
         XCTAssertEqual(store.commentsViewModel?.oid, 77)
+    }
+
+    func testColdPagePublishesLoadedDetailAtCompletedEntrance() async throws {
+        let gate = NavigationDetailGate()
+        let store = try makeStore(loader: { _ in try await gate.load() })
+        defer { store.close(); gate.cancelAll() }
+        store.open(VideoDetailRoute(bvid: "BVZoom"), from: "card")
+        if let pending = store.pendingPresentationID { store.miniPlayerSourceDidLayout(request: pending) }
+        let model = try XCTUnwrap(store.detailViewModel)
+        try await waitUntil { gate.pending[1] != nil }
+        gate.resolve(1, value: detail(bvid: "BVZoom", aid: 7, cid: 11))
+        try await waitUntil { store.commentsViewModel?.oid == 7 }
+        XCTAssertEqual(model.detail?.cid, 11)
+        XCTAssertNil(store.presentedDetailModel)
+        store.videoPageDidAppear()
+        XCTAssertTrue(store.presentedDetailModel === model)
+        XCTAssertEqual(store.presentedDetailModel?.detail?.cid, 11)
+        XCTAssertEqual(gate.requests, 1)
+        store.openCommentVideo(.init(bvid: "BVLinked"))
+        XCTAssertTrue(store.presentedDetailModel === store.detailViewModel)
     }
 
     func testLateCancelledDetailCannotBuildStateForAnotherVideo() async throws {

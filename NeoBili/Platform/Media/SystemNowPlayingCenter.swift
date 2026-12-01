@@ -82,8 +82,9 @@ final class SystemNowPlayingCenter: SystemMediaControlling {
         onToggle: @escaping () -> Void,
         onSeek: @escaping (TimeInterval) -> Void
     ) {
+        let wasInactive = activeSessionID == nil
         let isNewSession = activeSessionID != sessionID
-        let artworkChanged = metadata?.artworkURL != newMetadata.artworkURL
+        let previousMetadata = metadata
         activeSessionID = sessionID
         metadata = newMetadata
         playHandler = onPlay
@@ -91,6 +92,8 @@ final class SystemNowPlayingCenter: SystemMediaControlling {
         toggleHandler = onToggle
         seekHandler = onSeek
 
+        // Replace controls even when the entry and detail describe identical media.
+        guard isNewSession || previousMetadata != newMetadata else { return }
         if isNewSession {
             duration = 0
             elapsed = 0
@@ -99,14 +102,15 @@ final class SystemNowPlayingCenter: SystemMediaControlling {
             output.setPlaybackState(.paused)
             idleTimer.update(isPlaying: false)
         }
-        setCommandsEnabled(true)
-        output.setSeekEnabled(!newMetadata.isLiveStream)
-        // 纯 SwiftUI 生命周期里没有 viewController 做第一响应者，必须显式
-        // 打开远程控制事件，系统才会把本 App 登记为「正在播放」的媒体应用
-        // （灵动岛 / 锁屏 / 控制中心的卡片都挂在这个登记上）。
-        output.receiveRemoteEvents(true)
+        if wasInactive {
+            setCommandsEnabled(true)
+            output.receiveRemoteEvents(true)
+        }
+        if previousMetadata?.isLiveStream != newMetadata.isLiveStream {
+            output.setSeekEnabled(!newMetadata.isLiveStream)
+        }
 
-        if isNewSession || artworkChanged {
+        if isNewSession || previousMetadata?.artworkURL != newMetadata.artworkURL {
             artwork = nil
             loadArtwork(from: newMetadata.artworkURL, sessionID: sessionID)
         }

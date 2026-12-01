@@ -57,6 +57,38 @@ final class InlineVideoLayoutTests: XCTestCase {
         XCTAssertEqual(InlineVideoLayout.aspectRatio(width: 1920, height: 1080, rotation: 180), 16.0 / 9.0)
     }
 
+    func testEntryDimensionKeepsInitialHeightAndDoesNotLeakToAnotherPart() throws {
+        let rotated = VideoDimension(width: 1920, height: 1080, rotate: 90)
+        let route = VideoDetailRoute(bvid: "BVfixture", cid: 42, dimension: rotated)
+        let seed = try XCTUnwrap(route.dimension(for: 42, detail: nil))
+        let initialHeight = InlineVideoLayout.height(for: portraitScreen, aspectRatio:
+            InlineVideoLayout.aspectRatio(width: seed.width, height: seed.height, rotation: seed.rotate))
+        XCTAssertEqual(initialHeight, 554)
+        XCTAssertEqual(initialHeight, InlineVideoLayout.height(for: portraitScreen, aspectRatio: 1080.0 / 1920))
+        XCTAssertNil(route.dimension(for: 52, detail: nil))
+
+        let defaultPart = VideoDetailRoute(bvid: route.bvid, dimension: rotated)
+        XCTAssertEqual(defaultPart.dimension(for: nil, detail: nil), rotated)
+        let detail = try JSONDecoder().decode(VideoDetail.self, from: Data("""
+        {"bvid":"BVfixture","aid":3,"cid":42,"title":"video","desc":"","pic":"","duration":20,
+         "pubdate":1,"owner":{"mid":9,"name":"up","face":""},
+         "stat":{"view":1,"danmaku":0,"like":0,"favorite":0,"coin":0,"share":0,"reply":0},
+         "pages":[{"cid":42,"page":1,"part":"P1","duration":10},
+                  {"cid":52,"page":2,"part":"P2","duration":10,"dimension":{"width":800,"height":800}}]}
+        """.utf8))
+        XCTAssertEqual(defaultPart.dimension(for: 42, detail: detail), rotated)
+        XCTAssertEqual(defaultPart.dimension(for: 52, detail: detail), VideoDimension(width: 800, height: 800))
+
+        var history = PlaybackNavigationHistory()
+        history.record(route, activeCid: 52)
+        let restored = try XCTUnwrap(history.pop())
+        XCTAssertEqual(restored.cid, 52)
+        XCTAssertNil(restored.dimension)
+        history.record(route, activeCid: 52, detail: detail)
+        let knownPart = try XCTUnwrap(history.pop())
+        XCTAssertEqual(knownPart.dimension, VideoDimension(width: 800, height: 800))
+    }
+
     func testPartDimensionsDecodeIndependentlyAndRemainOptional() throws {
         let payload = Data("""
         [

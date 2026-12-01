@@ -162,7 +162,8 @@ struct WatchLaterView: View {
                     cid: summary.cid > 0 ? summary.cid : nil,
                     cover: summary.pic,
                     title: summary.title,
-                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .watchLater
+                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .watchLater,
+                    dimension: summary.dimension
                 ),
                 from: "wl-\(summary.bvid)"
             )

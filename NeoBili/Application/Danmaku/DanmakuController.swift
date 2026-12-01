@@ -41,16 +41,24 @@ final class DanmakuController {
         let cid = cid
         let loader = loader
         loadTask = Task { [weak self] in
-            let loaded = (try? await loader(cid)) ?? []
+            let loaded = (try? await Self.loadOrderedItems(cid: cid, loader: loader)) ?? []
             guard !Task.isCancelled, let self, !self.isShutdown else { return }
             self.items = loaded
             self.state = .ready
             if let engine = self.engine {
-                engine.prepare(items: loaded)
-                engine.seek(to: self.lastTime)
+                engine.prepare(orderedItems: loaded, at: self.lastTime)
                 engine.setTimelinePaused(self.isPaused)
             }
         }
+    }
+
+    @concurrent private static func loadOrderedItems(
+        cid: Int, loader: @Sendable (Int) async throws -> [DanmakuItem]
+    ) async throws -> [DanmakuItem] {
+        try Task.checkCancellation()
+        let items = try await loader(cid)
+        try Task.checkCancellation()
+        return DanmakuEngine.ordered(items)
     }
 
     deinit { MainActor.assumeIsolated { loadTask?.cancel() } }
@@ -59,8 +67,7 @@ final class DanmakuController {
         guard !isShutdown else { return }
         self.engine = engine
         if state == .ready {
-            engine.prepare(items: items)
-            engine.seek(to: lastTime)
+            engine.prepare(orderedItems: items, at: lastTime)
         }
         engine.setTimelinePaused(isPaused)
     }

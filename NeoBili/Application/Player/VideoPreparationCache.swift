@@ -178,11 +178,12 @@ actor VideoPreparationCache {
         await prefetch(bvid: bvid, cid: cid, expectedSessionID: sessionID)
     }
 
-    func prefetch(bvid: String, cid: Int? = nil, expectedSessionID: UUID? = nil) async {
+    func prefetch(bvid: String, cid entryCID: Int? = nil, expectedSessionID: UUID? = nil) async {
         guard !Task.isCancelled else { return }
         let sessionID = synchronizeSession()
         guard expectedSessionID == nil || expectedSessionID == sessionID else { return }
         removeExpiredValues()
+        let cid = entryCID.flatMap { $0 > 0 ? $0 : nil }
         if let cid, playbackURLs[PlaybackKey(sessionID: sessionID, bvid: bvid, cid: cid)] != nil { return }
         if cid == nil, let detail = details[DetailKey(sessionID: sessionID, bvid: bvid)]?.value,
            playbackURLs[PlaybackKey(sessionID: sessionID, bvid: bvid, cid: detail.cid)] != nil { return }
@@ -199,7 +200,13 @@ actor VideoPreparationCache {
                 resolvedCid = try await detail(for: bvid).cid
             }
             try Task.checkCancellation()
-            _ = try await playbackURL(bvid: bvid, cid: resolvedCid, expectedSessionID: sessionID)
+            let owner = UUID()
+            try await withTaskCancellationHandler {
+                _ = try await playbackURL(bvid: bvid, cid: resolvedCid, ownerID: owner,
+                                          expectedSessionID: sessionID)
+            } onCancel: {
+                Task { await self.cancelPlaybackURL(bvid: bvid, cid: resolvedCid, ownerID: owner, sessionID: sessionID) }
+            }
         } catch {
             // 预取失败不能影响列表使用；用户真正点开时仍会正常重试并显示错误。
         }

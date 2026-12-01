@@ -121,6 +121,30 @@ final class DanmakuRegressionTests: XCTestCase {
         XCTAssertEqual(engine.layer.sublayers?.count, 2)
     }
 
+    func testControllerReattachesOrderedTimelineAtCurrentPosition() async {
+        let items = [
+            DanmakuItem(time: 90, text: "future", mode: 5, color: 0xFFFFFF),
+            DanmakuItem(time: 5, text: "first", mode: 5, color: 0xFFFFFF),
+            DanmakuItem(time: 12, text: "second", mode: 5, color: 0xFFFFFF)
+        ]
+        let controller = DanmakuController(bvid: "local", cid: 1, loader: { _ in items })
+        let first = DanmakuEngine(frame: CGRect(x: 0, y: 0, width: 400, height: 240))
+        controller.attach(first)
+        controller.update(currentTime: 5)
+        controller.load()
+        await waitForPendingRequest { controller.state == .ready }
+        controller.update(currentTime: 5)
+        XCTAssertEqual(first.layer.sublayers?.count, 1)
+        controller.detach(first)
+
+        controller.update(currentTime: 12)
+        let second = DanmakuEngine(frame: first.frame)
+        controller.attach(second)
+        controller.update(currentTime: 12)
+        XCTAssertEqual(second.layer.sublayers?.count, 1, "Reattach seeks past previously played items")
+        controller.shutdown()
+    }
+
     func testLiveStandardHeaderColorDoesNotRequireExtraJSON() throws {
         let model = LiveDanmakuModel()
         let data = try JSONSerialization.data(withJSONObject: [

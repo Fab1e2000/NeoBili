@@ -481,7 +481,8 @@ struct FavoriteFolderView: View {
                     cid: summary.cid > 0 ? summary.cid : nil,
                     cover: summary.pic,
                     title: summary.title,
-                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .favorites
+                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .favorites,
+                    dimension: summary.dimension
                 ),
                 from: "fav-\(summary.bvid)"
             )

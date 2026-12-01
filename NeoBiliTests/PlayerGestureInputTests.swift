@@ -93,6 +93,42 @@ final class PlayerGestureInputTests: XCTestCase {
         XCTAssertEqual(singleTaps, 0)
     }
 
+#if NEOBILI_REGRESSION
+    func testOnlyVisibleGestureFeedbackReadsPlayerGeometry() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        var reads = 0
+        PlayerVerticalGestureLayer.onFeedbackGeometryRead = { reads += 1 }
+        defer { PlayerVerticalGestureLayer.onFeedbackGeometryRead = nil }
+        let host = UIHostingController(rootView: PlayerVerticalGestureLayer(
+            isFullScreen: false, currentTime: 12, duration: 60, canLongPress: true,
+            onTap: {}, onToggleFullScreen: {}
+        ))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+        host.view.layoutIfNeeded()
+        let input = try XCTUnwrap(findInput(in: host.view))
+        XCTAssertEqual(reads, 0)
+        let center = CGPoint(x: input.bounds.midX, y: input.bounds.midY)
+        input.onDrag(PlayerGestureDrag(translation: CGSize(width: 0, height: -25),
+                                       location: center, startLocation: center), false)
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(reads, 0, "The central fullscreen gesture has no HUD")
+        input.onCancel()
+        let measured = expectation(description: "Long press lays out its double-speed HUD")
+        PlayerVerticalGestureLayer.onFeedbackGeometryRead = {
+            if reads == 0 { measured.fulfill() }
+            reads += 1
+        }
+        input.onLongPressChanged(true)
+        await fulfillment(of: [measured], timeout: 2)
+        XCTAssertGreaterThan(reads, 0)
+        input.onLongPressChanged(false)
+    }
+#endif
+
     func testTransparentInputFillsThePlayerAndDismantlingCancelsInteraction() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow

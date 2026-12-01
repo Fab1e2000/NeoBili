@@ -32,7 +32,7 @@ struct VideoPage: View {
 
     init(offlineCache: OfflineCacheStore = .shared) { self.offlineCache = offlineCache }
 
-    private var viewModel: VideoDetailViewModel? { store.detailViewModel }
+    private var viewModel: VideoDetailViewModel? { store.presentedDetailModel }
 
     private var isFullScreen: Bool { isPortraitFullScreen || verticalSizeClass == .compact }
     private var isPortraitVideo: Bool { VideoFullscreenOrientation.preferred(for: inlineAspectRatio) == .portrait }
@@ -229,7 +229,7 @@ struct VideoPage: View {
                     }
                     VStack(spacing: 0) {
                         VideoSectionBar(selection: Binding(get: { store.section }, set: { store.section = $0 }),
-                                        commentCount: store.commentsViewModel?.displayCount ?? viewModel?.detail?.stat.reply ?? 0,
+                                        commentCount: store.awaitsPageEntrance ? 0 : (store.commentsViewModel?.displayCount ?? viewModel?.detail?.stat.reply ?? 0),
                                         showsComments: store.offline == nil,
                                         onSendDanmaku: sendDanmakuAction)
                             .background(.bar)
@@ -344,13 +344,19 @@ struct VideoPage: View {
         .actionFeedbackOverlay()
     }
 
+    private var onlinePosterUpgradeURL: URL? {
+        guard !store.awaitsPageEntrance, store.offline == nil else { return nil }
+        return viewModel?.detail?.secureCoverURL ?? store.route?.secureCoverURL
+    }
+
     @ViewBuilder
     private func videoArea(isVideoHidden: Bool, expandedHeight: CGFloat) -> some View {
         if let player = store.player {
             InlineVideoPlayer(
                 viewModel: player,
                 controlsVisible: $playerControlsVisible,
-                coverURL: store.offline?.coverURL ?? viewModel?.detail?.secureCoverURL ?? store.route?.secureCoverURL,
+                coverURL: store.offline?.coverURL ?? store.route?.secureCoverURL ?? viewModel?.detail?.secureCoverURL,
+                posterUpgradeURL: onlinePosterUpgradeURL,
                 isFullScreen: isFullScreen,
                 onToggleFullScreen: toggleFullScreen,
                 onSendDanmaku: sendDanmakuAction,
@@ -364,15 +370,15 @@ struct VideoPage: View {
                 videoSubtitle: viewModel?.detail?.owner.name ?? store.route?.artist ?? "",
                 shareURL: onlineShareURL,
                 onCache: onlineCacheAction,
-                hasEpisodes: store.hasCurrentEpisodes
+                hasEpisodes: !store.awaitsPageEntrance && store.hasCurrentEpisodes
             )
         } else {
             // 等待详情或等待用户点播放时都保留列表封面。
             ZStack {
                 Color.black
 
-                if let coverURL = viewModel?.detail?.secureCoverURL ?? store.route?.secureCoverURL {
-                    BiliImage(url: coverURL)
+                if let coverURL = store.route?.secureCoverURL ?? viewModel?.detail?.secureCoverURL {
+                    VideoPlaybackPoster(url: coverURL, upgradeURL: onlinePosterUpgradeURL)
                         .aspectRatio(contentMode: .fit)
                 }
 
@@ -468,7 +474,11 @@ struct VideoPage: View {
     /// 容器不预留页码指示器区域，纵向滚动仍由各自列表持有。
     private var sectionPages: some View {
         VideoSectionPager(selection: Binding(get: { store.section }, set: { store.section = $0 }),
-                          showsComments: store.offline == nil, description: descriptionSection, comments: commentsSection)
+                          showsComments: store.offline == nil, description: descriptionSection,
+                          comments: VisibleCommentsPage(selected: store.section == .comments,
+                                                        entranceComplete: !store.awaitsPageEntrance) {
+                              commentsSection
+                          }.id(store.route?.bvid))
     }
 
     @ViewBuilder
@@ -489,7 +499,15 @@ struct VideoPage: View {
         }
     }
 
-    private var descriptionSection: some View {
+    @ViewBuilder private var descriptionSection: some View {
+        if store.awaitsPageEntrance {
+            VideoEntranceSkeleton()
+        } else {
+            loadedDescriptionSection
+        }
+    }
+
+    private var loadedDescriptionSection: some View {
         VideoDescriptionContent(store: store, viewModel: viewModel,
                                 components: store.offline.map(offlineInfoComponents)
                                     ?? viewModel?.detail.map(infoComponents)
@@ -644,25 +662,13 @@ struct VideoPage: View {
 
     /// 播放内核给出的实际画幅优先；首帧前用当前分P尺寸，避免切到竖屏P仍显示横屏画幅。
     private var inlineAspectRatio: Double? {
-        if let ratio = store.player?.displayAspectRatio, ratio.isFinite, ratio > 0 {
+        let detail = viewModel?.detail
+        let cid = store.selectedCid ?? detail?.cid
+        if !store.awaitsPageEntrance, let ratio = store.player?.displayAspectRatio, ratio.isFinite, ratio > 0 {
             return ratio
         }
-        guard let detail = viewModel?.detail else { return nil }
-        let cid = store.activeCid ?? detail.cid
-        let dimensions = [
-            detail.pages.first(where: { $0.cid == cid })?.dimension,
-            cid == detail.cid ? detail.dimension : nil
-        ]
-        for case let dimension? in dimensions {
-            if let ratio = InlineVideoLayout.aspectRatio(
-                width: dimension.width,
-                height: dimension.height,
-                rotation: dimension.rotate
-            ) {
-                return ratio
-            }
-        }
-        return nil
+        guard let dimension = store.route?.dimension(for: cid, detail: detail) else { return nil }
+        return InlineVideoLayout.aspectRatio(width: dimension.width, height: dimension.height, rotation: dimension.rotate)
     }
 
     static func inlineVideoHeight(
@@ -706,6 +712,41 @@ struct VideoPage: View {
         } else {
             // 等实际横屏后再清除竖屏全屏标记，方向请求失败时仍保留完整播放器。
             OrientationController.setPlaybackOrientation(.landscape, owner: orientationOwner)
+        }
+    }
+}
+
+private struct VideoEntranceSkeleton: View {
+    @Environment(\.videoScrollContext) private var geometry
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VideoIntroductionSkeleton()
+            RelatedVideosSkeleton()
+        }
+        .padding(.top, geometry?.indicatorTopInset ?? 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .clipped()
+    }
+}
+
+/// Keep the native paging targets in place. The first horizontal reveal mounts
+/// the comment collection, which then retains its selection and reading position.
+private struct VisibleCommentsPage<Content: View>: View {
+    let selected: Bool
+    let entranceComplete: Bool
+    @ViewBuilder var content: () -> Content
+    @State private var hasBeenVisible = false
+
+    var body: some View {
+        ZStack {
+            Color.clear
+            if entranceComplete && (selected || hasBeenVisible) {
+                content()
+            }
+        }
+        .onScrollVisibilityChange(threshold: 0.01) { visible in
+            if visible { hasBeenVisible = true }
         }
     }
 }

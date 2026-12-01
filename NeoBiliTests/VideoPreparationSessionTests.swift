@@ -64,6 +64,27 @@ final class VideoPreparationSessionTests: XCTestCase {
         catch is CancellationError {}
     }
 
+    func testLeavingRelatedCardCancelsItsSoleManifestTransferAndAllowsRetry() async throws {
+        let calls = PreparationManifestProbe()
+        let cancelled = expectation(description: "Last prefetch owner cancels its transport")
+        let session = UUID()
+        let cache = VideoPreparationCache(playbackLoader: { _, _ in
+            await withTaskCancellationHandler { await calls.held() } onCancel: { cancelled.fulfill() }
+        }, sessionProvider: { session })
+        let card = Task { await cache.prefetch(bvid: "related", cid: 1) }
+        try await waitUntil { await calls.count == 1 }
+        card.cancel()
+        await fulfillment(of: [cancelled], timeout: 2)
+        await calls.release(1)
+        await card.value
+
+        let open = Task { try await cache.playbackURL(bvid: "related", cid: 1, ownerID: UUID()) }
+        try await waitUntil { await calls.count == 2 }
+        await calls.release(2)
+        let result = try await open.value
+        XCTAssertEqual(result.quality, 64)
+    }
+
     private func waitUntil(_ predicate: @Sendable () async -> Bool) async throws {
         for _ in 0..<400 {
             if await predicate() { return }

@@ -392,7 +392,8 @@ private struct SpacePage: View {
                             bvid: video.bvid,
                             cover: video.pic,
                             title: video.title,
-                            artist: video.author, playbackEntry: .spaceVideo
+                            artist: video.author, aid: video.aid, playbackEntry: .spaceVideo,
+                            dimension: video.dimension
                         ),
                         from: video.bvid
                     )
@@ -510,7 +511,8 @@ private struct SpacePage: View {
                 bvid: video.bvid,
                 cover: video.cover,
                 title: video.title,
-                artist: video.authorName, playbackEntry: .spaceDynamic
+                artist: video.authorName, aid: video.aid, playbackEntry: .spaceDynamic,
+                dimension: video.dimension
             ),
             from: video.bvid
         )

@@ -168,6 +168,17 @@ python3 scripts/check-doc-links.py
 - Simulator 分析可使用 Instruments Time Profiler、Allocations 等；结果用于定位和回归。
   手机功耗、热状态、硬件解码和实际后台行为必须单独实机验证，不从模拟器数值推断。
 
+视频详情页的 Simulator 对照使用 Regression 假数据与原生 Zoom。以下命令显式启用
+`VideoPagePerformanceProbeTests`，用相同的 120 条评论、25 条相关推荐和播放时钟测量
+进入后 500 毫秒及滚动两秒的显示回调，在当次 `test.log` 中查找 `VIDEO_PAGE_PROBE`。
+默认入口为纯色卡片。向同一命令的 `OTHER_SWIFT_FLAGS` 追加 `-DNEOBILI_VIDEO_PAGE_CARD_SOURCE`，
+可从真实 `VideoListCard` 进入。卡片在计时前排版中文标题与 UP 主并载入本地生成的 16:9 封面。
+前后版本使用同一入口和模拟器，分别比较进程首次进入和连续进入，并保留实际调度周期。
+
+```sh
+bash scripts/simulator.sh test VideoPagePerformanceProbeTests -- 'OTHER_SWIFT_FLAGS=$(inherited) -DNEOBILI_VIDEO_PAGE_PROBE'
+```
+
 脚本把日志、环境信息、`.xcresult` 和摘要写入 `DerivedData/Validation/` 的独立运行目录。
 交付说明必须区分失败、跳过、未执行及通过；未跑专项时不宣称专项通过。不要将运行流水写回规范文档。
 

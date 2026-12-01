@@ -84,11 +84,52 @@ final class RelatedCollectionTests: XCTestCase {
                 sections: [UgcSeasonSection(id: 1, title: nil, episodes: episodes)]))
     }
 
-    private func video(_ id: Int) -> VideoSummary {
+    private func video(_ id: Int) -> VideoSummary { video(id, duration: 60) }
+
+    private func video(_ id: Int, duration: Int) -> VideoSummary {
         VideoSummary(bvid: "BV-related-test-\(id)", aid: id, cid: 0, title: "推荐视频 \(id)",
-                     pic: "", desc: "", duration: 60, pubdate: 0,
+                     pic: "", desc: "", duration: duration, pubdate: 0,
                      owner: VideoOwner(mid: 1, name: "UP \(id)", face: ""),
                      stat: VideoStat(view: id, danmaku: 0, like: 0, favorite: 0, coin: 0, share: 0, reply: 0))
+    }
+
+    func testFilteredFirstRelatedPageAdvancesWithoutAnyVisibleVideoCell() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let filtering = VideoFilterDependencies(duration: .init(defaults: defaults),
+            metadata: PortraitVideoStore(defaults: defaults, metadataLoader: { _ in throw URLError(.notConnectedToInternet) }))
+        filtering.duration.minimumMinutes = 2
+        let short = video(1), long = video(2, duration: 180)
+        var requested: [Data?] = []
+        let model = VideoDetailViewModel(bvid: "BVFixture", relatedPageLoader: { cursor in
+            requested.append(cursor)
+            return AppRelatedPage(videos: cursor == nil ? [short] : [long], pagination: cursor == nil ? Data([1]) : nil,
+                                  canLoadMore: cursor == nil, hasRelatedModule: true)
+        })
+        await model.loadRelated()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let content = VideoDescriptionContent(store: NowPlayingStore(), viewModel: model, components: [],
+            consume: { _ in 0 }, end: {}, canConsume: { _ in false }, canContinue: { false })
+            .environment(\.hidesPortraitVideos, false)
+            .environment(\.videoFiltering, filtering)
+        let host = UIHostingController(rootView: content)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        func collection(_ view: UIView) -> UICollectionView? {
+            if let list = view as? UICollectionView { return list }
+            return view.subviews.compactMap(collection).first
+        }
+        host.view.layoutIfNeeded()
+        let list = try XCTUnwrap(collection(host.view))
+        for _ in 0..<100 where list.numberOfItems(inSection: 1) == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        list.layoutIfNeeded()
+        XCTAssertEqual(requested, [nil, Data([1])])
+        XCTAssertEqual(list.numberOfItems(inSection: 1), 1)
+        XCTAssertEqual(list.cellForItem(at: IndexPath(item: 0, section: 1))?.accessibilityIdentifier, "related." + long.bvid)
     }
 
     func testRelatedFailureIsVisibleAndClearsAfterRetry() async throws {
@@ -293,6 +334,78 @@ final class RelatedCollectionTests: XCTestCase {
         XCTAssertNotNil(UIImage(systemName: "b.circle"))
         XCTAssertNotNil(UIImage(systemName: "b.circle.fill"))
     }
+
+    func testVisibleRelatedPrefetchStartsOnePageAndDismantleCancelsIt() async {
+        let list = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
+        let coordinator = VideoDescriptionCollection.Coordinator()
+        coordinator.videos = (1...12).map(video)
+        let started = expectation(description: "UIKit tail prefetch starts the next page")
+        let cancelled = expectation(description: "Leaving the video cancels its suspended page")
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        defer { continuation.finish() }
+        coordinator.onReachEnd = { _ in
+            started.fulfill()
+            for await _ in stream {}
+            if Task.isCancelled { cancelled.fulfill() }
+        }
+        coordinator.selected = false
+        let tail = [IndexPath(item: 10, section: 1)]
+        coordinator.collectionView(list, prefetchItemsAt: tail)
+        coordinator.selected = true
+        coordinator.collectionView(list, prefetchItemsAt: tail)
+        coordinator.collectionView(list, prefetchItemsAt: tail)
+        await fulfillment(of: [started], timeout: 2)
+        VideoDescriptionCollection.dismantleUIView(list, coordinator: coordinator)
+        await fulfillment(of: [cancelled], timeout: 2)
+    }
+
+    #if NEOBILI_REGRESSION
+    func testAppendingRelatedPageKeepsVisibleCellsAndOffset() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let state = VideoDescriptionScrollState()
+        func content(_ count: Int) -> VideoDescriptionCollection {
+            VideoDescriptionCollection(videos: (1...count).map(video), components: [],
+                scrollState: state, onSelect: { _ in }, consume: { _ in 0 }, end: {},
+                canConsume: { _ in false }, canContinue: { false })
+        }
+        let host = UIHostingController(rootView: content(60))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        func collection(_ view: UIView) -> UICollectionView? {
+            if let list = view as? UICollectionView { return list }
+            return view.subviews.compactMap(collection).first
+        }
+        host.view.layoutIfNeeded()
+        let list = try XCTUnwrap(collection(host.view))
+        list.scrollToItem(at: IndexPath(item: 15, section: 1), at: .top, animated: false)
+        list.layoutIfNeeded()
+        let offset = list.contentOffset.y
+        let visible = Set(list.indexPathsForVisibleItems.compactMap { list.cellForItem(at: $0)?.accessibilityIdentifier })
+        XCTAssertFalse(visible.isEmpty)
+        let coordinator = try XCTUnwrap(list.dataSource as? VideoDescriptionCollection.Coordinator)
+        var configs: [String] = []
+        coordinator.onConfigureRelated = { configs.append("related." + $0) }
+
+        // Exercise the former section reload against the same visible UIKit cells.
+        UIView.performWithoutAnimation { list.reloadSections(IndexSet(integer: 1)); list.layoutIfNeeded() }
+        let baseline = configs.filter(visible.contains).count
+        XCTAssertGreaterThan(baseline, 0)
+        configs.removeAll()
+        host.rootView = content(80)
+        for _ in 0..<100 where list.numberOfItems(inSection: 1) != 80 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        list.layoutIfNeeded()
+        let rebound = configs.filter(visible.contains).count
+        print("Related append: visible row configurations full=\(baseline) incremental=\(rebound)")
+        XCTAssertEqual(list.numberOfItems(inSection: 1), 80)
+        XCTAssertEqual(rebound, 0)
+        XCTAssertEqual(list.contentOffset.y, offset, accuracy: 0.5)
+    }
+    #endif
 
     func testCollectionVirtualizesRowsAndSizesHeaderWithoutExtraGap() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

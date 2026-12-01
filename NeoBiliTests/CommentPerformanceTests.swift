@@ -201,7 +201,7 @@ final class CommentPerformanceTests: XCTestCase {
                        CGRect(x: 0, y: 30, width: 390, height: 45))
     }
 
-    func testSwitchingCommentModelsReplacesSnapshotAndGeometryImmediately() async throws {
+    func testSwitchingCommentModelsClearsOldSnapshotBeforePreparingNewGeometry() async throws {
         let oldModel = CommentsViewModel(aid: 1)
         for id in 1...16 { oldModel.acceptSubmission(try comment(id), root: nil) }
         let newModel = CommentsViewModel(aid: 2)
@@ -227,6 +227,11 @@ final class CommentPerformanceTests: XCTestCase {
         XCTAssertGreaterThan(layout.layoutAttributesForElements(in: region)?.count ?? 0, 10)
 
         coordinator.update(worker: worker(newModel), environment: environment)
+        XCTAssertLessThanOrEqual(list.numberOfItems(inSection: 0), 3,
+                                 "Old comments must be removed before the new row finishes measuring")
+        for _ in 0..<100 where list.numberOfItems(inSection: 0) != 3 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertEqual(list.numberOfItems(inSection: 0), 3)
         layout.prepare()
         XCTAssertEqual(layout.layoutAttributesForElements(in: region)?.map(\.indexPath.item), [0, 1])
@@ -390,6 +395,43 @@ final class CommentPerformanceTests: XCTestCase {
         XCTAssertFalse(model.hasMore)
     }
 
+    #if NEOBILI_REGRESSION
+    func testThreadRowProjectionReusesUnchangedReplies() async throws {
+        let root = try comment(1)
+        let replies = try (2...65).map { try comment($0, message: "第\($0)条，00:40 回复 @用户") }
+        let model = CommentsViewModel(oid: 1, type: 1, fetchReplies: { _, _, _, _ in
+            .init(page: .init(num: 1, size: 70, count: replies.count), replies: replies)
+        })
+        await model.loadRepliesIfNeeded(for: root)
+        let cache = CommentThreadRows()
+        let original = cache.rows(root: root, model: model)
+        XCTAssertEqual(original.count, 65)
+        XCTAssertEqual(cache.projectionCount, 65)
+
+        let changed = replies[20]
+        model.toggleExpanded(changed)
+        let revision = cache.revision
+        let updated = cache.rows(root: root, model: model)
+        let delta = cache.projectionCount - original.count
+        XCTAssertEqual(delta, 1)
+        XCTAssertEqual(cache.change?.baseRevision, revision)
+        XCTAssertEqual(cache.change?.changedIDs, [changed.id])
+        XCTAssertTrue(updated[21].isExpanded)
+        let previousPath = [model.rowModel(for: model.currentRoot(root), showsReplies: false)]
+            + model.allReplies(for: root).map { model.rowModel(for: $0, root: root, showsReplies: false) }
+        XCTAssertEqual(updated, previousPath)
+        print("Thread row projections: full=\(previousPath.count) incremental=\(delta), unrelated=\(delta - 1)")
+
+        _ = cache.rows(root: root, model: model)
+        XCTAssertEqual(cache.projectionCount, 66)
+        model.acceptSubmission(try comment(66), root: root.id)
+        let inserted = cache.rows(root: root, model: model)
+        XCTAssertEqual(inserted[1].comment.id, 66)
+        XCTAssertEqual(cache.projectionCount, 67)
+        XCTAssertNil(cache.change, "Prepending a reply must reconcile item order")
+    }
+    #endif
+
     func testRootRowsKeepRevisionForDuplicatePageAndUpdateOnlyAffectedRows() async throws {
         let roots = try (1...9).map { try comment($0) }
         let pin = try comment(100), reply = try comment(101)
@@ -419,8 +461,14 @@ final class CommentPerformanceTests: XCTestCase {
         XCTAssertFalse(model.isInPaginationWindow(roots[0].id))
         XCTAssertTrue(model.isInPaginationWindow(roots[1].id))
 
+        #if NEOBILI_REGRESSION
+        let projections = model.rootProjectionCount
+        #endif
         model.toggleExpanded(roots[1])
         model.acceptSubmission(reply, root: roots[1].id)
+        #if NEOBILI_REGRESSION
+        XCTAssertEqual(model.rootProjectionCount - projections, 2, "Each mutation must project only its one root")
+        #endif
         XCTAssertTrue(model.rootRowModels[2].isExpanded)
         XCTAssertTrue(model.rootRowModels[2].showsAllReplies)
         XCTAssertEqual(model.rootRowModels[2].replyCount, 3)

@@ -32,7 +32,8 @@ struct SearchResultsView: View {
                                     bvid: item.bvid,
                                     cover: item.pic,
                                     title: item.plainTitle,
-                                    artist: item.author, playbackEntry: .search
+                                    artist: item.author, playbackEntry: .search,
+                                    dimension: item.dimension
                                 ),
                                 from: item.bvid
                             )

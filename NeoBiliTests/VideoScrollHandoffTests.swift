@@ -53,6 +53,28 @@ final class VideoScrollHandoffTests: XCTestCase {
         XCTAssertEqual(rig.observer.readingOffset, 200)
     }
 
+    func testOffscreenPageDoesNotReadCollapseClockUntilSelected() {
+        let rig = Rig()
+        rig.scroll.draggingForTest = true
+        rig.move(400)
+        rig.scroll.draggingForTest = false
+        rig.active = false
+        rig.distanceReads = 0
+        for tick in 1...120 {
+            rig.distance = CGFloat(tick)
+            rig.observer.updateProperties()
+        }
+        print("VideoPage probe: 120 offscreen updates, distance reads=\(rig.distanceReads)")
+        XCTAssertEqual(rig.distanceReads, 0)
+        XCTAssertEqual(rig.observer.readingOffset, 200)
+        XCTAssertEqual(rig.scroll.contentOffset.y, 100)
+        rig.active = true
+        rig.observer.updateProperties()
+        XCTAssertEqual(rig.scroll.verticalScrollIndicatorInsets.top, 180)
+        XCTAssertEqual(rig.scroll.contentOffset.y, 20)
+        XCTAssertEqual(rig.observer.readingOffset, 200)
+    }
+
     func testTopBounceDoesNotCollapseAndInsetNeverAccumulates() {
         let rig = Rig(); rig.scroll.deceleratingForTest = true
         rig.move(-40); rig.move(-20)
@@ -159,11 +181,15 @@ final class VideoScrollHandoffTests: XCTestCase {
     @MainActor private final class Rig {
         let scroll = TestScroll()
         let observer = PausedVideoCollapseScroll.Observer()
+        var distanceReads = 0
         var distance: CGFloat = 0
         var maximum: CGFloat = 200
         var active = true
         var geometry: VideoScrollContext {
-            .init(minimumContentHeight: 500, reservation: 300, distance: { [weak self] in self?.distance ?? 0 }, isActive: { [weak self] _ in self?.active ?? false })
+            .init(minimumContentHeight: 500, reservation: 300, distance: { [weak self] in
+                self?.distanceReads += 1
+                return self?.distance ?? 0
+            }, isActive: { [weak self] _ in self?.active ?? false })
         }
         init() {
             scroll.frame = CGRect(x: 0, y: 0, width: 200, height: 500)

@@ -79,7 +79,8 @@ struct SpaceCollectionDetailView: View {
             Button {
                 nowPlaying.open(
                     VideoDetailRoute(bvid: video.bvid, cover: video.pic, title: video.title,
-                                     artist: authorName, playbackEntry: .spaceVideo),
+                                     artist: authorName, aid: video.aid, playbackEntry: .spaceVideo,
+                                     dimension: video.dimension),
                     from: video.bvid
                 )
             } label: {

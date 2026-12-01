@@ -33,7 +33,9 @@ struct VideoDescriptionCollection: UIViewRepresentable {
     var footers: [VideoDescriptionComponent] = []
     let scrollState: VideoDescriptionScrollState
     let onSelect: (VideoSummary) -> Void
-    var onReachEnd: () -> Void = {}
+    var loadsEmptyPage = false
+    var manualPageRequest = 0
+    var onReachEnd: @MainActor (Bool) async -> Void = { _ in }
     let consume: (CGFloat) -> CGFloat
     let end: () -> Void
     let canConsume: (CGFloat) -> Bool
@@ -76,6 +78,9 @@ struct VideoDescriptionCollection: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UICollectionView, context: Context) {
+#if NEOBILI_REGRESSION
+        VideoPageListUpdateProbe.onUpdate?(.description)
+#endif
         let c = context.coordinator
         let imagePipelineChanged = c.environment.imagePipeline.cache !== context.environment.imagePipeline.cache
         c.environment = context.environment
@@ -86,13 +91,25 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         c.collapse.end = end
         c.collapse.canConsume = canConsume
         let stateChanged = c.scrollState !== scrollState
+        if stateChanged { c.cancelPagination() }
         c.scrollState = scrollState
         let typeSizeChanged = c.typeSize != context.environment.dynamicTypeSize
         let environmentChanged = typeSizeChanged
             || c.theme != context.environment.appThemeColor
             || c.colorScheme != context.environment.colorScheme
-        let rowsChanged = c.videos != videos || environmentChanged || imagePipelineChanged
-        if imagePipelineChanged || c.videos != videos { c.cancelPrefetches() }
+        let changes = RelatedRowChanges(previous: c.videos, next: videos,
+                                        reload: environmentChanged || imagePipelineChanged)
+        if changes.reload { c.cancelPrefetches() }
+        else {
+            for path in changes.updated { c.cancelPrefetch(for: videos[path.item].bvid) }
+        }
+        let wasSelected = c.selected
+        c.selected = context.environment.videoScrollContext?.isSelected(.description) ?? true
+        if wasSelected && !c.selected {
+            c.cancelPrefetches()
+            c.preparations.values.forEach { $0.cancel() }
+            c.preparations.removeAll()
+        }
         let footersChanged = c.footers.map(\.id) != footers.map(\.id) || c.footers.map(\.revision) != footers.map(\.revision) || environmentChanged
         let previous = c.components
         let structureChanged = previous.map(\.id) != components.map(\.id)
@@ -114,11 +131,17 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             // Reload them atomically: separate reloads make UIKit validate one
             // new section against the other section's old item count.
             var reloaded = IndexSet()
-            if rowsChanged { reloaded.insert(1) }
+            if changes.reload { reloaded.insert(1) }
             if footersChanged { reloaded.insert(2) }
             if structureChanged { reloaded.insert(0) }
-            if !reloaded.isEmpty {
-                UIView.performWithoutAnimation { view.reloadSections(reloaded) }
+            if !reloaded.isEmpty || !changes.updated.isEmpty || !changes.inserted.isEmpty {
+                UIView.performWithoutAnimation {
+                    view.performBatchUpdates {
+                        if !reloaded.isEmpty { view.reloadSections(reloaded) }
+                        if !changes.inserted.isEmpty { view.insertItems(at: changes.inserted) }
+                        if !changes.updated.isEmpty { view.reconfigureItems(at: changes.updated) }
+                    }
+                }
             }
             if !structureChanged {
                 // Only the changed component is rebound. UIKit owns the single
@@ -143,14 +166,43 @@ struct VideoDescriptionCollection: UIViewRepresentable {
                 }
             }
         }
+        let manualRequest = !stateChanged && c.manualPageRequest != manualPageRequest
+        c.manualPageRequest = manualPageRequest
+        if c.selected && (manualRequest || loadsEmptyPage) { c.requestNextPage(manually: manualRequest) }
+        if !wasSelected && c.selected {
+            for path in view.indexPathsForVisibleItems where path.section == 1 {
+                if let cell = view.cellForItem(at: path) { c.prepare(videoAt: path, cell: cell) }
+            }
+        }
         c.collapse.configure(context.environment.videoScrollContext, page: .description, ownsInsets: true)
         c.collapse.attach()
     }
 
     static func dismantleUIView(_ view: UICollectionView, coordinator: Coordinator) {
         coordinator.collapse.detach()
+        coordinator.cancelPagination()
         coordinator.cancelPrefetches()
         coordinator.preparations.values.forEach { $0.cancel() }
+    }
+
+    private struct RelatedRowChanges {
+        var reload: Bool
+        var inserted: [IndexPath] = []
+        var updated: [IndexPath] = []
+
+        init(previous: [VideoSummary], next: [VideoSummary], reload: Bool) {
+            self.reload = reload || previous.count > next.count
+            guard !self.reload, previous != next else { return }
+            for index in previous.indices where previous[index] != next[index] {
+                guard previous[index].bvid == next[index].bvid else {
+                    self.reload = true
+                    updated.removeAll()
+                    return
+                }
+                updated.append(IndexPath(item: index, section: 1))
+            }
+            inserted = (previous.count..<next.count).map { IndexPath(item: $0, section: 1) }
+        }
     }
 
     final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
@@ -163,8 +215,14 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         var typeSize: DynamicTypeSize?
         var scrollState: VideoDescriptionScrollState?
         var initialized = false
+        var selected = true
+#if NEOBILI_REGRESSION
+        var onConfigureRelated: ((String) -> Void)?
+#endif
         var onSelect: ((VideoSummary) -> Void)?
-        var onReachEnd: (() -> Void)?
+        var manualPageRequest = 0
+        var onReachEnd: (@MainActor (Bool) async -> Void)?
+        private var pagination: Task<Void, Never>?
         let collapse = PausedVideoCollapseScroll.Observer()
         private var prefetches: [String: (id: UUID, task: Task<Void, Never>)] = [:]
         var preparations: [ObjectIdentifier: Task<Void, Never>] = [:]
@@ -185,6 +243,9 @@ struct VideoDescriptionCollection: UIViewRepresentable {
                 return cell
             }
             let video = videos[path.item]
+#if NEOBILI_REGRESSION
+            onConfigureRelated?(video.bvid)
+#endif
             let cell = view.dequeueReusableCell(withReuseIdentifier: "video", for: path) as! PersistentFeedHostingCell
             let needsElevatedPreview = environment.colorScheme == .dark
             let pipelineID = ObjectIdentifier(environment.imagePipeline.cache)
@@ -231,13 +292,34 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             scrollState?.offset = collapse.logicalOffset(for: scrollView)
         }
+        func cancelPagination() {
+            pagination?.cancel()
+            pagination = nil
+        }
+
+        func requestNextPage(manually: Bool = false) {
+            guard pagination == nil, let onReachEnd else { return }
+            pagination = Task { [weak self] in
+                guard !Task.isCancelled else { return }
+                await onReachEnd(manually)
+                if !Task.isCancelled { self?.pagination = nil }
+            }
+        }
+
+        func cancelPrefetch(for bvid: String) {
+            prefetches.removeValue(forKey: bvid)?.task.cancel()
+        }
+
         func cancelPrefetches() {
             prefetches.values.forEach { $0.task.cancel() }
             prefetches.removeAll()
         }
 
         func collectionView(_ view: UICollectionView, prefetchItemsAt paths: [IndexPath]) {
-            for path in paths where path.section == 1 && path.item < videos.count {
+            guard selected else { return }
+            let videoPaths = paths.filter { $0.section == 1 && videos.indices.contains($0.item) }
+            if videoPaths.contains(where: { $0.item >= videos.count - 3 }) { requestNextPage() }
+            for path in videoPaths {
                 let video = videos[path.item]
                 let bvid = video.bvid
                 guard prefetches[bvid] == nil,
@@ -258,10 +340,15 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             }
         }
         func collectionView(_ view: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt path: IndexPath) {
-            guard path.section == 1, path.item < videos.count else { return }
-            if path.item >= videos.count - 3 { onReachEnd?() }
+            guard path.section == 1, videos.indices.contains(path.item) else { return }
+            cell.accessibilityIdentifier = "related.\(videos[path.item].bvid)"
+            prepare(videoAt: path, cell: cell)
+        }
+
+        func prepare(videoAt path: IndexPath, cell: UICollectionViewCell) {
+            guard selected, videos.indices.contains(path.item) else { return }
+            if path.item >= videos.count - 3 { requestNextPage() }
             let video = videos[path.item]
-            cell.accessibilityIdentifier = "related.\(video.bvid)"
             let key = ObjectIdentifier(cell)
             preparations.removeValue(forKey: key)?.cancel()
             let preparation = environment.videoPreparation
@@ -446,24 +533,34 @@ struct VideoDescriptionContent: View {
     let end: () -> Void
     let canConsume: (CGFloat) -> Bool
     let canContinue: () -> Bool
+    @State private var manualPageRequest = 0
     @Environment(\.videoFiltering) private var filtering
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
 
     var body: some View {
         let all = viewModel?.related ?? []
-        let videos = all.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: filtering)
+        let filtersEnabled = hidesPortraitVideos || filtering.duration.minimumSeconds > 0
+        let videos = filtersEnabled ? all.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: filtering) : all
         let relatedError = viewModel?.relatedErrorMessage
         let showsSkeleton = all.isEmpty && viewModel?.isWaitingForFirstRelated == true
-        let loading = viewModel?.isLoadingRelated == true || all.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering)
+        let pendingDimensions = filtersEnabled && videos.isEmpty && all.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering)
+        let loading = viewModel?.isLoadingRelated == true || pendingDimensions
+        let manualContinuation = viewModel?.needsManualRelatedContinuation == true
+        let loadsEmptyPage = showsRelated && videos.isEmpty && !loading && !manualContinuation
+            && relatedError == nil && viewModel?.canLoadMoreRelated == true
         // 相关视频不加分区标题，直接接在操作栏（或合集、分P 入口）下面，间距由上方组件自带。
-        let status = (showsRelated && (videos.isEmpty || relatedError != nil) ? [VideoDescriptionComponent("status", revision: [showsSkeleton, loading, all.isEmpty, relatedError]) {
+        let status = (showsRelated && (videos.isEmpty || relatedError != nil || manualContinuation) ? [VideoDescriptionComponent("status", revision: [showsSkeleton, loading, all.isEmpty, relatedError, manualContinuation]) {
             if showsSkeleton { RelatedVideosSkeleton() }
             else if loading { ProgressView().padding(24) }
             else if let relatedError {
                 InlineLoadFailure(title: all.isEmpty ? "相关视频加载失败" : "无法加载更多相关视频",
                                   message: relatedError, retryIdentifier: "related.retry") {
-                    Task { await viewModel?.retryRelated() }
+                    manualPageRequest += 1
                 }
+            } else if manualContinuation {
+                Button("继续加载") { manualPageRequest += 1 }
+                    .buttonStyle(.bordered)
+                    .padding()
             } else {
                 Text(all.isEmpty ? "暂时没有相关视频" : "相关视频已被内容过滤设置隐藏")
                     .font(.app(.subheadline)).foregroundStyle(.secondary).padding(16)
@@ -472,11 +569,30 @@ struct VideoDescriptionContent: View {
         let rows = components + (videos.isEmpty ? status : [])
         VideoDescriptionCollection(videos: videos, components: rows, footers: videos.isEmpty ? [] : status,
                                    scrollState: store.descriptionScroll, onSelect: store.openRelated,
-                                   onReachEnd: { Task { await store.detailViewModel?.loadMoreRelated() } },
+                                   loadsEmptyPage: loadsEmptyPage, manualPageRequest: manualPageRequest,
+                                   onReachEnd: { [weak viewModel] manual in
+                                       if manual { await viewModel?.retryRelated(hasVisibleRows: hasVisibleRows) }
+                                       else { await viewModel?.loadMoreRelated(hasVisibleRows: hasVisibleRows) }
+                                   },
                                    consume: consume, end: end, canConsume: canConsume, canContinue: canContinue)
             // 列表延伸到顶部栏下方；固定顶部预留与可见裁切窗口由页面滚动协调器同步。
             .ignoresSafeArea(.container, edges: .top)
             .resolvePortraitVideos(all)
             .environment(\.videoPreparation, store.preparationCache)
+    }
+
+    private func hasVisibleRows(_ videos: [VideoSummary]) async -> Bool {
+        guard !videos.isEmpty else { return false }
+        func visible() -> Bool {
+            videos.contains { $0.canDisplayVideo(hidingPortrait: hidesPortraitVideos, filtering: filtering) }
+        }
+        if visible() { return true }
+        let requests = videos.compactMap {
+            $0.metadataRequest(hidingPortrait: hidesPortraitVideos, minimumSeconds: filtering.duration.minimumSeconds,
+                               filtering: filtering)
+        }
+        guard !requests.isEmpty else { return false }
+        await filtering.metadata.resolveRequests(requests)
+        return visible()
     }
 }

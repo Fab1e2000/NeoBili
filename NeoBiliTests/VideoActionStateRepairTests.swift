@@ -1,5 +1,6 @@
 @testable import NeoBiliDomain
 import XCTest
+import Observation
 import Synchronization
 @testable import NeoBili
 
@@ -134,26 +135,70 @@ final class VideoActionStateRepairTests: XCTestCase {
         XCTAssertNil(model.actionMessage)
     }
 
-    func testCancelledExtrasDoNotPublishLateTags() async throws {
+    func testFastOwnerCardPublishesWhileTagsAreSuspended() async throws {
         let gate = DetailActionGate()
+        let tagsStarted = expectation(description: "Tags request suspended")
+        let cardPublished = expectation(description: "Owner card published independently")
+        let model = try await model { services in
+            services.video.videoTagsOperation = { _ in
+                await gate.wait(started: tagsStarted)
+                return [VideoTag(tagId: 1, tagName: "fixture")]
+            }
+            services.video.memberCardOperation = { _ in MemberCard(follower: 42, archiveCount: 1) }
+        }
+        withObservationTracking { _ = model.ownerCard } onChange: { cardPublished.fulfill() }
+        let extras = Task { await model.loadExtras() }
+        await fulfillment(of: [tagsStarted, cardPublished], timeout: 2)
+        XCTAssertEqual(model.ownerCard?.follower, 42)
+        XCTAssertTrue(model.tags.isEmpty)
+        await gate.release()
+        await extras.value
+        XCTAssertEqual(model.tags.first?.tagId, 1)
+    }
+
+    func testEntryAidStartsTagsAndRelationBeforeDetailAndEachLoadsOnce() async throws {
+        let tags = Mutex<[Int]>([])
+        let model = try await model(entryAid: 9, loadsDetail: false) { services in
+            services.video.videoTagsOperation = { aid in
+                tags.withLock { $0.append(aid) }
+                return [VideoTag(tagId: 1, tagName: "fixture")]
+            }
+        }
+        await model.loadEntryExtras()
+        XCTAssertNil(model.detail)
+        XCTAssertNotNil(model.relation)
+        XCTAssertEqual(model.tags.first?.tagId, 1)
+        await model.load()
+        await model.loadExtras()
+        XCTAssertEqual(tags.withLock { $0 }, [9])
+    }
+
+    func testCancelledExtrasDoNotPublishLateResponses() async throws {
+        let gate = DetailActionGate()
+        let cardGate = DetailActionGate()
         let started = expectation(description: "tags started")
+        let cardStarted = expectation(description: "card started")
         let model = try await model { services in
             services.video.videoTagsOperation = { _ in
                 await gate.wait(started: started)
                 return [VideoTag(tagId: 1, tagName: "late")]
             }
-            services.video.memberCardOperation = { _ in MemberCard(follower: 42, archiveCount: 1) }
+            services.video.memberCardOperation = { _ in
+                await cardGate.wait(started: cardStarted)
+                return MemberCard(follower: 42, archiveCount: 1)
+            }
         }
         let extras = Task { await model.loadExtras() }
-        await fulfillment(of: [started], timeout: 2)
+        await fulfillment(of: [started, cardStarted], timeout: 2)
         extras.cancel()
         await gate.release()
+        await cardGate.release()
         await extras.value
         XCTAssertTrue(model.tags.isEmpty)
         XCTAssertNil(model.ownerCard)
     }
 
-    private func model(favorited: Bool = false, disliked: Bool = false,
+    private func model(favorited: Bool = false, disliked: Bool = false, entryAid: Int = 0, loadsDetail: Bool = true,
                        calls: ActionCalls = ActionCalls(), configure: (inout ApplicationServices) -> Void = { _ in }) async throws -> VideoDetailViewModel {
         let generation = UUID()
         var services = ApplicationServices(session: SessionService(currentID: { generation },
@@ -169,9 +214,9 @@ final class VideoActionStateRepairTests: XCTestCase {
         "stat":{"view":1,"danmaku":0,"like":10,"favorite":5,"coin":0,"share":0,"reply":0},"pages":[]}
         """#.utf8))
         let relation = VideoRelation(attention: false, favorite: favorited, like: false, dislike: disliked, coin: 0)
-        let model = VideoDetailViewModel(bvid: detail.bvid, likeStore: VideoLikeStore(), services: services,
+        let model = VideoDetailViewModel(bvid: detail.bvid, aid: entryAid, likeStore: VideoLikeStore(), services: services,
             fetchDetail: { _ in detail }, fetchRelation: { _, _ in relation })
-        await model.load()
+        if loadsDetail { await model.load() }
         return model
     }
 }

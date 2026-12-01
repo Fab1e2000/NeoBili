@@ -8,6 +8,7 @@ struct CommentCollectionView: UIViewRepresentable {
     let rows: [CommentRowModel]
     let rowsRevision: Int
     let scrollRevision: Int
+    var threadChange: CommentsViewModel.RowChange? = nil
     var initialOffset: CGFloat = 0
     var onOffsetChanged: ((CGFloat) -> Void)? = nil
     var collapseConsume: ((CGFloat) -> CGFloat)? = nil
@@ -39,6 +40,9 @@ struct CommentCollectionView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UICollectionView, context: Context) {
+#if NEOBILI_REGRESSION
+        VideoPageListUpdateProbe.onUpdate?(.comments)
+#endif
         context.coordinator.update(worker: self, environment: context.environment)
     }
 
@@ -98,7 +102,6 @@ struct CommentCollectionView: UIViewRepresentable {
         private var layoutVersion = 0
         private var requestedRevision: Int?
         private var needsRebind = false
-        private var requestedThreadRows: [CommentRowModel] = []
         private let warmupOwner = UUID()
         private var chrome: ChromeState?
         private var chromeHeights: [ItemID: CGFloat] = [:]
@@ -116,6 +119,7 @@ struct CommentCollectionView: UIViewRepresentable {
         private var reservation: CGFloat = 0
         private var minimumContentHeight: CGFloat = 0
         private let collapse = PausedVideoCollapseScroll.Observer()
+        private var pageSelected = true
         private var pagination: Task<Void, Never>?
         private lazy var refreshControl: UIRefreshControl = {
             let control = UIRefreshControl()
@@ -195,6 +199,15 @@ struct CommentCollectionView: UIViewRepresentable {
             }
 
             let video = worker.thread == nil ? environment.videoScrollContext : nil
+            let selected = video?.isSelected(.comments) ?? true
+            if pageSelected != selected {
+                pageSelected = selected
+                if !selected { prefetch.cancelAll() }
+                for case let cell as NativeCommentCell in collectionView?.visibleCells ?? [] {
+                    if selected { cell.willDisplay(pipeline: environment.imagePipeline) }
+                    else { cell.endDisplaying() }
+                }
+            }
             minimumContentHeight = video?.minimumContentHeight ?? 0
             let nextReservation = video?.reservation ?? 0
             if nextReservation != reservation {
@@ -221,7 +234,6 @@ struct CommentCollectionView: UIViewRepresentable {
             appliedEnvironment = nil
             requestedRevision = nil
             requestedEnvironment = nil
-            requestedThreadRows.removeAll()
             restoredOffset = false
             lastScrollRevision = worker.scrollRevision
             lastInsetInputs = nil
@@ -257,8 +269,7 @@ struct CommentCollectionView: UIViewRepresentable {
                 }
             }
             let chromeChanged = updateChrome(spec)
-            let isThread = worker.thread != nil
-            let inputsChanged = isThread ? requestedThreadRows != worker.rows : requestedRevision != worker.rowsRevision
+            let inputsChanged = requestedRevision != worker.rowsRevision
             guard rebind || inputsChanged || requestedEnvironment != spec else {
                 if chromeChanged && layoutTask == nil { updateLayoutMetrics() }
                 applyScrollChanges()
@@ -270,13 +281,12 @@ struct CommentCollectionView: UIViewRepresentable {
             layoutVersion &+= 1
             let version = layoutVersion
             requestedRevision = worker.rowsRevision
-            requestedThreadRows = isThread ? worker.rows : []
             requestedEnvironment = spec
 
             let next = worker.rows
             let revision = worker.rowsRevision
             let refresh = needsRebind || appliedEnvironment != spec
-            let delta = refresh || isThread ? nil : worker.viewModel.rootRowChange
+            let delta = refresh ? nil : (worker.thread == nil ? worker.viewModel.rootRowChange : worker.threadChange)
             let incremental = delta?.baseRevision == appliedRowsRevision && delta != nil
                 && rows.count + (delta?.appendedCount ?? 0) == next.count
             var changedIndices: [Int] = []
@@ -291,8 +301,7 @@ struct CommentCollectionView: UIViewRepresentable {
                 }
             }
 
-            // Network pages warm this cache before publishing. Small changes
-            // complete in the current update so taps can update immediately.
+            // A single cold rich-text row can cost more than a whole warmed page.
             var prepared: [Int: CommentRowGeometry] = [:]
             var misses: [GeometryMiss] = []
             for index in changedIndices {
@@ -311,8 +320,7 @@ struct CommentCollectionView: UIViewRepresentable {
                 self.commit(next, revision: revision, spec: spec, prepared: prepared,
                             incremental: incremental, rebind: refresh)
             }
-            if misses.count <= 4 {
-                for miss in misses { prepared[miss.index] = miss.prepare(environment: spec) }
+            if misses.isEmpty {
                 finish(prepared)
             } else {
                 layoutTask = Task { [misses, prepared] in
@@ -674,6 +682,7 @@ struct CommentCollectionView: UIViewRepresentable {
             updateMinimumHeightInset()
             guard let cell = cell as? NativeCommentCell,
                   let id = dataSource?.itemIdentifier(for: indexPath)?.commentID else { return }
+            guard pageSelected else { return }
             prefetch.willDisplay(cellID: ObjectIdentifier(cell), at: indexPath, id: id)
             cell.willDisplay(pipeline: environment.imagePipeline)
             schedulePagination(entering: id)
@@ -690,7 +699,7 @@ struct CommentCollectionView: UIViewRepresentable {
 
         private func schedulePagination(entering id: Int? = nil) {
             let model = worker.viewModel
-            guard pagination == nil, let collectionView, let dataSource else { return }
+            guard pageSelected, pagination == nil, let collectionView, let dataSource else { return }
             let tail: [CommentRowModel]
             if let root = worker.thread {
                 guard model.hasMoreReplies(root), !model.isLoadingReplies(root), model.replyErrors[root.id] == nil else { return }
@@ -712,12 +721,13 @@ struct CommentCollectionView: UIViewRepresentable {
         }
 
         func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+            guard pageSelected else { return }
             let spec = appliedEnvironment ?? geometryEnvironment()
             for path in indexPaths {
                 let id = dataSource?.itemIdentifier(for: path)?.commentID
                 let index = id.flatMap { indices[$0] }
                 let row: CommentRowModel
-                if let index { row = rows[index] }
+                if let index { row = rows[index]; schedulePagination(entering: row.comment.id) }
                 else if !(collectionView is CommentCollectionScrollView), worker.rows.indices.contains(path.item - 1) {
                     row = worker.rows[path.item - 1]
                 } else { continue }

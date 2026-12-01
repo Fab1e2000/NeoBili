@@ -12,6 +12,9 @@ final class CommentsViewModel {
     private(set) var comments: [Comment] = []
     private(set) var rootRowModels: [CommentRowModel] = []
     private(set) var rowsRevision = 0
+#if NEOBILI_REGRESSION
+    @ObservationIgnored private(set) var rootProjectionCount = 0
+#endif
     struct RowChange {
         let baseRevision: Int
         let changedIDs: Set<Int>
@@ -161,6 +164,9 @@ final class CommentsViewModel {
     func rowModel(for comment: Comment, root: Comment? = nil, showsReplies: Bool = true) -> CommentRowModel {
         let previews: [CommentRowModel.Reply]
         if showsReplies {
+#if NEOBILI_REGRESSION
+            rootProjectionCount += 1
+#endif
             previews = replies(for: comment).map {
                 CommentRowModel.Reply(comment: $0, isUploader: isUploader($0),
                                       isDeleting: deletingIDs.contains($0.id))
@@ -168,7 +174,7 @@ final class CommentsViewModel {
         } else {
             previews = []
         }
-        let count = replyCount(for: comment)
+        let count = showsReplies ? replyCount(for: comment) : 0
         return CommentRowModel(
             comment: comment, root: root, showsReplies: showsReplies,
             isUploader: isUploader(comment),

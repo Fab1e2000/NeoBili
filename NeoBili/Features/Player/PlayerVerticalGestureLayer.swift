@@ -60,13 +60,7 @@ struct PlayerVerticalGestureLayer: View {
                 onCancel: { finish(cancelled: true) }
             )
                 .overlay(alignment: .top) {
-                    feedback
-                        .environment(\.colorScheme, .dark)
-                        .padding(.top, max(feedbackTopInset, geometry.safeAreaInsets.top)
-                                 + min(max(geometry.size.height * 0.06, 8), 24))
-                        .padding(.horizontal, 12)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    feedback(in: geometry)
                 }
                 .background {
                     PlayerGestureOutputView(output: output)
@@ -87,12 +81,15 @@ struct PlayerVerticalGestureLayer: View {
     }
 
     @ViewBuilder
-    private var feedback: some View {
+    private func feedback(in geometry: GeometryProxy) -> some View {
+        // A gesture with no HUD must not ask SwiftUI to resolve the player's safe area.
+        let placement = FeedbackPlacement(geometry: geometry, minimumTopInset: feedbackTopInset)
         if isLongPressActive {
             Label("2×", systemImage: "forward.fill")
                 .font(.app(.callout)).monospacedDigit()
                 .padding(12)
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12))
+                .modifier(placement)
         } else if let seek, zone == .seek {
             VStack(spacing: 6) {
                 Label(seek.isCancelled ? "松开取消跳转" : (seek.delta >= 0 ? "快进" : "后退"),
@@ -109,11 +106,35 @@ struct PlayerVerticalGestureLayer: View {
             .font(.app(.subheadline))
             .padding(12)
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12))
+            .modifier(placement)
         } else if zone == .brightness || zone == .volume {
             Label("\(Int((value * 100).rounded()))%", systemImage: zone == .brightness ? "sun.max.fill" : "speaker.wave.2.fill")
                 .font(.app(.callout)).monospacedDigit()
                 .padding(12)
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12))
+                .modifier(placement)
+        }
+    }
+
+#if NEOBILI_REGRESSION
+    static var onFeedbackGeometryRead: (() -> Void)?
+#endif
+
+    private struct FeedbackPlacement: ViewModifier {
+        let geometry: GeometryProxy
+        let minimumTopInset: CGFloat
+
+        func body(content: Content) -> some View {
+#if NEOBILI_REGRESSION
+            let _ = PlayerVerticalGestureLayer.onFeedbackGeometryRead?()
+#endif
+            content
+                .environment(\.colorScheme, .dark)
+                .padding(.top, max(minimumTopInset, geometry.safeAreaInsets.top)
+                         + min(max(geometry.size.height * 0.06, 8), 24))
+                .padding(.horizontal, 12)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 

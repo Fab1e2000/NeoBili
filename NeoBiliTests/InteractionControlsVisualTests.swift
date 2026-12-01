@@ -36,7 +36,9 @@ final class InteractionControlsVisualTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         let comments = try JSONDecoder().decode([Comment].self, from: Data(#"""
-        [{"rpid":1,"ctime":1789012800,"like":1,"rcount":0,"action":0,"member":{"uname":"本地评论示例","avatar":""},"content":{"message":"点赞和回复使用同一套原生玻璃控件。"}},
+        [{"rpid":1,"ctime":1789012800,"like":0,"rcount":0,"action":0,"member":{"uname":"本地评论示例","avatar":""},"content":{"message":"点赞和回复使用同一套原生玻璃控件。"}},
+         {"rpid":3,"ctime":1789012800,"like":9,"rcount":0,"member":{"uname":"一位读者","avatar":""},"content":{"message":"个位数点赞。"}},
+         {"rpid":4,"ctime":1789012800,"like":999,"rcount":0,"member":{"uname":"另一位读者","avatar":""},"content":{"message":"三位数点赞。"}},
          {"rpid":2,"ctime":1789012800,"like":12800,"rcount":0,"action":1,"member":{"uname":"已点赞的评论","avatar":""},"content":{"message":"点赞状态保留粉色高亮，回复仍打开原来的编辑入口。"}}]
         """#.utf8))
         let model = CommentsViewModel(aid: 1)
@@ -53,15 +55,6 @@ final class InteractionControlsVisualTests: XCTestCase {
                         title: "这是一段需要完整展示的长标题：一起穿过高山、河流、城市和海岸，记录旅途中每一个值得被记住的瞬间，不论标题有多少行都完整显示到这里。",
                         stat: VideoStat(view: 12800, danmaku: 128, like: 0, favorite: 0, coin: 0, share: 0, reply: 0),
                         pubdate: 1789012800, desc: "简介正文保持收起，完整标题不受影响。", isExpanded: .constant(false))
-                    GlassEffectContainer(spacing: 8) {
-                        HStack(spacing: 8) {
-                            ForEach(["赞", "9", "999", "1.2万"], id: \.self) { count in
-                                Button {} label: {
-                                    CommentActionLabel(title: count, symbol: "hand.thumbsup")
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                    }
                     ForEach(comments) { comment in
                         SnapshotCommentRow(comment: comment, viewModel: model, showsReplies: false)
                     }

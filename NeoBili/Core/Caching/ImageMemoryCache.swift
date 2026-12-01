@@ -34,6 +34,15 @@ public final class ImageMemoryCache<Key: Hashable & Sendable, Value: Sendable>: 
             entries[key] = entry
         }
 
+        mutating func value(for key: Key) -> Value? {
+            guard let entry = entries[key] else { return nil }
+            if newest != key {
+                unlink(key, entry: entry)
+                append(key, entry: entry)
+            }
+            return entry.value
+        }
+
         mutating func remove(_ key: Key) -> Entry? {
             guard let entry = entries.removeValue(forKey: key) else { return nil }
             unlink(key, entry: entry)
@@ -53,13 +62,19 @@ public final class ImageMemoryCache<Key: Hashable & Sendable, Value: Sendable>: 
     public var cachedByteCount: Int { state.withLock { $0.bytes } }
 
     public func value(for key: Key) -> Value? {
+        state.withLock { $0.value(for: key) }
+    }
+
+    /// For a one-off presentation that accepts multiple sizes. The predicate
+    /// runs under the cache lock and must only inspect the supplied key.
+    public func mostRecentValue(where matches: (Key) -> Bool) -> Value? {
         state.withLock { state in
-            guard let entry = state.entries[key] else { return nil }
-            if state.newest != key {
-                state.unlink(key, entry: entry)
-                state.append(key, entry: entry)
+            var candidate = state.newest
+            while let key = candidate {
+                if matches(key) { return state.value(for: key) }
+                candidate = state.entries[key]?.older
             }
-            return entry.value
+            return nil
         }
     }
 

@@ -197,9 +197,17 @@ final class PlayerViewModel {
     private let sourceOpener: PlaybackSourceOpener
     @ObservationIgnored private let reporting: PlaybackReportingCoordinator
     private let progressStore: PlaybackProgressStore
-    var isPlaybackCompleted: Bool { resumeState.isCompleted }
+    private(set) var isPlaybackCompleted = false
 
-    private var resumeState: PlaybackResumeState
+    // Publish the replay affordance only at EOF and when playback leaves EOF.
+    // Updating the cursor on every mpv position event is internal bookkeeping.
+    @ObservationIgnored private var resumeState: PlaybackResumeState {
+        didSet {
+            if oldValue.isCompleted != resumeState.isCompleted {
+                isPlaybackCompleted = resumeState.isCompleted
+            }
+        }
+    }
     private var hasPreparedInitialSource = false
     private var lastSavedPosition: TimeInterval
     private let systemMediaSessionID = UUID()

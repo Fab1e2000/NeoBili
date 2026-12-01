@@ -94,6 +94,54 @@ final class AppRelatedTests: XCTestCase {
         XCTAssertFalse(model.canLoadMoreRelated)
     }
 
+    func testDuplicateAndDurationFilteredPagesContinueUntilVisibleCard() async {
+        let first = relatedVideo(1, duration: 90)
+        let short = relatedVideo(2, duration: 5)
+        let visible = relatedVideo(3, duration: 120)
+        var batch = [[first], [first], [short], [visible]]
+        var requests: [Data?] = []
+        let model = VideoDetailViewModel(bvid: "BVFixture", relatedPageLoader: { cursor in
+            requests.append(cursor)
+            return AppRelatedPage(videos: batch.removeFirst(), pagination: Data([UInt8(requests.count)]),
+                                  canLoadMore: true, hasRelatedModule: true)
+        })
+        await model.loadRelated()
+        await model.loadMoreRelated { $0.contains { $0.duration >= 30 } }
+        XCTAssertEqual(requests, [nil, Data([1]), Data([2]), Data([3])])
+        XCTAssertEqual(model.related.map(\.aid), [1, 2, 3])
+        XCTAssertFalse(model.needsManualRelatedContinuation)
+    }
+
+    func testUnproductivePagesPauseAndExplicitContinueDetectsMultiCursorCycle() async {
+        let short = relatedVideo(5, duration: 4)
+        var cursors: [Data?] = []
+        let model = VideoDetailViewModel(bvid: "BVFixture", relatedPageLoader: { cursor in
+            cursors.append(cursor)
+            let next = cursors.count > 1 + VideoDetailViewModel.relatedPageLimit ? 1 : cursors.count
+            return AppRelatedPage(videos: [short], pagination: Data([UInt8(next)]),
+                                  canLoadMore: true, hasRelatedModule: true)
+        })
+        await model.loadRelated()
+        await model.loadMoreRelated { $0.contains { $0.duration >= 30 } }
+        let pausedCount = cursors.count
+        XCTAssertEqual(pausedCount, 1 + VideoDetailViewModel.relatedPageLimit)
+        XCTAssertTrue(model.needsManualRelatedContinuation)
+        await model.loadMoreRelated()
+        XCTAssertEqual(cursors.count, pausedCount)
+        await model.retryRelated()
+        XCTAssertEqual(cursors.count, pausedCount + 1)
+        XCTAssertFalse(model.canLoadMoreRelated)
+        XCTAssertFalse(model.needsManualRelatedContinuation)
+        await model.loadMoreRelated()
+        XCTAssertEqual(cursors.count, pausedCount + 1)
+    }
+
+    private func relatedVideo(_ aid: Int, duration: Int) -> VideoSummary {
+        VideoSummary(bvid: "BV-fixture-\(aid)", aid: aid, cid: aid, title: "Fixture", pic: "", desc: "",
+                     duration: duration, pubdate: 0, owner: .init(mid: 1, name: "", face: ""),
+                     stat: .init(view: 0, danmaku: 0, like: 0, favorite: 0, coin: 0, share: 0, reply: 0))
+    }
+
     func testMissingViewModuleFetchesAppRelatedFeedOnce() async throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "related-fallback-\(UUID().uuidString)"))
         let identity = DeviceIdentity(defaults: defaults, credentials: .memory(), allowsNetwork: false)

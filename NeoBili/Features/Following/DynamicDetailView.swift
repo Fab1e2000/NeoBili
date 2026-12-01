@@ -157,7 +157,8 @@ struct DynamicDetailView: View {
                     bvid: video.bvid,
                     cover: video.cover,
                     title: video.title,
-                    artist: video.authorName, playbackEntry: .dynamicDetail
+                    artist: video.authorName, aid: video.aid, playbackEntry: .dynamicDetail,
+                    dimension: video.dimension
                 ),
                 from: video.bvid
             )

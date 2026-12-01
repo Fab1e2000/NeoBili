@@ -38,11 +38,16 @@ final class MPVPlayerSession {
     private let audioSession: PlaybackAudioSession
     private let audioOwner = UUID()
     private var requestsAudio = false
+    private var openingID: UUID?
+    private var pendingSeek: TimeInterval?
+    private var pendingPlaybackIntent: Bool?
+    private var playTask: Task<Void, Never>?
 
-    init(configuration: VideoPlaybackConfiguration, audioSession: PlaybackAudioSession = .shared) {
+    init(configuration: VideoPlaybackConfiguration, audioSession: PlaybackAudioSession = .shared,
+         devicePreparation: MPVMetalDevice.Preparation = MPVMetalDevice.preparation) {
         activatesAudio = !configuration.silentPreview
         self.audioSession = audioSession
-        viewController = MPVMetalViewController(configuration: configuration)
+        viewController = MPVMetalViewController(configuration: configuration, devicePreparation: devicePreparation)
     }
 
     deinit {
@@ -54,12 +59,28 @@ final class MPVPlayerSession {
 
     func open(source: PlaybackSource, startTime: TimeInterval = 0) async throws {
         guard !isStopped else { return }
-        requestAudioFocus()
-        // SwiftUI 可能尚未挂载播放器。先创建 UIKit 图层并排入内核初始化，
-        // 再向同一队列提交打开媒体和倍速命令。
-        viewController.loadViewIfNeeded()
-        viewController.open(source: source, startTime: startTime)
+        try Task.checkCancellation()
+        let id = UUID()
+        openingID = id
+        pendingSeek = nil
+        pendingPlaybackIntent = nil
+        playTask?.cancel()
+        let preparation = requestAudioFocus()
+        // Device and audio preparation run concurrently; UIKit may mount the
+        // lightweight host immediately, independently of either system operation.
+        await viewController.prepareForPlayback { openingID == id }
+        if let preparation { await preparation.value }
+        guard !isStopped, openingID == id else { throw CancellationError() }
+        openingID = nil
+        if Task.isCancelled {
+            releaseAudioFocus()
+            throw CancellationError()
+        }
+        viewController.open(source: source, startTime: pendingSeek ?? startTime)
         viewController.setPlaybackRate(playbackRate)
+        if let pendingPlaybackIntent {
+            if pendingPlaybackIntent { viewController.play() } else { viewController.pause() }
+        }
     }
 
     func setPlaybackRate(_ rate: Double) {
@@ -70,11 +91,23 @@ final class MPVPlayerSession {
 
     func play() {
         guard !isStopped else { return }
-        requestAudioFocus()
-        viewController.play()
+        let preparation = requestAudioFocus()
+        if openingID != nil {
+            pendingPlaybackIntent = true
+            return
+        }
+        playTask?.cancel()
+        guard let preparation else { viewController.play(); return }
+        playTask = Task { [weak self] in
+            await preparation.value
+            guard !Task.isCancelled, let self, !isStopped, requestsAudio else { return }
+            viewController.play()
+        }
     }
 
     func pause() {
+        if openingID != nil { pendingPlaybackIntent = false }
+        playTask?.cancel()
         viewController.pause()
         releaseAudioFocus()
     }
@@ -83,6 +116,8 @@ final class MPVPlayerSession {
     /// 不能让主线程同步等内核锁。
     func pauseAsync() {
         guard !isStopped else { return }
+        if openingID != nil { pendingPlaybackIntent = false }
+        playTask?.cancel()
         requestsAudio = false
         viewController.pauseAsync { [weak self] in
             guard let self, !requestsAudio else { return }
@@ -91,12 +126,15 @@ final class MPVPlayerSession {
     }
 
     func seek(to seconds: TimeInterval) async {
-        viewController.seek(to: max(seconds, 0))
+        if openingID != nil { pendingSeek = max(seconds, 0) }
+        else { viewController.seek(to: max(seconds, 0)) }
     }
 
     func stop(afterStopped: (@MainActor @Sendable () -> Void)? = nil) {
         guard !isStopped else { viewController.stop(afterStopped: afterStopped); return }
         isStopped = true
+        openingID = nil
+        playTask?.cancel()
         requestsAudio = false
         let audioSession = audioSession, owner = audioOwner
         viewController.stop { audioSession.release(owner); afterStopped?() }
@@ -106,10 +144,10 @@ final class MPVPlayerSession {
         if requestsAudio, !isStopped { audioSession.acquire(audioOwner) }
     }
 
-    private func requestAudioFocus() {
-        guard activatesAudio else { return }
+    private func requestAudioFocus() -> Task<Void, Never>? {
+        guard activatesAudio else { return nil }
         requestsAudio = true
-        audioSession.acquire(audioOwner)
+        return audioSession.acquire(audioOwner)
     }
 
     private func releaseAudioFocus() {

@@ -1,5 +1,7 @@
 @testable import NeoBiliData
 @testable import NeoBiliDomain
+import Observation
+import Synchronization
 import XCTest
 import UIKit
 @testable import NeoBili
@@ -409,6 +411,40 @@ extension PlayerPlaybackTests {
         oldCallback?(.firstFrame)
         XCTAssertEqual(player.currentTime, 23)
         XCTAssertFalse(player.hasRenderedFirstFrame)
+    }
+
+    func testClockTicksDoNotInvalidateCompletionControls() throws {
+        let suite = "neobili.clock-observation.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let player = PlayerViewModel(bvid: "BVClock", cid: 1, dependencies: .isolated(defaults: defaults))
+        defer { player.stop() }
+        let event = try XCTUnwrap(player.session.onEvent)
+        event(.firstFrame)
+        let changes = Mutex(0)
+        func trackCompletion() {
+            _ = withObservationTracking { player.isPlaybackCompleted } onChange: {
+                changes.withLock { $0 += 1 }
+            }
+        }
+        trackCompletion()
+        for tick in 1...120 {
+            let before = changes.withLock { $0 }
+            event(.position(Double(tick) / 10))
+            event(.buffered(3))
+            if changes.withLock({ $0 }) != before { trackCompletion() }
+        }
+        let clockChanges = changes.withLock { $0 }
+        print("VideoPage probe: 120 position/buffer pairs, completion invalidations=\(clockChanges)")
+        XCTAssertEqual(player.currentTime, 12)
+        XCTAssertEqual(clockChanges, 0)
+        event(.ended)
+        XCTAssertTrue(player.isPlaybackCompleted)
+        XCTAssertEqual(changes.withLock { $0 }, clockChanges + 1)
+        trackCompletion()
+        player.play()
+        XCTAssertFalse(player.isPlaybackCompleted)
+        XCTAssertEqual(changes.withLock { $0 }, clockChanges + 2)
     }
 
     func testRetryLoadCommandUsesMPVOptionPositionAndFiniteTime() {

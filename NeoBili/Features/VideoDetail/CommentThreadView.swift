@@ -47,6 +47,7 @@ struct CommentThreadView: View {
     let viewModel: CommentsViewModel
     let showsLoadingSkeleton: Bool
 
+    @State private var projection = CommentThreadRows()
     @Environment(\.dismiss) private var dismiss
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -59,14 +60,13 @@ struct CommentThreadView: View {
     }
 
     var body: some View {
-        let current = viewModel.currentRoot(root)
-        let rows = [viewModel.rowModel(for: current, root: nil, showsReplies: false)]
-            + viewModel.allReplies(for: root).map { viewModel.rowModel(for: $0, root: root, showsReplies: false) }
+        let rows = projection.rows(root: root, model: viewModel)
         NavigationStack {
             // 顶部下拉由系统接管：回复列表不安装刷新控件。
             GeometryReader { viewport in
                 // Bridge the composer's safe area to UIKit in the same layout pass.
-                CommentCollectionView(viewModel: viewModel, rows: rows, rowsRevision: 0, scrollRevision: 0,
+                CommentCollectionView(viewModel: viewModel, rows: rows, rowsRevision: projection.revision, scrollRevision: 0,
+                                      threadChange: projection.change,
                                       animatesRemoval: cardAnimations && !reduceMotion, thread: root,
                                       showsReplySkeleton: showsLoadingSkeleton, threadBottomInset: viewport.safeAreaInsets.bottom)
                     .ignoresSafeArea(edges: .bottom)
@@ -96,5 +96,109 @@ struct CommentThreadView: View {
             viewModel.actionMessage = nil
         }
         .actionFeedbackOverlay()
+    }
+}
+
+/// One cache per presented thread. The sheet keeps reading the model's observable
+/// inputs even on a hit, so a later mutation still invalidates the view.
+@MainActor
+final class CommentThreadRows {
+    private struct Appearance {
+        let expanded: Set<Int>
+        let deleting: Set<Int>
+        let pinned: Set<Int>
+        let likes: [Int: Bool]
+        let uploader: Int?
+
+        @MainActor init(_ model: CommentsViewModel) {
+            expanded = model.expandedIDs
+            deleting = model.deletingIDs
+            pinned = model.pinnedIDs
+            likes = model.likeOverrides
+            uploader = model.uploaderID
+        }
+
+        func changes(from old: Self) -> Set<Int> {
+            var ids = expanded.symmetricDifference(old.expanded)
+            ids.formUnion(deleting.symmetricDifference(old.deleting))
+            ids.formUnion(pinned.symmetricDifference(old.pinned))
+            if likes != old.likes {
+                ids.formUnion(likes.keys.filter { likes[$0] != old.likes[$0] })
+                ids.formUnion(old.likes.keys.filter { likes[$0] == nil })
+            }
+            return ids
+        }
+    }
+
+    private var appearance: Appearance?
+    private var replyRoot: Comment?
+    private var replies: [Comment] = []
+    private var result: [CommentRowModel] = []
+    private var indices: [Int: Int] = [:]
+    private(set) var revision = 0
+    private(set) var change: CommentsViewModel.RowChange?
+#if NEOBILI_REGRESSION
+    private(set) var projectionCount = 0
+#endif
+
+    func rows(root: Comment, model: CommentsViewModel) -> [CommentRowModel] {
+        let current = model.currentRoot(root)
+        let next = model.allReplies(for: root)
+        let state = Appearance(model)
+        let sameThread = replyRoot == root
+        var changed = appearance.map { state.changes(from: $0) } ?? []
+        if current != result.first?.comment { changed.insert(root.id) }
+
+        func project(_ comment: Comment, parent: Comment?) -> CommentRowModel {
+#if NEOBILI_REGRESSION
+            projectionCount += 1
+#endif
+            return model.rowModel(for: comment, root: parent, showsReplies: false)
+        }
+
+        if sameThread, result.count == next.count + 1, next == replies {
+            if state.uploader != appearance?.uploader {
+                for row in result where row.isUploader != model.isUploader(row.comment) {
+                    changed.insert(row.comment.id)
+                }
+            }
+            changed = changed.filter { indices[$0] != nil }
+            if !changed.isEmpty {
+                for id in changed {
+                    guard let index = indices[id] else { continue }
+                    result[index] = project(index == 0 ? current : next[index - 1], parent: index == 0 ? nil : root)
+                }
+                change = .init(baseRevision: revision, changedIDs: changed, appendedCount: 0)
+                revision += 1
+            }
+        } else {
+            let oldCount = result.count
+            var rows: [CommentRowModel] = []
+            var positions: [Int: Int] = [:]
+            func append(_ comment: Comment, parent: Comment?) {
+                let id = comment.id
+                positions[id] = rows.count
+                if sameThread, !changed.contains(id), let index = indices[id],
+                   result[index].comment == comment, result[index].isUploader == model.isUploader(comment) {
+                    rows.append(result[index])
+                } else {
+                    if indices[id] != nil { changed.insert(id) }
+                    rows.append(project(comment, parent: parent))
+                }
+            }
+            append(current, parent: nil)
+            for reply in next { append(reply, parent: root) }
+            let appendedOnly = sameThread && oldCount > 0 && rows.count >= oldCount
+                && result.indices.allSatisfy { result[$0].comment.id == rows[$0].comment.id }
+            change = appendedOnly
+                ? .init(baseRevision: revision, changedIDs: changed, appendedCount: rows.count - oldCount) : nil
+            result = rows
+            indices = positions
+            revision += 1
+        }
+        replyRoot = root
+        replies = next
+        appearance = state
+        return result
     }
 }

@@ -393,7 +393,8 @@ private struct FollowingPage: View {
                 bvid: video.bvid,
                 cover: video.cover,
                 title: video.title,
-                artist: video.authorName, playbackEntry: .following
+                artist: video.authorName, aid: video.aid, playbackEntry: .following,
+                dimension: video.dimension
             ),
             from: video.bvid
         )
