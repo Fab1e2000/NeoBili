@@ -24,6 +24,27 @@ final class AppUpdateTests: XCTestCase {
         super.tearDown()
     }
 
+    @MainActor
+    func testRestoringUpdatePreferencesDoesNotWriteDuringViewConstruction() throws {
+        let preferences = try XCTUnwrap(UpdatePreferenceSpy(suiteName: defaultsSuiteName))
+        let service = AppUpdateService(fetchLatestRelease: { throw AppUpdateError.networkFailed("offline") })
+        let fresh = AppUpdateStore(service: service, defaults: preferences)
+        XCTAssertTrue(fresh.autoCheckEnabled)
+        XCTAssertTrue(preferences.mutatedKeys.isEmpty)
+
+        preferences.set(false, forKey: AppUpdateConstants.autoCheckEnabledKey)
+        preferences.set("1.4.0", forKey: AppUpdateConstants.ignoredVersionKey)
+        preferences.set(123.0, forKey: AppUpdateConstants.lastCheckDateKey)
+        preferences.mutatedKeys.removeAll()
+        let restored = AppUpdateStore(service: service, defaults: preferences)
+        XCTAssertFalse(restored.autoCheckEnabled)
+        XCTAssertEqual(restored.ignoredVersion, "1.4.0")
+        XCTAssertEqual(restored.lastCheckDate, Date(timeIntervalSince1970: 123))
+        XCTAssertTrue(preferences.mutatedKeys.isEmpty)
+        restored.autoCheckEnabled = true
+        XCTAssertTrue(preferences.bool(forKey: AppUpdateConstants.autoCheckEnabledKey))
+    }
+
     // MARK: - AppVersion
 
     func testAppVersionComparisonAndNormalization() {
@@ -445,4 +466,18 @@ private final class MockUpdateURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
+}
+
+private final class UpdatePreferenceSpy: UserDefaults {
+    var mutatedKeys: [String] = []
+
+    override func set(_ value: Any?, forKey key: String) {
+        mutatedKeys.append(key)
+        super.set(value, forKey: key)
+    }
+
+    override func removeObject(forKey key: String) {
+        mutatedKeys.append(key)
+        super.removeObject(forKey: key)
+    }
 }

@@ -1,6 +1,56 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "卡顿诊断": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stall Diagnostics"
+          }
+        }
+      }
+    },
+    "监测前台卡顿": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monitor foreground stalls"
+          }
+        }
+      }
+    },
+    "导出卡顿报告": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export stall report"
+          }
+        }
+      }
+    },
+    "尚无卡顿记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No stalls recorded yet"
+          }
+        }
+      }
+    },
+    "卡顿报告导出失败，请重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not export the stall report. Please try again."
+          }
+        }
+      }
+    },
     "缓存": {
       "localizations": {
         "en": {
@@ -603,7 +653,7 @@
       }
     },
     "(根)": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -744,7 +794,7 @@
       }
     },
     "%@ 内容异常": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1809,17 +1859,6 @@
         }
       }
     },
-    "其他图片仍可左右滑动查看。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You can still swipe to view the other images."
-          }
-        }
-      }
-    },
     "内容": {
       "localizations": {
         "en": {
@@ -2158,17 +2197,6 @@
         }
       }
     },
-    "动画开关、手势分区、控件位置和防误触的细调，一般保持默认即可。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fine-tuning for animation toggles, gesture zones, control positions and accidental-tap protection. The defaults suit most people."
-          }
-        }
-      }
-    },
     "历史": {
       "localizations": {
         "en": {
@@ -2389,28 +2417,6 @@
         }
       }
     },
-    "各页面的标题和头像固定在顶部，内容从下方滑过。关注页的头像条、直播页的推荐/关注切换器与标题一起固定。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page titles and your avatar stay pinned at the top while content scrolls underneath. The Following avatar strip and the Live Recommended/Following switcher stay pinned with the title."
-          }
-        }
-      }
-    },
-    "各页面的标题和头像随内容一起滚走。关注页的头像条、直播页的推荐/关注切换器也随标题一起滚走；搜索页上滑时只收起标题，搜索框留在顶部。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page titles and your avatar scroll away with the content, along with the Following avatar strip and the Live Recommended/Following switcher. On Search, only the title collapses; the search bar stays at the top."
-          }
-        }
-      }
-    },
     "合集": {
       "localizations": {
         "en": {
@@ -2623,17 +2629,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reply to Comment"
-          }
-        }
-      }
-    },
-    "固定在顶部": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pinned to Top"
           }
         }
       }
@@ -3155,17 +3150,6 @@
         }
       }
     },
-    "已提交不感兴趣": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Marked as not interested"
-          }
-        }
-      }
-    },
     "已收藏": {
       "localizations": {
         "en": {
@@ -3518,17 +3502,6 @@
         }
       }
     },
-    "当前生效": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Currently Active"
-          }
-        }
-      }
-    },
     "当前用户": {
       "localizations": {
         "en": {
@@ -3565,17 +3538,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This system doesn't support changing the app icon."
-          }
-        }
-      }
-    },
-    "当前账号还没有 App 登录凭据，App 端推荐会暂停并提示授权，不会静默切换为访客。点「获取」会用当前登录状态向 B 站确认一次 App 端登录，账号的登录设备里会多一条记录。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This account has no App credential. App recommendations pause until authorization succeeds. Get confirms an App login with your current session and adds a login record to your account."
           }
         }
       }
@@ -4266,18 +4228,8 @@
         }
       }
     },
-    "收起键盘": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dismiss Keyboard"
-          }
-        }
-      }
-    },
     "数据解析失败": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4288,7 +4240,7 @@
       }
     },
     "数据解析失败：%@": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4429,7 +4381,7 @@
       }
     },
     "显示可撤销的提示": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4440,7 +4392,7 @@
       }
     },
     "显示提示": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4556,17 +4508,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "No chat messages yet"
-          }
-        }
-      }
-    },
-    "暂时没有新的推荐，请稍后重试": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No new recommendations right now. Please try again later"
           }
         }
       }
@@ -4717,17 +4658,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Release to cancel seeking"
-          }
-        }
-      }
-    },
-    "查看 UP 主主页": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View UP's Space"
           }
         }
       }
@@ -5198,17 +5128,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Scrolling danmaku at this size"
-          }
-        }
-      }
-    },
-    "点击重试换一条": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap to try another"
           }
         }
       }
@@ -5735,23 +5654,6 @@
         }
       }
     },
-    "确定拉黑 %@（%@）？\n拉黑后不会再收到他的推荐。可以在 B 站 App 或网页的黑名单管理中解除。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Block %1$@ (%2$@)?\nYou won't get recommendations from this UP anymore. You can unblock them from the blacklist in the Bilibili app or website."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "确定拉黑 %1$@（%2$@）？\n拉黑后不会再收到他的推荐。可以在 B 站 App 或网页的黑名单管理中解除。"
-          }
-        }
-      }
-    },
     "确定拉黑 %@（%@）？\n拉黑后不会再收到他的推荐。在 B 站 App 或网页解除后，还需到本应用的推荐内容过滤中解除本地屏蔽。": {
       "localizations": {
         "en": {
@@ -6141,17 +6043,6 @@
         }
       }
     },
-    "编号生成方式": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Identity Generation"
-          }
-        }
-      }
-    },
     "缩略播放器": {
       "localizations": {
         "en": {
@@ -6163,7 +6054,7 @@
       }
     },
     "缺字段 %@.%@": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6813,17 +6704,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This UP hasn't posted recently."
-          }
-        }
-      }
-    },
-    "这位 UP 主已结束直播": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This UP has ended the stream"
           }
         }
       }

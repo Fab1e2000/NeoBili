@@ -111,17 +111,19 @@ final class AppUpdateStore {
         self.canOpenURL = canOpenURL
         self.openURL = openURL
 
+        // Initialize Observation's backing storage directly. Restoring a preference
+        // through its tracked setter would run didSet and notify defaults observers.
         if defaults.object(forKey: AppUpdateConstants.autoCheckEnabledKey) != nil {
-            self.autoCheckEnabled = defaults.bool(forKey: AppUpdateConstants.autoCheckEnabledKey)
+            self._autoCheckEnabled = defaults.bool(forKey: AppUpdateConstants.autoCheckEnabledKey)
         } else {
-            self.autoCheckEnabled = true
+            self._autoCheckEnabled = true
         }
-        self.ignoredVersion = defaults.string(forKey: AppUpdateConstants.ignoredVersionKey)
+        self._ignoredVersion = defaults.string(forKey: AppUpdateConstants.ignoredVersionKey)
         if defaults.object(forKey: AppUpdateConstants.lastCheckDateKey) != nil {
             let timestamp = defaults.double(forKey: AppUpdateConstants.lastCheckDateKey)
-            self.lastCheckDate = timestamp > 0 ? Date(timeIntervalSince1970: timestamp) : nil
+            self._lastCheckDate = timestamp > 0 ? Date(timeIntervalSince1970: timestamp) : nil
         } else {
-            self.lastCheckDate = nil
+            self._lastCheckDate = nil
         }
     }
 

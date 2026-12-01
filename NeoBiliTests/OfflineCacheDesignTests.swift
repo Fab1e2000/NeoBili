@@ -308,24 +308,15 @@ final class OfflineCacheDesignTests: XCTestCase {
     private func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }
 
     private func element(_ label: String, in root: UIView, exact: Bool = true) throws -> NSObject {
-        var visited = Set<ObjectIdentifier>(), pending: [NSObject] = [root]
         var available: [String] = []
-        while let object = pending.popLast() {
-            guard visited.insert(ObjectIdentifier(object)).inserted else { continue }
+        let button = accessibilityItem(in: root) { object in
             if let label = object.accessibilityLabel, !label.isEmpty {
                 available.append("\(type(of: object)): \(label) [\(object.accessibilityTraits.rawValue)]")
             }
             let matches = exact ? object.accessibilityLabel == label : object.accessibilityLabel?.contains(label) == true
-            if matches && object.accessibilityTraits.contains(.button) { return object }
-            if let view = object as? UIView { pending.append(contentsOf: view.subviews) }
-            pending.append(contentsOf: (object.accessibilityElements ?? []).compactMap { $0 as? NSObject })
-            let count = object.accessibilityElementCount()
-            if count > 0, count != NSNotFound {
-                for index in 0..<min(count, 1024) {
-                    if let child = object.accessibilityElement(at: index) as? NSObject { pending.append(child) }
-                }
-            }
+            return matches && object.accessibilityTraits.contains(.button)
         }
+        if let button { return button }
         throw NSError(domain: "OfflineCacheDesignTests", code: 1,
                       userInfo: [NSLocalizedDescriptionKey: "Missing button: \(label). Available: \(available.joined(separator: "; "))"])
     }

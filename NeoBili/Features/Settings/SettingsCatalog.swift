@@ -5,7 +5,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
     case theme, display, fontStyle, language, cardAnimations
     case tabBar, contentFilter, recommendation, scrolling
     case playback, danmaku, playerGestures, playerChrome
-    case account, deviceIdentity, diagnostics, about
+    case account, deviceIdentity, stalls, diagnostics, about
     var id: String { rawValue }
     var title: LocalizedStringKey {
         switch self {
@@ -24,6 +24,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .playerChrome: "播放器控件位置"
         case .account: "账号管理"
         case .deviceIdentity: "设备编号"
+        case .stalls: "卡顿诊断"
         case .diagnostics: "推荐实验日志"
         case .about: "关于"
         }
@@ -51,9 +52,9 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .account: [.account]
         case .advanced:
             #if DEBUG
-            [.deviceIdentity, .diagnostics]
+            [.deviceIdentity, .stalls, .diagnostics]
             #else
-            [.deviceIdentity]
+            [.deviceIdentity, .stalls]
             #endif
         case .information: [.about]
         }

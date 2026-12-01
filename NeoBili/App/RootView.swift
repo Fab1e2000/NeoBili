@@ -18,7 +18,6 @@ struct RootView: View {
     @State private var feedback = ActionFeedback()
     @State private var castSession = CastSessionModel(service: ApplicationServices.live.cast)
     @State private var appUpdate: AppUpdateStore
-    @State private var toolbarAccessory = RootToolbarAccessory()
     @State private var themeIcon = ThemeIconController(endpoint: .uiKit)
     @AppStorage(MainTabSettings.orderKey) private var tabOrder = MainTabSettings.stored(MainTabSettings.defaultOrder)
     @AppStorage(MainTabSettings.hiddenKey) private var hiddenTabs: String?
@@ -92,6 +91,10 @@ struct RootView: View {
         }
         .tint(AppTheme.selected(themeID).color)
         .tabBarMinimizeBehavior(miniPlayerEnabled && !nowPlaying.holdsTabBarMinimize ? .onScrollDown : .never)
+        .onChange(of: StallContext(selectedTab: displayedTab.rawValue, playerExpanded: nowPlaying.isExpanded,
+                                   playing: nowPlaying.isPlaying), initial: true) { _, context in
+            StallMonitor.shared.context = context
+        }
         .onChange(of: miniPlayerEnabled) { nowPlaying.applyMiniPlayerSetting() }
         .tabMiniPlayerHost(isActive: { !nowPlaying.isServiceSheetPresented }, transitionNamespace: videoTransition)
         // 提示浮层只包住 TabView，不要包住下面那个 fullScreenCover。
@@ -120,7 +123,6 @@ struct RootView: View {
         .environment(feedback)
         .environment(\.castSession, castSession)
         .environment(appUpdate)
-        .environment(toolbarAccessory)
         .environment(themeIcon)
         .environment(\.videoTransitionNamespace, videoTransition)
         .environment(\.tabContentOpacity, tabContentOpacity)

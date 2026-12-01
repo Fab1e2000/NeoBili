@@ -54,17 +54,6 @@ struct InlineVideoCollapseLayout: Equatable {
         expandedHeight - clampedDistance(distance)
     }
 
-    func surfaceHeight(for distance: CGFloat) -> CGFloat {
-        // The render surface and its viewport use the same height throughout
-        // both stages. A fixed compact-height surface plus a second negative
-        // offset previously cropped/translated the image as the viewport shrank.
-        containerHeight(for: distance)
-    }
-
-    func surfaceOffset(for distance: CGFloat) -> CGFloat {
-        0
-    }
-
     /// A single scroll-derived value for the whole header's tint and compact
     /// controls. Do not animate it on a separate clock or also fade the video:
     /// one tint overlay already reveals the final solid control strip at 1.

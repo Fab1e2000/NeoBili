@@ -352,11 +352,6 @@ final class CastSessionModel {
         try await task.value
     }
 
-    func stopIfCasting(mediaID: String) async {
-        guard activeMedia?.id == mediaID else { return }
-        _ = await stopCasting()
-    }
-
     private func rememberRecentDevice(_ device: CastDevice) {
         recentDevices.removeAll { $0.id == device.id || $0.location == device.location }
         recentDevices.insert(device, at: 0)

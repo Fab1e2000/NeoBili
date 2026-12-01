@@ -18,13 +18,6 @@ extension BiliAPI {
         }
     }
 
-    /// 网页推荐：Cookie 认证 + WBI 签名，每次 20 条。
-    static func webRecommendFeed(freshIndex: Int, client: APIClient,
-                                 filter: @Sendable () -> RecommendationFilter) async throws -> [VideoSummary] {
-        try await webRecommendationBatch(request: .init(source: .web, pageIndex: freshIndex),
-                                         client: client, filter: filter).videos
-    }
-
     static func webRecommendationBatch(request: RecommendationRequest, merged: Bool = false,
                                        expectedSessionID: UUID? = nil, client: APIClient,
                                        filter: @Sendable () -> RecommendationFilter) async throws -> RecommendationBatch {

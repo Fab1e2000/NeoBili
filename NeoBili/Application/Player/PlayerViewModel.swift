@@ -219,10 +219,9 @@ final class PlayerViewModel {
     private let sleepTimer: PlaybackSleepTimer
     @ObservationIgnored private let danmakuLoader: @Sendable (Int) async throws -> [DanmakuItem]
 
-    var sleepDeadline: Date? { sleepTimer.deadline }
-    var sleepsAfterVideoEnd: Bool { sleepTimer.afterVideoEnd }
+    var sleepsAfterVideoEnd: Bool { selectedSleepOption == .afterVideoEnd }
     var selectedSleepOption: SleepOption? { sleepTimer.selectedOption }
-    var isSleepTimerActive: Bool { sleepTimer.isActive }
+    var isSleepTimerActive: Bool { selectedSleepOption != nil }
 
     func setSleepTimer(_ option: SleepOption) {
         sleepTimer.set(option) { [weak self] in self?.enterSleep() }

@@ -56,9 +56,9 @@ final class ListRefreshController {
         let requestID = UUID()
         refreshID = requestID
         isRefreshing = true
-        let duration = animatesExit && hasContent ? FeedRefreshTuning.fadeExit : 0
-        let exitStart = ProcessInfo.processInfo.systemUptime
-        if duration > 0 { withAnimation(.easeOut(duration: duration)) { contentOpacity = 0 } }
+        let exit = FeedRefreshExitTiming(start: ProcessInfo.processInfo.systemUptime,
+                                         duration: animatesExit && hasContent ? FeedRefreshTuning.fadeExit : 0)
+        if exit.duration > 0 { withAnimation(.easeOut(duration: exit.duration)) { contentOpacity = 0 } }
         var committed = false
         defer {
             if refreshID == requestID {
@@ -73,8 +73,8 @@ final class ListRefreshController {
         }
         // 请求失败时 defer 直接恢复旧内容。
         guard await fetch(), !Task.isCancelled, refreshID == requestID else { return }
-        if duration > 0 {
-            let remaining = max(0, duration - (ProcessInfo.processInfo.systemUptime - exitStart))
+        if exit.duration > 0 {
+            let remaining = exit.remaining(at: ProcessInfo.processInfo.systemUptime)
             do {
                 try await CardAnimationSettings.waitWhileEnabled(
                     for: remaining, category: category, phase: .exit, source: source)

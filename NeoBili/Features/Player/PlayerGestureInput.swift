@@ -125,12 +125,6 @@ final class PlayerGestureInputView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    func cancelInteraction() {
-        tap.cancelPendingTap()
-        endHold()
-        onCancel()
-    }
-
     private func endHold() {
         guard holding else { return }
         holding = false

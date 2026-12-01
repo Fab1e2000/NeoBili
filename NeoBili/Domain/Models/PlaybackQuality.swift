@@ -2,11 +2,9 @@ import Foundation
 
 public enum PlaybackQuality {
     public static let videoStorageKey = "neobili.preferredQuality"
-    public static let audioStorageKey = "neobili.preferredAudioQuality"
     public static let hiResEnabledStorageKey = "neobili.playback.hiResEnabled"
-    // 1080P 60帧、Hi-Res 无损；账号或视频没有这一档时自动降到可用的最高档。
+    // 默认请求 1080P 60帧，实际画质取决于账号和视频提供的档位。
     public static let defaultVideoQuality = 116
-    public static let defaultAudioQuality = 30251
     public static let hiResAudioQuality = 30251
     /// 关闭 Hi-Res 时使用的最高音质上限（杜比全景声及以下自动选最高）。
     public static let nonHiResAudioCeiling = 30250

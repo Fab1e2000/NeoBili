@@ -30,8 +30,4 @@ final class PlaybackModePreferences {
     func toggleLoop() {
         setLoopEnabled(!loopEnabled)
     }
-
-    func toggleAutoAdvance() {
-        setAutoAdvanceEnabled(!autoAdvanceEnabled)
-    }
 }

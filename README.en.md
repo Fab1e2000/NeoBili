@@ -48,7 +48,7 @@ Built with SwiftUI · Liquid Glass on iOS 26 · Powered by MPVKit
 ### Discover
 
 - **Mixed feed** with two-column cards and full-width cards that support muted previews. Refresh keeps previous cards by default; this can be changed in Settings. Tap *Recommended* again to scroll to the top, or refresh when already there.
-- **Search** built into the tab bar. Focusing the field hides history and trending searches; typing shows suggestions.
+- The **Search** tab opens with your history and trending searches. Type to see suggestions or submit a query to see matching videos.
 - **Content filters** that can hide vertical videos or ones shorter than a set length. Lists are filtered before they appear, so nothing pops in and then disappears.
 
 ### Following & Live

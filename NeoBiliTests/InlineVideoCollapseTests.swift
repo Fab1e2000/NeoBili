@@ -37,8 +37,6 @@ final class InlineVideoCollapseTests: XCTestCase {
         for draggedDistance: CGFloat in [0, 166.5, 333, 400, 498, .infinity] {
             let distance = portrait.constrainedDistance(draggedDistance, for: .loading)
             XCTAssertGreaterThanOrEqual(portrait.containerHeight(for: distance), 221)
-            XCTAssertEqual(portrait.surfaceHeight(for: distance), portrait.containerHeight(for: distance))
-            XCTAssertEqual(portrait.surfaceOffset(for: distance), 0)
             XCTAssertFalse(portrait.hidesVideo(for: distance))
         }
     }
@@ -50,7 +48,6 @@ final class InlineVideoCollapseTests: XCTestCase {
             let distance = layout.constrainedDistance(.infinity, for: .loading)
             XCTAssertEqual(distance, 0)
             XCTAssertEqual(layout.containerHeight(for: distance), height)
-            XCTAssertEqual(layout.surfaceHeight(for: distance), height)
             XCTAssertFalse(layout.hidesVideo(for: distance))
             XCTAssertGreaterThan(layout.maximumDistance(for: .paused), 0)
         }
@@ -73,7 +70,7 @@ final class InlineVideoCollapseTests: XCTestCase {
         XCTAssertEqual(wide.rebasedDistance(498, from: portrait, for: .paused), 111)
     }
 
-    func testReloadingOrResumingAHiddenPausedVideoImmediatelyRestoresFullSurface() {
+    func testHiddenPausedDistanceIsConstrainedBeforeDrawingLoadingOrPlayingFrame() {
         let hidden = portrait.maximumDistance(for: .paused)
         XCTAssertTrue(portrait.hidesVideo(for: hidden))
         for phase: InlineVideoPlaybackPhase in [.loading, .playing] {
@@ -92,21 +89,7 @@ final class InlineVideoCollapseTests: XCTestCase {
         XCTAssertEqual(portrait.compactHeight, 221)
         XCTAssertEqual(distance, 333)
         XCTAssertEqual(portrait.containerHeight(for: distance), 221)
-        XCTAssertEqual(portrait.surfaceHeight(for: distance), 221)
-        XCTAssertEqual(portrait.surfaceOffset(for: distance), 0)
         XCTAssertFalse(portrait.hidesVideo(for: distance))
-    }
-
-    func testIntermediateCompactGestureShrinksWholeSurfaceWithoutCropping() {
-        for distance: CGFloat in [0, 83.25, 166.5, 249.75, 333] {
-            XCTAssertEqual(
-                portrait.surfaceHeight(for: distance),
-                portrait.containerHeight(for: distance)
-            )
-            XCTAssertEqual(portrait.surfaceOffset(for: distance), 0)
-            XCTAssertFalse(portrait.hidesVideo(for: distance))
-        }
-        XCTAssertEqual(portrait.containerHeight(for: 166.5), 387.5)
     }
 
     func testPausedPortraitContinuesFromCompactHeightToControlStrip() {
@@ -115,24 +98,10 @@ final class InlineVideoCollapseTests: XCTestCase {
         XCTAssertEqual(distance, 498)
         XCTAssertEqual(portrait.minimumHeight, 56)
         XCTAssertEqual(portrait.containerHeight(for: distance), 56)
-        XCTAssertEqual(portrait.surfaceHeight(for: distance), 56)
-        XCTAssertEqual(portrait.surfaceOffset(for: distance), 0)
         XCTAssertTrue(portrait.hidesVideo(for: distance))
 
         XCTAssertEqual(portrait.containerHeight(for: 400), 154)
-        XCTAssertEqual(portrait.surfaceHeight(for: 400), 154)
-        XCTAssertEqual(portrait.surfaceOffset(for: 400), 0)
         XCTAssertFalse(portrait.hidesVideo(for: 400))
-    }
-
-    func testResumingPlaybackClampsHiddenVideoBackToCompactFrame() {
-        let pausedDistance = portrait.maximumDistance(for: .paused)
-        let resumedDistance = min(pausedDistance, portrait.maximumDistance(for: .playing))
-
-        XCTAssertEqual(resumedDistance, 333)
-        XCTAssertEqual(portrait.containerHeight(for: resumedDistance), 221)
-        XCTAssertEqual(portrait.surfaceHeight(for: resumedDistance), 221)
-        XCTAssertFalse(portrait.hidesVideo(for: resumedDistance))
     }
 
     func testLandscapeCannotShrinkWhilePlayingButKeepsPausedCollapse() {
@@ -144,8 +113,6 @@ final class InlineVideoCollapseTests: XCTestCase {
         XCTAssertEqual(landscape.compactTravel, 0)
         XCTAssertEqual(landscape.maximumDistance(for: .paused), 165)
         XCTAssertEqual(landscape.containerHeight(for: 165), 56)
-        XCTAssertEqual(landscape.surfaceHeight(for: 165), 56)
-        XCTAssertEqual(landscape.surfaceOffset(for: 165), 0)
         XCTAssertTrue(landscape.hidesVideo(for: 165))
 
         let disallowedPortrait = InlineVideoCollapseLayout(
@@ -168,19 +135,17 @@ final class InlineVideoCollapseTests: XCTestCase {
         for fraction in [0.0, 0.001, 0.1, 0.5, 0.9, 0.999, 1.0, 0.75, 0.5, 0.01, 0.0] {
             let distance = portrait.compactTravel + CGFloat(fraction) * 165
             XCTAssertEqual(portrait.visualProgress(for: distance, phase: .paused), fraction, accuracy: 0.000_001)
-            XCTAssertEqual(portrait.surfaceHeight(for: distance), portrait.containerHeight(for: distance))
-            XCTAssertEqual(portrait.surfaceOffset(for: distance), 0)
         }
         XCTAssertEqual(portrait.visualProgress(for: 333.5, phase: .paused), 0.5 / 165, accuracy: 0.000_001,
                        "Crossing the old threshold must not instantly tint the entire player")
     }
 
-    func testSurfaceGeometryHasNoChangeOfSlopeAtTheCompactBoundary() {
+    func testViewportHeightChangesContinuouslyAcrossTheCompactBoundary() {
         let step: CGFloat = 0.01
         for center: CGFloat in [100, portrait.compactTravel, 450] {
-            let before = portrait.surfaceHeight(for: center - step)
-            let at = portrait.surfaceHeight(for: center)
-            let after = portrait.surfaceHeight(for: center + step)
+            let before = portrait.containerHeight(for: center - step)
+            let at = portrait.containerHeight(for: center)
+            let after = portrait.containerHeight(for: center + step)
             XCTAssertEqual(before - at, step, accuracy: 0.000_001)
             XCTAssertEqual(at - after, step, accuracy: 0.000_001)
         }
@@ -200,14 +165,10 @@ final class InlineVideoCollapseTests: XCTestCase {
     func testOutOfRangeGestureDistancesStayWithinLayoutBounds() {
         for distance: CGFloat in [-100, -.infinity, .nan] {
             XCTAssertEqual(portrait.containerHeight(for: distance), 554)
-            XCTAssertEqual(portrait.surfaceHeight(for: distance), 554)
-            XCTAssertEqual(portrait.surfaceOffset(for: distance), 0)
             XCTAssertFalse(portrait.hidesVideo(for: distance))
         }
         for distance: CGFloat in [999, .infinity] {
             XCTAssertEqual(portrait.containerHeight(for: distance), 56)
-            XCTAssertEqual(portrait.surfaceHeight(for: distance), 56)
-            XCTAssertEqual(portrait.surfaceOffset(for: distance), 0)
         }
     }
 
@@ -221,7 +182,7 @@ final class InlineVideoCollapseTests: XCTestCase {
             XCTAssertEqual(layout.compactHeight, 0)
             XCTAssertEqual(layout.maximumDistance(for: .paused), 0)
             XCTAssertEqual(layout.containerHeight(for: .infinity), 0)
-            XCTAssertEqual(layout.surfaceHeight(for: .nan), 0)
+            XCTAssertEqual(layout.containerHeight(for: .nan), 0)
             XCTAssertEqual(layout.visualProgress(for: .infinity, phase: .paused), 0)
         }
 

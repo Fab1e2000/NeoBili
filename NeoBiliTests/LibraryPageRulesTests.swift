@@ -72,12 +72,11 @@ final class LibraryPageRulesTests: XCTestCase {
         let withCover = try JSONDecoder().decode(
             FavFolder.self,
             from: Data(#"{"id":1,"title":"山野","media_count":2,"attr":2,"cover":"//i0.hdslb.com/a.jpg"}"#.utf8))
-        XCTAssertEqual(withCover.secureCoverURL, URL(string: "https://i0.hdslb.com/a.jpg"))
+        XCTAssertEqual(withCover.cover, "//i0.hdslb.com/a.jpg")
         let withoutCover = try JSONDecoder().decode(
             FavFolder.self,
             from: Data(#"{"id":1,"title":"默认","media_count":0}"#.utf8))
         XCTAssertNil(withoutCover.cover)
-        XCTAssertNil(withoutCover.secureCoverURL)
     }
 
     func testDefaultFolderIsMarkedByAttributeBit() {
@@ -166,7 +165,7 @@ final class LibraryPageRulesTests: XCTestCase {
     }
 
     @MainActor
-    func testFavoritesWindowRendersPlainListWithInlineCreateRowAndNoToolbarAccessory() async throws {
+    func testFavoritesListEndsWithCreateFolderButton() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
@@ -194,14 +193,12 @@ final class LibraryPageRulesTests: XCTestCase {
         let account = AccountStore(client: client, defaults: accountDefaults, likeStore: VideoLikeStore(), monitorNetwork: false)
         await account.restoreSessionIfNeeded()
         let feedback = ActionFeedback()
-        let accessory = RootToolbarAccessory()
 
         let host = UIHostingController(
             rootView: NavigationStack { FavoritesView(isTabRoot: true) }
                 .environment(\.applicationServices, services)
                 .environment(account)
                 .environment(feedback)
-                .environment(accessory)
         )
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -212,8 +209,10 @@ final class LibraryPageRulesTests: XCTestCase {
         }
         collectionView.layoutIfNeeded()
 
-        XCTAssertNil(accessory.button, "收藏页不应在顶部系统工具栏注入新建按钮")
-        XCTAssertEqual(collectionView.numberOfItems(inSection: 0), 4, "应包含 3 个收藏夹与 1 行页面内新建入口")
+        let createRow = try XCTUnwrap(collectionView.cellForItem(at: IndexPath(item: 3, section: 0)))
+        XCTAssertNotNil(accessibilityItem(in: createRow) {
+            $0.accessibilityLabel == "新建收藏夹" && $0.accessibilityTraits.contains(.button)
+        })
     }
 
     @MainActor

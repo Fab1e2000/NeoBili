@@ -11,10 +11,6 @@ extension BiliAPI {
         try await client.post(path: "x/v2/history/toview/add", form: form)
     }
 
-    static func watchLaterList(client: APIClient) async throws -> WatchLaterPage {
-        try await client.get(path: "x/v2/history/toview")
-    }
-
     static func watchLaterPage(startKey: String, splitKey: String, expectedSessionID: UUID, client: APIClient) async throws -> WatchLaterListPage {
         let page: WatchLaterV2Page = try await client.getApp(
             path: "x/v2/history/toview/v2/list",

@@ -93,6 +93,7 @@ struct SettingsView: View {
         case .scrolling: InteractionSettingsView()
         case .account: AccountSettingsView()
         case .about: AboutSettingsView()
+        case .stalls: StallDiagnosticsView()
         case .diagnostics: RecommendationDiagnosticsView()
         }
     }

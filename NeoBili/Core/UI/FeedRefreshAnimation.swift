@@ -15,12 +15,6 @@ enum FeedRefreshTuning {
     static let fadeIn = fadeInDuration / AnimationSpeedSettings.enterSpeed
 }
 
-/// Only opacity changes; card geometry and hit-testing bounds stay fixed.
-struct FeedFadeInEffect: ViewModifier {
-    var progress: Double
-    func body(content: Content) -> some View { content.opacity(progress) }
-}
-
 /// 列表卡片按保存的起点淡入；新建视图从相应进度开始，复用视图沿用原起点。
 struct FeedFadeInRow<Content: View>: View {
     let reduceMotion: Bool
@@ -170,8 +164,7 @@ private struct TimedVideoEntrance<Content: View>: View {
         // Native opacity interpolation avoids one TimelineView/body update per
         // visible card per frame. Recycled, completed cards are visible immediately.
         content
-            .modifier(FeedFadeInEffect(progress: !enabled || (start != nil && elapsed >= duration)
-                                      ? 1 : presentationProgress))
+            .opacity(!enabled || (start != nil && elapsed >= duration) ? 1 : presentationProgress)
             .allowsHitTesting(!enabled || start != nil)
             .task(id: EntranceTaskID(start: start, enabled: enabled)) {
                 var transaction = Transaction(animation: nil)
