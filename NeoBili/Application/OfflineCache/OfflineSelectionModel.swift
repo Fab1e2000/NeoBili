@@ -14,10 +14,15 @@ final class OfflineSelectionModel {
     var qualities: [Int] = []
     var quality: Int?
     var hasCollection = false
-    var collectionSelected = false
+    private(set) var collectionSelected = false
+    private(set) var scopeRequest = UUID()
+    @ObservationIgnored private var missingEpisodes: [(index: Int, bvid: String)] = []
     var isLoading = false
     var isSubmitting = false
-    var error: String?
+    private var sheetError: String?
+    private var scopeError: String?
+    var error: String? { sheetError ?? scopeError }
+    var shouldRetryScope: Bool { sheetError == nil && scopeError != nil }
     static let qualityKey = "neobili.offline.preferredQuality"
 
     var currentVideoID: String? {
@@ -31,63 +36,69 @@ final class OfflineSelectionModel {
     }
 
     func load() async {
-        isLoading = true; error = nil
+        isLoading = true; sheetError = nil
         defer { isLoading = false }
         do {
             let detail = try await services.video.videoDetail(bvid: bvid)
             try Task.checkCancellation()
             self.detail = detail; hasCollection = detail.ugcSeason?.episodes.isEmpty == false
-            videos = Self.items(detail, collection: nil, offset: 0)
-            selected = ["\(bvid):\(cid ?? detail.cid)"]
+            if !hasCollection { collectionSelected = false }
+            prepareScope()
             let payload = try await services.video.playURL(bvid: bvid, cid: cid ?? detail.cid)
             try Task.checkCancellation()
             qualities = Array(Set((payload.dash?.video.map(\.id) ?? []) +
                 (payload.durl?.isEmpty == false ? [payload.quality].compactMap { $0 } : []))).sorted(by: >)
             if !qualities.contains(quality ?? 0) { quality = nil }
-        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        } catch { if !Task.isCancelled { sheetError = error.localizedDescription } }
     }
 
-    @discardableResult
-    func applyScope() -> [(index: Int, bvid: String)] {
-        guard let detail else { return [] }
-        let currentSelection = "\(bvid):\(cid ?? detail.cid)"
-        if !collectionSelected {
+    func selectScope(_ collection: Bool) {
+        guard collectionSelected != collection else { return }
+        collectionSelected = collection
+        prepareScope()
+    }
+
+    func retryScope() {
+        guard collectionSelected else { return }
+        prepareScope()
+    }
+
+    private func prepareScope() {
+        scopeRequest = UUID()
+        missingEpisodes = []
+        scopeError = nil
+        guard let detail else { return }
+        selected = ["\(bvid):\(cid ?? detail.cid)"]
+        guard collectionSelected, let collection = detail.ugcSeason else {
             videos = Self.items(detail, collection: nil, offset: 0)
-            selected = [currentSelection]
-            return []
+            return
         }
-        guard let collection = detail.ugcSeason else { return [] }
-        error = nil
         var seen = Set<String>()
         var resolvedVideos: [OfflineVideo] = []
-        var missing: [(index: Int, bvid: String)] = []
         for (index, episode) in collection.episodes.enumerated() {
             guard let id = episode.bvid, seen.insert(id).inserted else { continue }
             if let items = Self.episodeItems(episode, detail: detail, collection: collection, offset: index * 10_000) {
                 resolvedVideos += items
             } else {
-                missing.append((index, id))
+                missingEpisodes.append((index, id))
             }
         }
         videos = resolvedVideos
-        selected = [currentSelection]
-        return missing
     }
 
-    func changeScope() async {
-        guard let detail else { return }
-        let missing = applyScope()
-        guard collectionSelected, let collection = detail.ugcSeason, !missing.isEmpty else { return }
-        for item in missing {
-            guard !Task.isCancelled, collectionSelected else { return }
+    func loadMissingEpisodes(for request: UUID) async {
+        guard scopeRequest == request, let collection = detail?.ugcSeason else { return }
+        for item in missingEpisodes {
+            guard !Task.isCancelled, scopeRequest == request else { return }
             do {
-                let video = item.bvid == detail.bvid ? detail : try await services.video.videoDetail(bvid: item.bvid)
-                guard !Task.isCancelled, collectionSelected else { return }
+                let video = try await services.video.videoDetail(bvid: item.bvid)
+                guard !Task.isCancelled, scopeRequest == request else { return }
                 let loaded = Self.items(video, collection: collection, offset: item.index * 10_000)
                 let existingIDs = Set(videos.map(\.id))
                 videos = (videos + loaded.filter { !existingIDs.contains($0.id) }).sorted { $0.order < $1.order }
             } catch {
-                self.error = String(localized: "部分视频未加载：\(error.localizedDescription)")
+                guard !Task.isCancelled, scopeRequest == request, !error.isCancellation else { return }
+                scopeError = String(localized: "部分视频未加载：\(error.localizedDescription)")
             }
         }
     }
@@ -162,6 +173,6 @@ final class OfflineSelectionModel {
             try await services.offlineCache.enqueue(selectedVideos, quality, VideoPlaybackConfiguration.current.audioQuality, replace)
             defaults.set(quality, forKey: Self.qualityKey)
             return true
-        } catch { self.error = error.localizedDescription; return false }
+        } catch { sheetError = error.localizedDescription; return false }
     }
 }

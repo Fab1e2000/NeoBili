@@ -23,11 +23,7 @@ struct OfflineDownloadSheet: View {
     private var scopeSelection: Binding<Bool> {
         Binding(
             get: { model.collectionSelected },
-            set: { value in
-                model.collectionSelected = value
-                model.applyScope()
-                Task { await model.changeScope() }
-            }
+            set: { model.selectScope($0) }
         )
     }
 
@@ -61,7 +57,8 @@ struct OfflineDownloadSheet: View {
                             Text(error).font(.app(.footnote)).foregroundStyle(.secondary)
                             Spacer()
                             Button("重新加载") {
-                                Task { if model.collectionSelected { await model.changeScope() } else { await model.load() } }
+                                if model.shouldRetryScope { model.retryScope() }
+                                else { Task { await model.load() } }
                             }
                             .font(.app(.footnote))
                         }
@@ -116,6 +113,9 @@ struct OfflineDownloadSheet: View {
             }
         }
         .task { cache.connect(); await model.load() }
+        .task(id: model.scopeRequest) { [request = model.scopeRequest] in
+            await model.loadMissingEpisodes(for: request)
+        }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .videoCardAnimationSource(.collection)

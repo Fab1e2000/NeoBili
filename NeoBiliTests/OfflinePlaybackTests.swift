@@ -215,7 +215,7 @@ final class OfflineSelectionTests: XCTestCase {
     }
 
     func testCurrentPartCollectionExpansionQualityChoiceAndPreference() async throws {
-        let collection = try JSONDecoder().decode(UgcSeason.self, from: Data(#"{"id":7,"title":"课程合集","sections":[{"episodes":[{"bvid":"BV-one"},{"bvid":"BV-two"}]}]}"#.utf8))
+        let collection = try collectionWithMissingEpisode()
         let detail = Self.detail(collection: collection), second = Self.detail("BV-two")
         let payload = try JSONDecoder().decode(PlayURLData.self, from: Data(#"{"quality":80,"durl":[{"url":"https://example.invalid/video"}]}"#.utf8))
         var services = ApplicationServices(session: .init(currentID: { UUID() }, homeAccount: { .init(accountID: nil, hasAppCredential: false) }))
@@ -242,10 +242,12 @@ final class OfflineSelectionTests: XCTestCase {
         XCTAssertNil(model.duplicateMessage(in: existing))
         XCTAssertTrue(model.needsReplacement(in: existing))
         model.quality = 80
-        model.collectionSelected = true
-        await model.changeScope()
-        XCTAssertEqual(model.videos.map(\.id), ["BV-one:11", "BV-one:12", "BV-two:11", "BV-two:12"])
+        model.selectScope(true)
         XCTAssertEqual(model.selected, ["BV-one:12"])
+        model.selected.insert("BV-one:11")
+        await model.loadMissingEpisodes(for: model.scopeRequest)
+        XCTAssertEqual(model.videos.map(\.id), ["BV-one:11", "BV-one:12", "BV-two:11", "BV-two:12"])
+        XCTAssertEqual(model.selected, ["BV-one:11", "BV-one:12"])
         model.selected = Set(model.videos.map(\.id))
         let submitted = await model.submit(replace: false)
         XCTAssertTrue(submitted)
@@ -254,5 +256,99 @@ final class OfflineSelectionTests: XCTestCase {
         let unavailable = OfflineSelectionModel(bvid: detail.bvid, cid: 12, services: services, defaults: defaults)
         await unavailable.load()
         XCTAssertNil(unavailable.quality)
+    }
+
+    func testLateCollectionFailureDoesNotAffectCurrentVideo() async throws {
+        let gate = SelectionEpisodeGate()
+        defer { Task { await gate.cancelAll() } }
+        let model = try await selectionModel(gate: gate)
+
+        model.selectScope(true)
+        let request = model.scopeRequest
+        let loading = Task { await model.loadMissingEpisodes(for: request) }
+        try await waitForEpisodeRequest(1, gate: gate)
+        model.selectScope(false)
+        await gate.resolve(1, .failure(URLError(.cannotConnectToHost)))
+        await loading.value
+
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.videos.map(\.id), ["BV-one:11", "BV-one:12"])
+        XCTAssertEqual(model.selected, ["BV-one:12"])
+    }
+
+    func testReturningToCollectionRejectsEarlierEpisodeResponse() async throws {
+        let gate = SelectionEpisodeGate()
+        defer { Task { await gate.cancelAll() } }
+        let model = try await selectionModel(gate: gate)
+
+        model.selectScope(true)
+        let oldRequest = model.scopeRequest
+        let oldLoad = Task { await model.loadMissingEpisodes(for: oldRequest) }
+        try await waitForEpisodeRequest(1, gate: gate)
+        model.selectScope(false)
+        model.selectScope(true)
+        let currentRequest = model.scopeRequest
+        let currentLoad = Task { await model.loadMissingEpisodes(for: currentRequest) }
+        try await waitForEpisodeRequest(2, gate: gate)
+
+        let episode = Self.detail("BV-two")
+        await gate.resolve(1, .success(episode))
+        await oldLoad.value
+        XCTAssertEqual(model.videos.map(\.id), ["BV-one:11", "BV-one:12"])
+
+        await gate.resolve(2, .success(episode))
+        await currentLoad.value
+        XCTAssertEqual(model.videos.map(\.id), ["BV-one:11", "BV-one:12", "BV-two:11", "BV-two:12"])
+        XCTAssertNil(model.error)
+    }
+
+    private func collectionWithMissingEpisode() throws -> UgcSeason {
+        try JSONDecoder().decode(UgcSeason.self, from: Data(#"{"id":7,"title":"课程合集","sections":[{"episodes":[{"bvid":"BV-one"},{"bvid":"BV-two"}]}]}"#.utf8))
+    }
+
+    private func selectionModel(gate: SelectionEpisodeGate) async throws -> OfflineSelectionModel {
+        let detail = Self.detail(collection: try collectionWithMissingEpisode())
+        let payload = try JSONDecoder().decode(PlayURLData.self, from: Data(#"{"quality":80,"durl":[{"url":"https://example.invalid/video"}]}"#.utf8))
+        var services = ApplicationServices(session: .init(currentID: { UUID() }, homeAccount: { .init(accountID: nil, hasAppCredential: false) }))
+        services.video.videoDetailOperation = { bvid in
+            if bvid == detail.bvid { return detail }
+            return try await gate.load()
+        }
+        services.video.playURLOperation = { _, _, _ in payload }
+        let name = "offline-selection-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        let model = OfflineSelectionModel(bvid: detail.bvid, cid: 12, services: services, defaults: defaults)
+        await model.load()
+        return model
+    }
+
+    private func waitForEpisodeRequest(_ count: Int, gate: SelectionEpisodeGate) async throws {
+        for _ in 0..<200 {
+            if await gate.requestCount >= count { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTFail("Injected collection request did not start")
+        throw CancellationError()
+    }
+}
+
+private actor SelectionEpisodeGate {
+    private(set) var requestCount = 0
+    private var pending: [Int: CheckedContinuation<VideoDetail, Error>] = [:]
+
+    func load() async throws -> VideoDetail {
+        requestCount += 1
+        let id = requestCount
+        return try await withCheckedThrowingContinuation { pending[id] = $0 }
+    }
+
+    func resolve(_ id: Int, _ result: Result<VideoDetail, Error>) {
+        pending.removeValue(forKey: id)?.resume(with: result)
+    }
+
+    func cancelAll() {
+        for continuation in pending.values { continuation.resume(throwing: CancellationError()) }
+        pending.removeAll()
     }
 }
