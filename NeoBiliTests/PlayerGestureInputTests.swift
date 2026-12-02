@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import XCTest
+@testable import NeoBiliDomain
 @testable import NeoBili
 
 @MainActor
@@ -74,7 +75,7 @@ final class PlayerGestureInputTests: XCTestCase {
         var singleTaps = 0
         var doubleTaps = 0
         let host = UIHostingController(rootView: PlayerVerticalGestureLayer(
-            isFullScreen: false, currentTime: 0, duration: 0, canSeek: false, canLongPress: false,
+            isFullScreen: false, canSeek: false, canLongPress: false,
             onDoubleTap: { doubleTaps += 1 }, onTap: { singleTaps += 1 }, onToggleFullScreen: {}
         ))
         window.rootViewController = host
@@ -94,6 +95,51 @@ final class PlayerGestureInputTests: XCTestCase {
     }
 
 #if NEOBILI_REGRESSION
+    func testPlaybackClockWarmsStoryboardWithoutReconfiguringGestures() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let initialNeighbor = expectation(description: "Warm the sheet next to the starting position")
+        let nextNeighbor = expectation(description: "Warm another sheet after crossing a sheet boundary")
+        let urls = ["https://example.invalid/first", "https://example.invalid/second", "https://example.invalid/third"]
+        let store = VideoStoryboardStore(imageLoader: { url in
+            if url.absoluteString == urls[1] { initialNeighbor.fulfill() }
+            if url.absoluteString == urls[2] { nextNeighbor.fulfill() }
+            return UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in }
+        })
+        store.storyboard = VideoStoryboard(imgXLen: 1, imgYLen: 1, imgXSize: 2, imgYSize: 2,
+                                          image: urls, index: [0, 1, 20, 40])
+        let clock = GesturePlaybackClock()
+        var changes: [Double] = []
+        var ending: Double?
+        let host = UIHostingController(rootView: PlayerProgressGestureLayer(
+            progressSource: PlayerProgressSource(previewStore: store) {
+                .init(position: clock.position, duration: 120, buffered: 0)
+            }, isFullScreen: false, onTap: {}, onToggleFullScreen: {},
+            onSeekChanged: { changes.append($0) }, onSeekEnded: { ending = $0 }, onSeekCancelled: {}
+        ))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+
+        await fulfillment(of: [initialNeighbor], timeout: 3)
+        let input = try XCTUnwrap(findInput(in: host.view))
+        let initialUpdates = input.configurationUpdateCount
+        XCTAssertGreaterThan(initialUpdates, 0)
+        clock.position = 30
+        await fulfillment(of: [nextNeighbor], timeout: 3)
+        XCTAssertEqual(input.configurationUpdateCount, initialUpdates)
+
+        let center = CGPoint(x: input.bounds.midX, y: input.bounds.midY)
+        input.onDrag(PlayerGestureDrag(translation: CGSize(width: 20, height: 0),
+                                       location: center, startLocation: center), false)
+        XCTAssertEqual(changes, [30], "The seek starts at the latest playback position")
+        clock.position = 90
+        input.onDrag(PlayerGestureDrag(translation: CGSize(width: 20 + input.bounds.width / 10, height: 0),
+                                       location: center, startLocation: center), true)
+        XCTAssertEqual(try XCTUnwrap(ending), 39, accuracy: 0.001, "The seek origin stays fixed during the gesture")
+    }
+
     func testOnlyVisibleGestureFeedbackReadsPlayerGeometry() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
@@ -102,7 +148,7 @@ final class PlayerGestureInputTests: XCTestCase {
         PlayerVerticalGestureLayer.onFeedbackGeometryRead = { reads += 1 }
         defer { PlayerVerticalGestureLayer.onFeedbackGeometryRead = nil }
         let host = UIHostingController(rootView: PlayerVerticalGestureLayer(
-            isFullScreen: false, currentTime: 12, duration: 60, canLongPress: true,
+            isFullScreen: false, seekProgress: { (12, 60) }, canLongPress: true,
             onTap: {}, onToggleFullScreen: {}
         ))
         window.rootViewController = host
@@ -163,3 +209,10 @@ final class PlayerGestureInputTests: XCTestCase {
         return view.subviews.lazy.compactMap { self.findInput(in: $0) }.first
     }
 }
+
+#if NEOBILI_REGRESSION
+@MainActor @Observable
+private final class GesturePlaybackClock {
+    var position = 10.0
+}
+#endif

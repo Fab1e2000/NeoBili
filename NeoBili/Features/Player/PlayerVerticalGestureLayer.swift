@@ -8,8 +8,7 @@ import AVFAudio
 /// 参考 PiliPlus 3e6ac82 的 _onPanUpdate；控件仍位于此层上方。
 struct PlayerVerticalGestureLayer: View {
     let isFullScreen: Bool
-    let currentTime: Double
-    let duration: Double
+    var seekProgress: @MainActor () -> (position: Double, duration: Double) = { (0, 0) }
     var canSeek = true
     var canLongPress = false
     var feedbackTopInset: CGFloat = 0
@@ -144,8 +143,10 @@ struct PlayerVerticalGestureLayer: View {
             let dy = abs(drag.translation.height)
             guard max(dx, dy) >= 18 else { return }
             if dx > 2 * dy {
-                guard canSeek, let state = PlayerSeekGestureState(
-                    position: currentTime, duration: duration, width: size.width,
+                guard canSeek else { return }
+                let progress = seekProgress()
+                guard let state = PlayerSeekGestureState(
+                    position: progress.position, duration: progress.duration, width: size.width,
                     translation: drag.translation.width
                 ) else { return }
                 seek = state

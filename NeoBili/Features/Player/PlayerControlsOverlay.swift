@@ -37,13 +37,12 @@ struct PlayerControlsOverlay: View {
     private var isWaiting: Bool { !viewModel.hasRenderedFirstFrame || viewModel.isLoading || viewModel.isBuffering }
     private var showsControls: Bool { controlsVisible || viewModel.errorMessage != nil }
     private var canControlPlayback: Bool { viewModel.hasRenderedFirstFrame && viewModel.errorMessage == nil && !viewModel.isLoading }
-    // Defer observable reads until the timeline/gesture leaf evaluates its body.
+    // Defer observable reads to the timeline, storyboard warmup and seek start.
     // Reading currentTime here in the overlay body would invalidate all menus at 10Hz.
     private var progressSource: PlayerProgressSource {
-        PlayerProgressSource {
+        PlayerProgressSource(previewStore: viewModel.isOffline ? nil : viewModel.storyboardStore) {
             .init(position: isScrubbing ? scrubTime : viewModel.currentTime,
                   duration: viewModel.duration, buffered: viewModel.bufferedTime,
-                  previewStore: viewModel.storyboardStore,
                   previewVideo: viewModel.isOffline ? nil : VideoPreviewID(bvid: viewModel.bvid, cid: viewModel.cid),
                   chapters: viewModel.chapters)
         }
@@ -53,7 +52,8 @@ struct PlayerControlsOverlay: View {
         ZStack {
             if viewModel.errorMessage == nil {
                 PlayerProgressGestureLayer(
-                    progressSource: progressSource, isFullScreen: isFullScreen, canSeek: canControlPlayback,
+                    progressSource: progressSource, isFullScreen: isFullScreen, chapters: viewModel.chapters,
+                    canSeek: canControlPlayback,
                     canLongPress: canControlPlayback && viewModel.isPlaying,
                     feedbackTopInset: controlsSafeAreaInsets.top,
                     onDoubleTap: togglePlayback,

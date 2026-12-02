@@ -156,7 +156,7 @@ struct LiveRoomView: View {
             }
             if !isCastingCurrentLive {
                 PlayerVerticalGestureLayer(
-                    isFullScreen: isFullScreen, currentTime: 0, duration: 0, canSeek: false, canLongPress: false,
+                    isFullScreen: isFullScreen, canSeek: false, canLongPress: false,
                     feedbackTopInset: isFullScreen ? controlsSafeAreaInsets.top : 0,
                     onDoubleTap: {
                         guard canControlPlayback else { return }
