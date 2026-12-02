@@ -304,6 +304,37 @@ final class FollowingAllUpsPaginationTests: XCTestCase {
         XCTAssertEqual(calls, [1, 2, 2])
     }
 
+    func testTailReappearingDuringCancelledCellTaskDoesNotLosePage() async throws {
+        let first = try page([1], total: 2)
+        let second = try page([2], total: 2)
+        let pending = PendingModelResult<FollowingsPage>()
+        let calls = Mutex<[Int]>([])
+        let model = FollowingAllUpsModel(mid: 42) { _, page in
+            let count = calls.withLock {
+                $0.append(page)
+                return $0.count
+            }
+            if page == 1 { return first }
+            guard count == 2 else { throw URLError(.badServerResponse) }
+            return await pending.value()
+        }
+        await model.loadInitial()
+        let tail = try XCTUnwrap(model.ups.last)
+        let firstAppearance = Task { await model.loadMoreIfNeeded(current: tail) }
+        await waitForPendingRequest { pending.isWaiting }
+        firstAppearance.cancel()
+
+        await model.loadMoreIfNeeded(current: tail)
+        pending.resolve(second)
+        await firstAppearance.value
+
+        XCTAssertEqual(model.ups.map(\.mid), [1, 2])
+        XCTAssertEqual(calls.withLock { $0 }, [1, 2])
+        XCTAssertFalse(model.hasMore)
+        XCTAssertFalse(model.isLoading)
+        XCTAssertNil(model.errorMessage)
+    }
+
     func testCancellationDoesNotPublishIgnoredTransportResultOrConsumePage() async throws {
         let gate = AllUpsPageGate()
         let model = FollowingAllUpsModel(mid: 42, loader: { _, _ in await gate.load() })

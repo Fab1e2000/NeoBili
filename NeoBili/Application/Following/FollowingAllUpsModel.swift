@@ -33,8 +33,14 @@ final class FollowingAllUpsModel {
     }
 
     func loadMoreIfNeeded(current up: FollowedUp) async {
-        guard up.mid == ups.last?.mid, errorMessage == nil else { return }
-        await loadMore()
+        guard up.mid == ups.last?.mid, errorMessage == nil, hasMore, !isLoading, !Task.isCancelled else { return }
+        // A tail cell can disappear and reappear while the page is in flight.
+        // Let the request finish even if SwiftUI cancels the cell's task.
+        let task = Task {
+            guard up.mid == ups.last?.mid, errorMessage == nil else { return }
+            await loadMore()
+        }
+        await task.value
     }
 
     func loadMore() async {
