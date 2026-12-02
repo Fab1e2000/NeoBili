@@ -126,4 +126,65 @@ final class WatchLaterRefreshTests: XCTestCase {
         await fulfillment(of: [cancelled], timeout: 2)
         XCTAssertFalse(controller.isRefreshing)
     }
+
+    func testControllerCoalescesStartsBeforeTheFetchRuns() async {
+        let controller = ListRefreshController()
+        defer { controller.reset() }
+        let finished = expectation(description: "first refresh finished")
+        var events: [String] = []
+
+        controller.start(
+            hasContent: true, animatesExit: false, source: .watchLater,
+            fetch: {
+                events.append("fetch")
+                return true
+            },
+            commit: { events.append("commit") },
+            discard: { finished.fulfill() }
+        )
+        XCTAssertTrue(controller.isRefreshing)
+        controller.start(
+            hasContent: true, animatesExit: false, source: .watchLater,
+            fetch: {
+                XCTFail("Repeated start must not fetch")
+                return false
+            },
+            commit: { XCTFail("Repeated start must not commit") },
+            discard: { XCTFail("Repeated start must not discard") }
+        )
+
+        await fulfillment(of: [finished], timeout: 2)
+        XCTAssertEqual(events, ["fetch", "commit"])
+        XCTAssertFalse(controller.isRefreshing)
+    }
+
+    func testControllerResetBeforeTheFetchRunsAllowsAReplacement() async {
+        let controller = ListRefreshController()
+        defer { controller.reset() }
+        let finished = expectation(description: "replacement refresh finished")
+        var commits = 0
+
+        controller.start(
+            hasContent: true, animatesExit: false, source: .watchLater,
+            fetch: {
+                XCTFail("Reset before start must not fetch")
+                return false
+            },
+            commit: { XCTFail("Reset refresh must not commit") },
+            discard: { XCTFail("Reset refresh must not discard again") }
+        )
+        controller.reset()
+        XCTAssertFalse(controller.isRefreshing)
+
+        controller.start(
+            hasContent: true, animatesExit: false, source: .watchLater,
+            fetch: { true },
+            commit: { commits += 1 },
+            discard: { finished.fulfill() }
+        )
+
+        await fulfillment(of: [finished], timeout: 2)
+        XCTAssertEqual(commits, 1)
+        XCTAssertFalse(controller.isRefreshing)
+    }
 }

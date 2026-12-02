@@ -22,8 +22,11 @@ final class ListRefreshController {
         discard: @escaping @MainActor () -> Void
     ) {
         guard !isRefreshing else { return }
+        let requestID = UUID()
+        refreshID = requestID
+        isRefreshing = true
         task = Task { [self] in
-            await run(hasContent: hasContent, animatesExit: animatesExit, source: source, category: category,
+            await run(requestID: requestID, hasContent: hasContent, animatesExit: animatesExit, source: source, category: category,
                       fadeIn: fadeIn, fetch: fetch, commit: commit, discard: discard)
         }
     }
@@ -47,21 +50,20 @@ final class ListRefreshController {
     }
 
     private func run(
-        hasContent: Bool, animatesExit: Bool, source: VideoCardAnimationSource, category: CardAnimationCategory,
-        fadeIn: Bool,
+        requestID: UUID, hasContent: Bool, animatesExit: Bool, source: VideoCardAnimationSource,
+        category: CardAnimationCategory, fadeIn: Bool,
         fetch: @MainActor () async -> Bool,
         commit: @MainActor () -> Void,
         discard: @MainActor () -> Void
     ) async {
-        let requestID = UUID()
-        refreshID = requestID
-        isRefreshing = true
+        guard refreshID == requestID, !Task.isCancelled else { return }
         let exit = FeedRefreshExitTiming(start: ProcessInfo.processInfo.systemUptime,
                                          duration: animatesExit && hasContent ? FeedRefreshTuning.fadeExit : 0)
         if exit.duration > 0 { withAnimation(.easeOut(duration: exit.duration)) { contentOpacity = 0 } }
         var committed = false
         defer {
             if refreshID == requestID {
+                task = nil
                 discard()
                 withAnimation(nil) {
                     // 提交后正常结束时模型值已是 1，不再改写以保留正在进行的换入淡入；
