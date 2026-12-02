@@ -69,10 +69,44 @@ final class CommentPerformanceTests: XCTestCase {
         await fulfillment(of: [started], timeout: 2)
         let owner = ObjectIdentifier(cell)
         prefetch.willDisplay(cellID: owner, at: path, id: comment.id)
+        prefetch.willDisplay(cellID: owner, at: path, id: comment.id)
         prefetch.cancel(at: [path])
         let count = await store.loadingConsumerCount
         XCTAssertEqual(count, 1)
         prefetch.didEndDisplaying(cellID: owner)
+        await fulfillment(of: [cancelled], timeout: 2)
+    }
+
+    func testRepeatedDisplayDoesNotOrphanNativeEmoteLoad() async throws {
+        let started = expectation(description: "visible cell starts the emote request")
+        let cancelled = expectation(description: "leaving the screen cancels the original request")
+        let store = CommentEmoteStore { _ in
+            started.fulfill()
+            try await withTaskCancellationHandler {
+                try await Task.sleep(for: .seconds(10))
+            } onCancel: {
+                cancelled.fulfill()
+            }
+            throw URLError(.cancelled)
+        }
+        let comment = try JSONDecoder().decode(Comment.self, from: Data("""
+        {"rpid":84,"ctime":1,"like":0,"rcount":0,"member":{"uname":"测试","avatar":""},
+         "content":{"message":"[doge]","emote":{"[doge]":{"url":"https://example.invalid/display.png"}}}}
+        """.utf8))
+        let row = CommentsViewModel(aid: 1).rowModel(for: comment)
+        let environment = CommentGeometryEnvironment(width: 390, size: .large, scale: 3, bold: false,
+            scheme: .light, theme: .pink, includesTimes: false, allowsReply: true)
+        let layout = CommentRowGeometry.prepared(row, environment: environment)
+        let cell = NativeCommentCell()
+        let actions = NativeCommentActions(author: { _ in }, link: { _ in }, like: { _ in }, reply: { _ in },
+            expand: { _ in }, thread: { _ in }, picture: { _ in }, menu: nil)
+        cell.configure(row: row, layout: layout, actions: actions, store: store, pipeline: .live)
+        cell.willDisplay(pipeline: .live)
+        await fulfillment(of: [started], timeout: 2)
+
+        // Selection reconciliation and UIKit's delegate may both report display.
+        cell.willDisplay(pipeline: .live)
+        cell.endDisplaying()
         await fulfillment(of: [cancelled], timeout: 2)
     }
 

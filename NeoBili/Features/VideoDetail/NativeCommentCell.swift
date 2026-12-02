@@ -224,6 +224,7 @@ final class NativeCommentCell: UICollectionViewCell {
     }
 
     func willDisplay(pipeline: BiliImagePipeline) {
+        guard !displayed else { return }
         displayed = true
         for marker in markers.prefix(activeMarkers) { marker.registry?.track(marker) }
         startLoading(pipeline: pipeline)

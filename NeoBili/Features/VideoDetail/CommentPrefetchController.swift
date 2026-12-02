@@ -102,9 +102,9 @@ final class CommentPrefetchController {
     }
 
     func willDisplay(cellID: ObjectIdentifier, at path: IndexPath, id: Int) {
-        didEndDisplaying(cellID: cellID)
+        if let current = displayed[cellID], current.id != id { didEndDisplaying(cellID: cellID) }
         guard let entry = pending.removeValue(forKey: path) else { return }
-        if entry.id == id { displayed[cellID] = entry }
+        if entry.id == id, displayed[cellID] == nil { displayed[cellID] = entry }
         else { entry.task.cancel() }
     }
 
