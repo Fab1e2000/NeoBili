@@ -57,11 +57,24 @@ final class PortraitVideoFilterTests: XCTestCase {
     }
 
     func testDimensionDecodesNumbersAndNumericStrings() throws {
-        let data = Data(#"{"width":"1080","height":1920,"rotate":"0"}"#.utf8)
+        let data = Data(#"{"width":"1080","height":1920,"rotate":-0.5}"#.utf8)
         let dimension = try JSONDecoder().decode(VideoDimension.self, from: data)
 
         XCTAssertEqual(dimension, VideoDimension(width: 1080, height: 1920))
         XCTAssertTrue(dimension.isPortrait)
+    }
+
+    func testOutOfRangeDimensionsUseExistingUnknownMetadataFallback() throws {
+        let data = Data(#"{"width":9223372036854775808,"height":-1e20,"rotate":"Infinity"}"#.utf8)
+        let decoder = JSONDecoder()
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(
+            positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN"
+        )
+
+        let dimension = try decoder.decode(VideoDimension.self, from: data)
+
+        XCTAssertEqual(dimension, VideoDimension(width: 0, height: 0))
+        XCTAssertFalse(dimension.isValid)
     }
 
     func testVideoSummaryDecodesListDimension() throws {

@@ -20,16 +20,9 @@ public struct VideoDimension: Decodable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
 
-        func integer(for key: CodingKeys) -> Int? {
-            if let value = try? container.decodeIfPresent(Int.self, forKey: key) { return value }
-            if let value = try? container.decodeIfPresent(Double.self, forKey: key) { return Int(value) }
-            if let value = try? container.decodeIfPresent(String.self, forKey: key) { return Int(value) }
-            return nil
-        }
-
-        width = integer(for: .width) ?? 0
-        height = integer(for: .height) ?? 0
-        rotate = integer(for: .rotate) ?? 0
+        width = container.flexibleInt(forKey: .width) ?? 0
+        height = container.flexibleInt(forKey: .height) ?? 0
+        rotate = container.flexibleInt(forKey: .rotate) ?? 0
     }
 
     public var isValid: Bool { width > 0 && height > 0 }

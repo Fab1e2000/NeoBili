@@ -38,7 +38,9 @@ extension KeyedDecodingContainer {
     /// 字符串（动态流的 `aid`、隐藏播放量时的 `--`），两种都试一遍。
     public func flexibleInt(forKey key: Key) -> Int? {
         if let value = try? decodeIfPresent(Int.self, forKey: key) { return value }
-        if let value = try? decodeIfPresent(Double.self, forKey: key) { return Int(value) }
+        if let value = try? decodeIfPresent(Double.self, forKey: key) {
+            return Int(exactly: value.rounded(.towardZero))
+        }
         if let text = try? decodeIfPresent(String.self, forKey: key) { return Int(text) }
         return nil
     }
