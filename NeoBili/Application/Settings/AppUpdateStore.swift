@@ -158,7 +158,8 @@ final class AppUpdateStore {
             didRunStartupCleanup = true
             service.cleanupPackages()
         }
-        guard autoCheckEnabled else { return }
+        // A background check must not cancel an explicit check or hide its result.
+        guard autoCheckEnabled, checkTask == nil else { return }
         if let lastCheckDate, now().timeIntervalSince(lastCheckDate) < AppUpdateConstants.autoCheckInterval {
             return
         }
@@ -262,6 +263,10 @@ final class AppUpdateStore {
         let fetch = service.fetchLatestRelease
         let task = Task { [weak self] in
             guard !Task.isCancelled else { return }
+            defer {
+                // A replacement cancels this task before taking ownership.
+                if !Task.isCancelled { self?.checkTask = nil }
+            }
             do {
                 let release = try await fetch()
                 guard !Task.isCancelled else { return }

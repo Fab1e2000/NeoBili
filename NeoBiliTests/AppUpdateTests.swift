@@ -311,6 +311,31 @@ final class AppUpdateTests: XCTestCase {
     }
 
     @MainActor
+    func testAutomaticCheckDoesNotInterruptPendingManualCheck() async {
+        let release = makeRelease(version: "1.3.6")
+        let (firstFetch, started) = AsyncStream<Void>.makeStream()
+        let fetches = UpdateCheckFixture(release: release, firstFetchStarted: started)
+        let store = AppUpdateStore(
+            service: AppUpdateService(fetchLatestRelease: { try await fetches.fetch() }),
+            defaults: defaults,
+            currentVersionProvider: { "1.3.5" }
+        )
+
+        let manualCheck = Task { await store.checkManually() }
+        var starts = firstFetch.makeAsyncIterator()
+        _ = await starts.next()
+        await store.checkAutomaticallyIfNeeded()
+        XCTAssertEqual(store.checkState, .checking)
+
+        await fetches.rejectFirstFetch()
+        await manualCheck.value
+        XCTAssertEqual(store.checkState, .failed("old failure"))
+
+        await store.checkAutomaticallyIfNeeded()
+        XCTAssertEqual(store.checkState, .available(release))
+    }
+
+    @MainActor
     func testIgnoreVersionClearsBadgeUntilNewerReleaseArrives() async {
         let remoteRelease = Mutex(makeRelease(version: "1.3.6"))
         let service = AppUpdateService(fetchLatestRelease: { remoteRelease.withLock { $0 } })
@@ -508,6 +533,7 @@ private actor UpdateCheckFixture {
     let release: AppUpdateRelease
     let firstFetchStarted: AsyncStream<Void>.Continuation
     private var firstResponse: CheckedContinuation<AppUpdateRelease, Error>?
+    private var didStartFirstFetch = false
 
     init(release: AppUpdateRelease, firstFetchStarted: AsyncStream<Void>.Continuation) {
         self.release = release
@@ -515,7 +541,8 @@ private actor UpdateCheckFixture {
     }
 
     func fetch() async throws -> AppUpdateRelease {
-        if firstResponse != nil { return release }
+        guard !didStartFirstFetch else { return release }
+        didStartFirstFetch = true
         return try await withCheckedThrowingContinuation {
             firstResponse = $0
             firstFetchStarted.yield()
