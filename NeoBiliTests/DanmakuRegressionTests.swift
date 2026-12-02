@@ -101,12 +101,23 @@ final class DanmakuRegressionTests: XCTestCase {
 
     func testParserSortsTimelineAndPreservesOrderOfEqualTimestamps() throws {
         let xml = Data("""
-        <i><d p="10,1">第一条</d><d p="2,1">更早</d><d p="10,1">第二条</d></i>
+        <i>
+          <d p="10,5">第一条</d><d p="nan,5">无效时间</d><d p="2,5">更早</d>
+          <d p="inf,5">正无穷</d><d p="-inf,5">负无穷</d><d p="10,5">第二条</d>
+        </i>
         """.utf8)
-        let items = DanmakuLoader.parse(xml)
-        XCTAssertEqual(items.map(\.time), [2, 10, 10])
-        XCTAssertEqual(items.map(\.text), ["更早", "第一条", "第二条"])
-        XCTAssertEqual(try DanmakuLoader.parseValidated(xml).map(\.text), items.map(\.text))
+        for items in [DanmakuLoader.parse(xml), try DanmakuLoader.parseValidated(xml)] {
+            XCTAssertEqual(items.map(\.time), [2, 10, 10])
+            XCTAssertEqual(items.map(\.text), ["更早", "第一条", "第二条"])
+
+            let engine = DanmakuEngine(frame: CGRect(x: 0, y: 0, width: 400, height: 240))
+            engine.isResourceConstrained = { false }
+            engine.prepare(orderedItems: items, at: 0)
+            engine.update(currentTime: 2)
+            XCTAssertEqual(engine.layer.sublayers?.count, 1)
+            engine.update(currentTime: 10)
+            XCTAssertEqual(engine.layer.sublayers?.count, 3)
+        }
     }
 
     func testPrepareStillAcceptsUnsortedItems() {
