@@ -113,23 +113,23 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         let footersChanged = c.footers.map(\.id) != footers.map(\.id) || c.footers.map(\.revision) != footers.map(\.revision) || environmentChanged
         let previous = c.components
         let structureChanged = previous.map(\.id) != components.map(\.id)
-        c.typeSize = context.environment.dynamicTypeSize
-        c.theme = context.environment.appThemeColor
-        c.colorScheme = context.environment.colorScheme
-        c.videos = videos
-        c.components = components
-        c.footers = footers
-        if typeSizeChanged { view.collectionViewLayout.invalidateLayout() }
+        let publish = {
+            c.typeSize = context.environment.dynamicTypeSize
+            c.theme = context.environment.appThemeColor
+            c.colorScheme = context.environment.colorScheme
+            c.videos = videos
+            c.components = components
+            c.footers = footers
+            if typeSizeChanged { view.collectionViewLayout.invalidateLayout() }
+        }
         if !c.initialized || stateChanged {
             c.initialized = true
             let savedOffset = scrollState.offset
+            publish()
             view.reloadData()
             view.layoutIfNeeded()
             view.setContentOffset(CGPoint(x: 0, y: savedOffset - view.adjustedContentInset.top), animated: false)
         } else {
-            // Both section counts are already published to the data source.
-            // Reload them atomically: separate reloads make UIKit validate one
-            // new section against the other section's old item count.
             var reloaded = IndexSet()
             if changes.reload { reloaded.insert(1) }
             if footersChanged { reloaded.insert(2) }
@@ -137,11 +137,16 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             if !reloaded.isEmpty || !changes.updated.isEmpty || !changes.inserted.isEmpty {
                 UIView.performWithoutAnimation {
                     view.performBatchUpdates {
+                        // UIKit may lay out old items before entering the batch.
+                        // Publish the new data together with all section changes.
+                        publish()
                         if !reloaded.isEmpty { view.reloadSections(reloaded) }
                         if !changes.inserted.isEmpty { view.insertItems(at: changes.inserted) }
                         if !changes.updated.isEmpty { view.reconfigureItems(at: changes.updated) }
                     }
                 }
+            } else {
+                publish()
             }
             if !structureChanged {
                 // Only the changed component is rebound. UIKit owns the single

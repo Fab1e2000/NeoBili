@@ -572,11 +572,19 @@ final class RelatedCollectionTests: XCTestCase {
         // returning to loading so both insertion and removal are exercised.
         for (detail, recommendations) in [(true, true), (false, false), (true, false), (true, true),
                                          (false, false), (false, true), (true, true)] {
+            if !recommendations, list.numberOfItems(inSection: 1) > 0 {
+                let last = IndexPath(item: list.numberOfItems(inSection: 1) - 1, section: 1)
+                let frame = try XCTUnwrap(list.layoutAttributesForItem(at: last)).frame
+                list.contentOffset.y = frame.maxY - list.bounds.height
+                // UIKit can request the previous list's tail cells while entering the batch.
+                list.collectionViewLayout.invalidateLayout()
+            }
             host.rootView = content(detail: detail, recommendations: recommendations)
             try await Task.sleep(for: .milliseconds(100))
             list.layoutIfNeeded()
             XCTAssertEqual(list.numberOfItems(inSection: 0), (detail ? 3 : 1) + (recommendations ? 0 : 1))
             XCTAssertEqual(list.numberOfItems(inSection: 1), recommendations ? 8 : 0)
+            if !recommendations { XCTAssertFalse(list.indexPathsForVisibleItems.contains { $0.section == 1 }) }
         }
     }
 
