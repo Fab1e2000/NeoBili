@@ -15,16 +15,16 @@ final class LoginRenewalTests: XCTestCase {
         DeviceIdentity(defaults: UserDefaults(suiteName: "RenewalTests." + UUID().uuidString)!,
                        credentials: storage, allowsNetwork: false, purgeCookies: {})
     }
-    private func response(_ request: URLRequest, _ body: [String: Any]) throws -> (Data, URLResponse) {
+    private static func response(_ request: URLRequest, _ body: [String: Any]) throws -> (Data, URLResponse) {
         (try JSONSerialization.data(withJSONObject: body), HTTPURLResponse(url: request.url!, statusCode: 200,
              httpVersion: nil, headerFields: ["Content-Type": "application/json"])!)
     }
-    private func fields(_ request: URLRequest) -> [String: String] {
+    private static func fields(_ request: URLRequest) -> [String: String] {
         let encoded = request.httpBody.flatMap { String(data: $0, encoding: .utf8) }
             ?? URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.percentEncodedQuery ?? ""
         return Dictionary(uniqueKeysWithValues: URLComponents(string: "https://example.test/?" + encoded)!.queryItems!.map { ($0.name, $0.value ?? "") })
     }
-    private func refreshed(_ value: SMSPassport.Credentials) -> [String: Any] {
+    private static func refreshed(_ value: SMSPassport.Credentials) -> [String: Any] {
         ["code": 0, "data": ["token_info": ["mid": Int(value.cookies.dedeUserID)!,
             "access_token": value.accessKey, "refresh_token": value.refreshToken!, "expires_in": value.expiresIn!],
             "cookie_info": ["cookies": [["name":"SESSDATA","value":value.cookies.sessdata],
@@ -41,23 +41,23 @@ final class LoginRenewalTests: XCTestCase {
             paths.withLock { $0.append(path) }
             XCTAssertFalse(request.httpShouldHandleCookies)
             XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
-            let form = self.fields(request)
+            let form = Self.fields(request)
             XCTAssertEqual(form["access_key"], old.accessKey)
             XCTAssertEqual(form["bili_local_id"], "test-local")
             XCTAssertEqual(form["device_id"], "test-server")
             switch path {
-            case "info": return try self.response(request, ["code":0,"data":["mid":42,"expires_in":20,"refresh":true]])
-            case "timestamp": return try self.response(request, ["code":0,"data":["timestamp":123]])
+            case "info": return try Self.response(request, ["code":0,"data":["mid":42,"expires_in":20,"refresh":true]])
+            case "timestamp": return try Self.response(request, ["code":0,"data":["timestamp":123]])
             case "refresh_token":
                 XCTAssertEqual(form["sts"], "123")
                 XCTAssertEqual(form["refresh_token"], old.refreshToken)
-                return try self.response(request, self.refreshed(new))
+                return try Self.response(request, Self.refreshed(new))
             default:
                 let current = await identity.appAccount()
                 XCTAssertEqual(current.accessKey, new.accessKey)
                 XCTAssertEqual(form["session"], old.cookies.sessdata)
                 XCTAssertEqual(form["revoke_api"], "REFRESH_CONFIRM_REVOKE")
-                return try self.response(request, ["code":0])
+                return try Self.response(request, ["code":0])
             }
         }, now: 100, device: device)
         XCTAssertEqual(paths.withLock { $0 }, ["info","timestamp","refresh_token","refresh"])
@@ -84,7 +84,7 @@ final class LoginRenewalTests: XCTestCase {
         try await identity.saveSMSLogin(old, expectedSessionID: identity.loginSessionID, authorizationOnly: false)
         let transport: AppLoginRenewal.Transport = { request in
             count.withLock { $0 += 1 }
-            return try self.response(request, ["code":0,"data":["mid":42,"expires_in":3600,"refresh":false]])
+            return try Self.response(request, ["code":0,"data":["mid":42,"expires_in":3600,"refresh":false]])
         }
         await identity.renewLoginIfNeeded(transport: transport, now: 100, device: device)
         await identity.renewLoginIfNeeded(transport: transport, now: 101, device: device)
@@ -110,17 +110,17 @@ final class LoginRenewalTests: XCTestCase {
     }
 
     func testReloginDuringRefreshRejectsLateOldResponse() async throws {
-        let identity = identity(), old = login(), replacement = login("replacement")
+        let identity = identity(), old = login(), replacement = login("replacement"), late = login("late")
         try await identity.saveSMSLogin(old, expectedSessionID: identity.loginSessionID, authorizationOnly: false)
         let confirmed = Mutex(false)
         await identity.renewLoginIfNeeded(transport: { request in
             switch request.url!.lastPathComponent {
-            case "info": return try self.response(request, ["code":0,"data":["mid":42,"expires_in":20,"refresh":true]])
-            case "timestamp": return try self.response(request, ["code":0,"data":["timestamp":123]])
+            case "info": return try Self.response(request, ["code":0,"data":["mid":42,"expires_in":20,"refresh":true]])
+            case "timestamp": return try Self.response(request, ["code":0,"data":["timestamp":123]])
             case "refresh_token":
                 try await identity.saveSMSLogin(replacement, expectedSessionID: identity.loginSessionID, authorizationOnly: false)
-                return try self.response(request, self.refreshed(self.login("late")))
-            default: confirmed.withLock { $0 = true }; return try self.response(request, ["code":0])
+                return try Self.response(request, Self.refreshed(late))
+            default: confirmed.withLock { $0 = true }; return try Self.response(request, ["code":0])
             }
         }, now: 100, device: device)
         let account = await identity.appAccount()
@@ -133,11 +133,11 @@ final class LoginRenewalTests: XCTestCase {
         try await identity.saveSMSLogin(old, expectedSessionID: identity.loginSessionID, authorizationOnly: false)
         await identity.renewLoginIfNeeded(transport: { request in
             switch request.url!.lastPathComponent {
-            case "info": return try self.response(request, ["code":0,"data":["mid":42,"expires_in":20,"refresh":true]])
+            case "info": return try Self.response(request, ["code":0,"data":["mid":42,"expires_in":20,"refresh":true]])
             case "timestamp": throw URLError(.timedOut)
             case "refresh_token":
-                XCTAssertEqual(self.fields(request)["sts"], "-1")
-                return try self.response(request, self.refreshed(new))
+                XCTAssertEqual(Self.fields(request)["sts"], "-1")
+                return try Self.response(request, Self.refreshed(new))
             default: throw URLError(.timedOut)
             }
         }, now: 100, device: device)
@@ -154,15 +154,15 @@ final class LoginRenewalTests: XCTestCase {
             })
             let identity = identity(storage)
             try await identity.saveSMSLogin(login(), expectedSessionID: identity.loginSessionID, authorizationOnly: false)
-            let confirmed = Mutex(false)
+            let confirmed = Mutex(false), new = login("new", mid: failStorage ? "42" : "99")
             await identity.renewLoginIfNeeded(transport: { request in
                 switch request.url!.lastPathComponent {
-                case "info": return try self.response(request, ["code":0,"data":["mid":42,"expires_in":20,"refresh":true]])
-                case "timestamp": return try self.response(request, ["code":0,"data":["timestamp":123]])
+                case "info": return try Self.response(request, ["code":0,"data":["mid":42,"expires_in":20,"refresh":true]])
+                case "timestamp": return try Self.response(request, ["code":0,"data":["timestamp":123]])
                 case "refresh_token":
                     reject.withLock { $0 = failStorage }
-                    return try self.response(request, self.refreshed(self.login("new", mid: failStorage ? "42" : "99")))
-                default: confirmed.withLock { $0 = true }; return try self.response(request, ["code":0])
+                    return try Self.response(request, Self.refreshed(new))
+                default: confirmed.withLock { $0 = true }; return try Self.response(request, ["code":0])
                 }
             }, now: 100, device: device)
             let account = await identity.appAccount()
@@ -173,11 +173,15 @@ final class LoginRenewalTests: XCTestCase {
 
     func testConcurrentActivationsShareOneValidation() async throws {
         let identity = identity(), gate = RenewalGate(), calls = Mutex(0)
+        let device = self.device
         try await identity.saveSMSLogin(login(), expectedSessionID: identity.loginSessionID, authorizationOnly: false)
         let transport: AppLoginRenewal.Transport = { request in
-            calls.withLock { $0 += 1 }
-            await gate.pause()
-            return try self.response(request, ["code":0,"data":["mid":42,"expires_in":3600,"refresh":false]])
+            let isFirst = calls.withLock { count in
+                count += 1
+                return count == 1
+            }
+            if isFirst { await gate.pause() }
+            return try Self.response(request, ["code":0,"data":["mid":42,"expires_in":3600,"refresh":false]])
         }
         let first = Task { await identity.renewLoginIfNeeded(transport: transport, now: 100, device: device) }
         await gate.waitUntilPaused()
@@ -201,12 +205,12 @@ final class LoginRenewalTests: XCTestCase {
             else { try await identity.saveSMSLogin(old, expectedSessionID: identity.loginSessionID, authorizationOnly: false) }
             await identity.renewLoginIfNeeded(transport: { request in
                 calls.withLock { $0 += 1 }
-                return try self.response(request, ["code":0,"data":["mid":42,"expires_in":3600,"refresh":false]])
+                return try Self.response(request, ["code":0,"data":["mid":42,"expires_in":3600,"refresh":false]])
             }, now: 100, device: device)
             let rejected: AppLoginRenewal.Transport = { request in
                 calls.withLock { $0 += 1 }
                 XCTAssertEqual(request.url?.lastPathComponent, "info", "Revoked authorization must not rotate tokens")
-                return try self.response(request, ["code":61000])
+                return try Self.response(request, ["code":61000])
             }
             await identity.renewLoginIfNeeded(transport: rejected, now: 101, device: device)
             XCTAssertEqual(calls.withLock { $0 }, 1)
@@ -226,7 +230,7 @@ final class LoginRenewalTests: XCTestCase {
         try await identity.saveSMSLogin(old, expectedSessionID: identity.loginSessionID, authorizationOnly: false)
         let transport: AppLoginRenewal.Transport = { request in
             calls.withLock { $0 += 1 }
-            return try self.response(request, ["code":61000])
+            return try Self.response(request, ["code":61000])
         }
         await identity.renewLoginIfNeeded(transport: transport, now: 100, device: device)
         await identity.renewLoginIfNeeded(transport: transport, now: 10000, device: device)
@@ -264,7 +268,7 @@ final class LoginRenewalTests: XCTestCase {
         await account.restoreSessionIfNeeded()
         XCTAssertTrue(account.hasAppCredential)
         let originalSession = identity.loginSessionID
-        await identity.renewLoginIfNeeded(transport: { request in try self.response(request, ["code":61000]) },
+        await identity.renewLoginIfNeeded(transport: { request in try Self.response(request, ["code":61000]) },
             now: 100, device: device)
         // The production notification path must update an already restored store.
         for _ in 0..<100 {
@@ -288,12 +292,12 @@ final class LoginRenewalTests: XCTestCase {
     }
 
     func testOldGenerationRejectionDoesNotInvalidateReplacementLogin() async throws {
-        let identity = identity()
+        let identity = identity(), replacement = login("replacement", mid: "99")
         try await identity.saveSMSLogin(login(), expectedSessionID: identity.loginSessionID, authorizationOnly: false)
         await identity.renewLoginIfNeeded(transport: { request in
-            try await identity.saveSMSLogin(self.login("replacement", mid: "99"),
+            try await identity.saveSMSLogin(replacement,
                 expectedSessionID: identity.loginSessionID, authorizationOnly: false)
-            return try self.response(request, ["code":61000])
+            return try Self.response(request, ["code":61000])
         }, now: 100, device: device)
         let snapshot = await identity.accountSnapshot()
         XCTAssertEqual(snapshot.accountID, 99)
