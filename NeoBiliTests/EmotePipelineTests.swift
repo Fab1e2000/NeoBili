@@ -56,6 +56,36 @@ final class EmotePipelineTests: XCTestCase {
         XCTAssertNotNil(store.image(for: url, height: 16, scale: 2))
     }
 
+    func testConcurrentCommentsPublishEachSharedBitmapOnce() async throws {
+        let probe = EmoteLoadProbe()
+        let store = CommentEmoteStore(loader: { _ in await probe.load() })
+        let url = URL(string: "https://example.invalid/popular-emote.png")!
+        let emote = CommentEmote(url: url.absoluteString, meta: .init(size: 1))
+        let size = CommentEmoteStore.RenderSize(height: 1_024, scale: 1)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { _ in }
+        let observers = (0..<4).map { _ in UUID() }
+        var publications: [UUID: Int] = [:]
+        for observer in observers {
+            store.observeRenders([url], observer: observer) { changed in
+                XCTAssertEqual(changed, url)
+                XCTAssertNotNil(store.image(for: url, height: size.height, scale: size.scale, observesChanges: false))
+                publications[observer, default: 0] += 1
+            }
+        }
+
+        let consumers = (0..<16).map { _ in Task { await store.preload([emote]) { _ in size } } }
+        defer { Task { await probe.release(image) } }
+        try await until { await store.loadingConsumerCount == consumers.count }
+        store.stopObservingRenders(observers[0])
+        await probe.release(image)
+        for consumer in consumers { await consumer.value }
+        await store.preload([emote]) { _ in size }
+
+        let starts = await probe.starts
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(publications, Dictionary(uniqueKeysWithValues: observers.dropFirst().map { ($0, 1) }))
+    }
+
     func testPreloadCachesRequestedSizesAndPreparesNewSizesFromRetainedOriginal() async throws {
         let probe = ImmediateEmoteProbe()
         let store = CommentEmoteStore(loader: { _ in await probe.load() })

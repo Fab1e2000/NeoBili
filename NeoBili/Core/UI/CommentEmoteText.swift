@@ -151,12 +151,14 @@ final class CommentEmoteStore {
             if let cached = originalsCache.value(for: url) {
                 prepared = cached
             } else {
-                prepared = try await requests.value(for: url) { [loader, maximumPixelDimension] in
+                prepared = try await requests.value(for: url) { [originalsCache, loader, maximumPixelDimension] in
+                    if let cached = originalsCache.value(for: url) { return cached }
                     let image = try await loader(url)
-                    return try await Self.prepareOriginal(image, maximumDimension: maximumPixelDimension)
+                    let prepared = try await Self.prepareOriginal(image, maximumDimension: maximumPixelDimension)
+                    try Task.checkCancellation()
+                    originalsCache.insert(prepared, for: url, cost: Self.pixelCost(prepared))
+                    return prepared
                 }
-                try Task.checkCancellation()
-                originalsCache.insert(prepared, for: url, cost: Self.pixelCost(prepared))
             }
             for size in sizes { try await prepareRender(RenderRequest(url: url, size: size), from: prepared) }
         } catch { /* Keep the fixed placeholder until a later appearance can retry. */ }
@@ -164,16 +166,18 @@ final class CommentEmoteStore {
 
     private func prepareRender(_ request: RenderRequest, from image: UIImage) async throws {
         guard scaledCache.value(for: request) == nil else { return }
-        defer {
-            if scaledCache.value(for: request) != nil {
-                emoteStates[request.url]?.renderRevision &+= 1
-                for entry in renderObservers.values where entry.urls.contains(request.url) {
-                    entry.callback(request.url)
-                }
+        try await renderRequests.value(for: request) { [weak self, scaledCache] in
+            if try await Self.render(image, request: request, cache: scaledCache) {
+                await self?.publishRender(request)
             }
         }
-        try await renderRequests.value(for: request) { [scaledCache] in
-            try await Self.render(image, request: request, cache: scaledCache)
+    }
+
+    private func publishRender(_ request: RenderRequest) {
+        guard scaledCache.value(for: request) != nil else { return }
+        emoteStates[request.url]?.renderRevision &+= 1
+        for entry in renderObservers.values where entry.urls.contains(request.url) {
+            entry.callback(request.url)
         }
     }
 
@@ -185,12 +189,13 @@ final class CommentEmoteStore {
 
     @concurrent
     private static func render(_ image: UIImage, request: RenderRequest,
-                               cache: ImageMemoryCache<RenderRequest, UIImage>) async throws {
+                               cache: ImageMemoryCache<RenderRequest, UIImage>) async throws -> Bool {
         try Task.checkCancellation()
-        guard cache.value(for: request) == nil else { return }
+        guard cache.value(for: request) == nil else { return false }
         let bitmap = scaled(image, toHeight: request.size.height, scale: request.size.scale)
         try Task.checkCancellation()
         cache.insert(bitmap, for: request, cost: pixelCost(bitmap))
+        return true
     }
 
     private nonisolated static func prepared(_ image: UIImage, maximumDimension: CGFloat) -> UIImage {
