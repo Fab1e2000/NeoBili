@@ -1,4 +1,5 @@
 @testable import NeoBiliDomain
+import Synchronization
 import XCTest
 @testable import NeoBili
 
@@ -136,6 +137,60 @@ final class FollowingLiveTests: XCTestCase {
         XCTAssertTrue(directory.rooms.isEmpty)
         XCTAssertEqual(fixture.model.selectionItems.map(\.id), [.all])
         XCTAssertEqual(fixture.model.selectedTarget.id, .all)
+    }
+
+    func testDelayedInitialAvatarListCannotReplaceRefreshedSelection() async throws {
+        let latest = up(7, updated: true)
+        let (model, initialResponse) = try avatarRefreshModel(refreshResult: .success([latest]))
+        let initialLoad = Task { await model.loadInitial() }
+        await waitForPendingRequest { initialResponse.isWaiting }
+        await model.refresh()
+        model.select(.up(latest))
+
+        initialResponse.resolve([up(8)])
+        await initialLoad.value
+        XCTAssertEqual(model.ups, [latest])
+        XCTAssertEqual(model.selectionItems.map(\.id), [.all, .up(latest.mid)])
+        XCTAssertEqual(model.selectedTarget.id, .up(latest.mid))
+    }
+
+    func testDelayedInitialAvatarListCanPublishAfterRefreshFailure() async throws {
+        let (model, initialResponse) = try avatarRefreshModel(refreshResult: .failure(URLError(.notConnectedToInternet)))
+        let initialLoad = Task { await model.loadInitial() }
+        await waitForPendingRequest { initialResponse.isWaiting }
+        await model.refresh()
+
+        let loaded = up(8, updated: true)
+        initialResponse.resolve([loaded])
+        await initialLoad.value
+        XCTAssertEqual(model.ups, [loaded])
+        XCTAssertEqual(model.selectionItems.map(\.id), [.all, .up(loaded.mid)])
+    }
+
+    private func avatarRefreshModel(refreshResult: Result<[FollowedUp], URLError>) throws
+        -> (FollowingViewModel, PendingModelResult<[FollowedUp]>) {
+        let suite = "neobili.following.avatar-refresh.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let session = UUID()
+        let initialResponse = PendingModelResult<[FollowedUp]>()
+        let requestCount = Mutex(0)
+        let emptyFeed = try JSONDecoder().decode(DynamicFeedPage.self, from: Data("{}".utf8))
+        let services = ApplicationServices(session: .init(currentID: { session },
+            homeAccount: { .init(accountID: 42, hasAppCredential: false) }), community: .init(
+                followedUpsOperation: {
+                    let isInitial = requestCount.withLock { count in
+                        count += 1
+                        return count == 1
+                    }
+                    if isInitial { return await initialResponse.value() }
+                    return try refreshResult.get()
+                },
+                followedDynamicsOperation: { _, _, _ in emptyFeed }))
+        let model = FollowingViewModel(services: services,
+            readStore: FollowingReadStore(defaults: defaults), likeStore: VideoLikeStore())
+        model.configureAccount(42)
+        return (model, initialResponse)
     }
 
     private func up(_ mid: Int, updated: Bool = false) -> FollowedUp {
