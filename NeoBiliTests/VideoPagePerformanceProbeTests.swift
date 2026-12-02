@@ -196,15 +196,16 @@ final class VideoPagePerformanceProbeTests: XCTestCase {
                 $0.accessibilityLabel?.hasPrefix("查看全部") == true
             })
             let page: UIViewController = try XCTUnwrap(host.presentedViewController)
-            let sheet = try await probe.measure(seconds: 0.6, start: {
-                XCTAssertTrue(button.accessibilityActivate())
-            })
-            print("VIDEO_PAGE_NATIVE trial=\(trial) replies_open \(sheet)")
-            try await waitUntil("reply sheet and loaded replies") {
+            let repliesAreReady = {
                 guard let replies = page.presentedViewController?.viewIfLoaded.flatMap(self.commentCollection(in:)),
                       replies.numberOfSections > 0 else { return false }
                 return replies.numberOfItems(inSection: 0) >= 25 && replies.contentSize.height > 2000
             }
+            let sheet = try await probe.measure(seconds: 0.6, start: {
+                XCTAssertTrue(button.accessibilityActivate())
+            }, isPresented: repliesAreReady)
+            print("VIDEO_PAGE_NATIVE trial=\(trial) replies_open \(sheet)")
+            try await waitUntil("reply sheet and loaded replies", repliesAreReady)
             let replies = try XCTUnwrap(page.presentedViewController?.viewIfLoaded.flatMap(commentCollection(in:)))
             try await measurePlayback("replies", trial: trial, player: player, probe: probe, list: replies)
             await withCheckedContinuation { continuation in

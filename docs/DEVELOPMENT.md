@@ -185,7 +185,9 @@ bash scripts/simulator.sh test VideoPagePerformanceProbeTests/testNativeZoomAndC
 合集入口与推荐列表。
 同一窗口内测量滚动评论、打开和滚动楼中楼、双向切页以及简介滚动。每次取三组样本，在
 `test.log` 中查找 `VIDEO_PAGE_NATIVE`。比较显示回调间隔、超过计划周期 1.5 倍的间隔和
-前台主线程连续忙碌至少 100 毫秒的次数及总时长。滚动由原生集合视图的偏移驱动；
+前台主线程连续忙碌至少 100 毫秒的次数及总时长。`replies_open` 的 `firstObservedHostMs`
+记录打开后显示回调首次观察到回复列表就绪的时间，采样期间未观察到时为 `-1`。
+滚动由原生集合视图的偏移驱动；
 手势竞争、减速阶段、线上媒体和真机合成需要另外测量。
 
 ```sh

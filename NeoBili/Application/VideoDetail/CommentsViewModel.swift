@@ -125,30 +125,32 @@ final class CommentsViewModel {
 
     private func warmPage(_ comments: [Comment], pinned: Set<Int> = [], uploader: Int? = nil,
                           root: Comment? = nil) async throws {
-        async let segments: Void = CommentEmoteSegments.warmComments(comments)
         let warmups = pageWarmups.values.filter { $0.rootID == root?.id }
-        if !warmups.isEmpty {
-            let author = uploaderID ?? uploader
-            let rows = comments.map { comment in
-                let previews = root == nil
-                    ? visibleUnique((submittedReplies[comment.id] ?? []) + (comment.replies ?? [])) : []
-                let count = root == nil ? max(comment.rcount, previews.count) : 0
-                return CommentRowModel(comment: comment, root: root, showsReplies: root == nil,
-                    isUploader: comment.isAuthored(by: author), isPinned: pinned.contains(comment.id),
-                    isDeleting: deletingIDs.contains(comment.id), isExpanded: isExpanded(comment),
-                    isLiked: isLiked(comment), likeCount: likeCount(comment), replyCount: count,
-                    previewReplies: previews.map { .init(comment: $0, isUploader: $0.isAuthored(by: author),
-                                                       isDeleting: deletingIDs.contains($0.id)) },
-                    showsAllReplies: count > 0)
-            }
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                for warmup in warmups {
-                    group.addTask { try await warmup.run(rows) }
-                }
-                try await group.waitForAll()
-            }
+        // Native geometry already prepares the visible paragraphs' emotes and links.
+        // Keep the generic cache warmup for SwiftUI rows and before a list mounts.
+        guard !warmups.isEmpty else {
+            try await CommentEmoteSegments.warmComments(comments)
+            return
         }
-        try await segments
+        let author = uploaderID ?? uploader
+        let rows = comments.map { comment in
+            let previews = root == nil
+                ? visibleUnique((submittedReplies[comment.id] ?? []) + (comment.replies ?? [])) : []
+            let count = root == nil ? max(comment.rcount, previews.count) : 0
+            return CommentRowModel(comment: comment, root: root, showsReplies: root == nil,
+                isUploader: comment.isAuthored(by: author), isPinned: pinned.contains(comment.id),
+                isDeleting: deletingIDs.contains(comment.id), isExpanded: isExpanded(comment),
+                isLiked: isLiked(comment), likeCount: likeCount(comment), replyCount: count,
+                previewReplies: previews.map { .init(comment: $0, isUploader: $0.isAuthored(by: author),
+                                                   isDeleting: deletingIDs.contains($0.id)) },
+                showsAllReplies: count > 0)
+        }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for warmup in warmups {
+                group.addTask { try await warmup.run(rows) }
+            }
+            try await group.waitForAll()
+        }
     }
 
     func isUploader(_ comment: Comment) -> Bool { comment.isAuthored(by: uploaderID) }
