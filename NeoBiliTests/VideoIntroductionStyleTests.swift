@@ -8,7 +8,7 @@ import XCTest
 /// Avatars and actions use local fixtures; no playback or networking is involved.
 @MainActor
 final class VideoIntroductionStyleTests: XCTestCase {
-    func testReusedIntroductionReflectsWidthAndChangedDescription() {
+    func testReusedIntroductionReflectsWidthAndChangedDescription() throws {
         let view = NativeVideoIntroductionCard.IntroductionView()
         let description = String(repeating: "这里是播放时可以展开阅读的简介。", count: 8)
         func configure(_ body: String, expanded: Bool, typeSize: DynamicTypeSize = .large) {
@@ -18,16 +18,30 @@ final class VideoIntroductionStyleTests: XCTestCase {
 
         configure(description, expanded: false)
         let collapsed = view.height(for: 360)
+        XCTAssertFalse(view.subviews.contains { $0 is UITextView }, "A collapsed introduction does not create a text view")
         configure(description, expanded: true)
+        let body = try XCTUnwrap(view.subviews.compactMap { $0 as? UITextView }.first)
+        XCTAssertEqual(body.text, description)
+        XCTAssertFalse(body.isHidden)
+        XCTAssertTrue(body.isSelectable)
         let expanded = view.height(for: 360)
         XCTAssertGreaterThan(expanded, collapsed)
         XCTAssertGreaterThan(view.height(for: 180), expanded)
         XCTAssertEqual(view.height(for: 360), expanded)
 
+        let selection = NSRange(location: 1, length: 3)
+        body.selectedRange = selection
+        configure(description, expanded: false)
+        XCTAssertTrue(body.isHidden)
+        configure(description, expanded: true)
+        XCTAssertEqual(body.selectedRange, selection)
+
         let shortBody = "简短说明"
         configure(shortBody, expanded: false)
         XCTAssertEqual(view.height(for: 360), collapsed)
         configure(shortBody, expanded: true)
+        XCTAssertTrue(view.subviews.compactMap { $0 as? UITextView }.first === body)
+        XCTAssertEqual(body.text, shortBody)
         let shortExpanded = view.height(for: 360)
         XCTAssertGreaterThan(shortExpanded, collapsed)
         XCTAssertLessThan(shortExpanded, expanded)
