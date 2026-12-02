@@ -135,10 +135,13 @@ final class CommentEmoteStore {
         }
     }
 
-    @ObservationIgnored private var renderObservers: [UUID: (urls: Set<URL>, callback: (URL) -> Void)] = [:]
+    @ObservationIgnored private var renderObservers: [
+        UUID: (sizes: [URL: Set<RenderSize>], callback: (URL, RenderSize, UIImage) -> Void)
+    ] = [:]
 
-    func observeRenders(_ urls: Set<URL>, observer: UUID, onChange: @escaping (URL) -> Void) {
-        renderObservers[observer] = (urls, onChange)
+    func observeRenders(_ sizes: [URL: Set<RenderSize>], observer: UUID,
+                        onChange: @escaping (URL, RenderSize, UIImage) -> Void) {
+        renderObservers[observer] = (sizes, onChange)
     }
 
     func stopObservingRenders(_ observer: UUID) {
@@ -174,10 +177,10 @@ final class CommentEmoteStore {
     }
 
     private func publishRender(_ request: RenderRequest) {
-        guard scaledCache.value(for: request) != nil else { return }
+        guard let bitmap = scaledCache.value(for: request) else { return }
         emoteStates[request.url]?.renderRevision &+= 1
-        for entry in renderObservers.values where entry.urls.contains(request.url) {
-            entry.callback(request.url)
+        for entry in renderObservers.values where entry.sizes[request.url]?.contains(request.size) == true {
+            entry.callback(request.url, request.size, bitmap)
         }
     }
 

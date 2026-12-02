@@ -294,14 +294,18 @@ final class NativeCommentCell: UICollectionViewCell {
             }
         }
         if !resources.emotes.isEmpty {
-            store.observeRenders(Set(resources.emotes.keys), observer: emoteObserver) { [weak self, weak store] url in
-                guard let self, let store, let sizes = self.resources?.emotes[url] else { return }
-                self.refreshEmotes(for: url, sizes: sizes, store: store)
+            store.observeRenders(resources.emotes, observer: emoteObserver) { [weak self] url, size, bitmap in
+                self?.applyEmote(bitmap, for: .init(url: url, size: size))
             }
             var missing: [URL: Set<CommentEmoteStore.RenderSize>] = [:]
             for (url, sizes) in resources.emotes {
-                let absent = refreshEmotes(for: url, sizes: sizes, store: store)
-                if !absent.isEmpty { missing[url] = absent }
+                for size in sizes {
+                    if let bitmap = store.image(for: url, height: size.height, scale: size.scale, observesChanges: false) {
+                        applyEmote(bitmap, for: .init(url: url, size: size))
+                    } else {
+                        missing[url, default: []].insert(size)
+                    }
+                }
             }
             if !missing.isEmpty {
                 emoteTask = Task { [missing] in await store.preload(renderSizes: missing) }
@@ -309,20 +313,9 @@ final class NativeCommentCell: UICollectionViewCell {
         }
     }
 
-    @discardableResult
-    private func refreshEmotes(for url: URL, sizes: Set<CommentEmoteStore.RenderSize>,
-                               store: CommentEmoteStore) -> Set<CommentEmoteStore.RenderSize> {
-        var missing: Set<CommentEmoteStore.RenderSize> = []
-        for size in sizes {
-            guard let image = store.image(for: url, height: size.height, scale: size.scale, observesChanges: false) else {
-                missing.insert(size)
-                continue
-            }
-            let emote = CommentTextLayout.Emote(url: url, size: size)
-            message.updateImage(image, for: emote)
-            for view in previews where !view.isHidden { view.updateImage(image, for: emote) }
-        }
-        return missing
+    private func applyEmote(_ bitmap: UIImage, for emote: CommentTextLayout.Emote) {
+        message.updateImage(bitmap, for: emote)
+        for view in previews where !view.isHidden { view.updateImage(bitmap, for: emote) }
     }
 }
 

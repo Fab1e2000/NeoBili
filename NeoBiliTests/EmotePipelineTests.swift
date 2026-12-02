@@ -65,10 +65,15 @@ final class EmotePipelineTests: XCTestCase {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { _ in }
         let observers = (0..<4).map { _ in UUID() }
         var publications: [UUID: Int] = [:]
+        let otherSize = CommentEmoteStore.RenderSize(height: size.height / 2, scale: size.scale)
+        store.observeRenders([url: [otherSize]], observer: UUID()) { _, _, _ in
+            XCTFail("An observer for another size of the same URL should not receive this bitmap")
+        }
         for observer in observers {
-            store.observeRenders([url], observer: observer) { changed in
+            store.observeRenders([url: [size]], observer: observer) { changed, renderedSize, bitmap in
                 XCTAssertEqual(changed, url)
-                XCTAssertNotNil(store.image(for: url, height: size.height, scale: size.scale, observesChanges: false))
+                XCTAssertEqual(renderedSize, size)
+                XCTAssertTrue(bitmap === store.image(for: url, height: size.height, scale: size.scale, observesChanges: false))
                 publications[observer, default: 0] += 1
             }
         }
