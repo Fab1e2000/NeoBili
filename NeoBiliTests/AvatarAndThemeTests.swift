@@ -27,6 +27,35 @@ final class AvatarAndThemeTests: XCTestCase {
         XCTAssertLessThanOrEqual(result.maximum, 2)
     }
 
+    func testLastAvatarConsumerCancelsLoadAndReturnsWhileLoaderIsPending() async {
+        let started = expectation(description: "头像地址请求开始")
+        let cancelled = expectation(description: "最后一个等待者退出后取消加载")
+        let returned = expectation(description: "已取消的卡片结束等待")
+        let release = AsyncStream<Void>.makeStream()
+        let response = Task { for await _ in release.stream {} }
+        let cache = OwnerAvatarCache { _ in
+            await withTaskCancellationHandler {
+                started.fulfill()
+                await response.value
+                return URL(string: "https://example.invalid/stale-avatar.png")
+            } onCancel: {
+                cancelled.fulfill()
+            }
+        }
+
+        let consumer = Task {
+            let url = await cache.url(for: 1)
+            returned.fulfill()
+            return url
+        }
+        await fulfillment(of: [started], timeout: 2)
+        consumer.cancel()
+        await fulfillment(of: [cancelled, returned], timeout: 2)
+        release.continuation.finish()
+        let url = await consumer.value
+        XCTAssertNil(url)
+    }
+
     func testMissingAvatarIsFilledAndReusedCardRejectsOldOwner() async throws {
         PreparedTitle.warmUp(dynamicTypeSize: .large)
         let redURL = URL(string: "https://example.invalid/old-avatar.png")!
