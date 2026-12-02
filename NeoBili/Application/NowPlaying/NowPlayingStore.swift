@@ -481,7 +481,7 @@ final class NowPlayingStore {
             bvid: route.bvid,
             cid: cid,
             aid: route.aid ?? detailViewModel?.detail?.aid ?? 0, playbackEntry: route.playbackEntry,
-            configuration: playbackConfiguration, dependencies: dependencies
+            configuration: playbackConfiguration, danmakuLoader: dependencies.loadDanmaku, dependencies: dependencies
         )
         newPlayer.onPlaybackEnded = { [weak self, weak newPlayer] in
             guard let self, let newPlayer else { return }

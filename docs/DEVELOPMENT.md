@@ -176,7 +176,22 @@ python3 scripts/check-doc-links.py
 前后版本使用同一入口和模拟器，分别比较进程首次进入和连续进入，并保留实际调度周期。
 
 ```sh
-bash scripts/simulator.sh test VideoPagePerformanceProbeTests -- 'OTHER_SWIFT_FLAGS=$(inherited) -DNEOBILI_VIDEO_PAGE_PROBE'
+bash scripts/simulator.sh test VideoPagePerformanceProbeTests/testNativeZoomAndCommentScroll -- 'OTHER_SWIFT_FLAGS=$(inherited) -DNEOBILI_VIDEO_PAGE_PROBE'
+```
+
+持续播放的对照使用独立 Debug 应用标识和 Regression 测试宿主，将测试包自带的合成 MP4
+拼成连续片段，测量期间不跳转播放位置。
+该场景启用 MPV 渲染和弹幕，计时前填入带头像、配图和表情的评论，以及简介中的分 P、
+合集入口与推荐列表。
+同一窗口内测量滚动评论、打开和滚动楼中楼、双向切页以及简介滚动。每次取三组样本，在
+`test.log` 中查找 `VIDEO_PAGE_NATIVE`。比较显示回调间隔、超过计划周期 1.5 倍的间隔和
+前台主线程连续忙碌至少 100 毫秒的次数及总时长。滚动由原生集合视图的偏移驱动；
+手势竞争、减速阶段、线上媒体和真机合成需要另外测量。
+
+```sh
+bash scripts/simulator.sh test VideoPagePerformanceProbeTests/testLocalMPVWhileBrowsingDetail -- \
+  -configuration Debug NEOBILI_BUNDLE_IDENTIFIER=com.elsterlee.NeoBili.probe \
+  'OTHER_SWIFT_FLAGS=$(inherited) -DNEOBILI_VIDEO_PAGE_PROBE'
 ```
 
 脚本把日志、环境信息、`.xcresult` 和摘要写入 `DerivedData/Validation/` 的独立运行目录。

@@ -12,4 +12,5 @@ struct PlaybackDependencies {
     let likes: VideoLikeStore
     let systemMedia: any SystemMediaControlling
     var offlineProgress: PlaybackProgressStore? = nil
+    var loadDanmaku: @Sendable (Int) async throws -> [DanmakuItem] = ApplicationServices.loadDanmaku
 }
