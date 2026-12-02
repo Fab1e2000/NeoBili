@@ -146,9 +146,14 @@ final class CommentPerformanceTests: XCTestCase {
         let cell = NativeCommentCell()
         let actions = NativeCommentActions(author: { _ in }, link: { _ in }, like: { _ in }, reply: { _ in },
             expand: { _ in }, thread: { _ in }, picture: { _ in }, menu: nil)
+        func imageViews() -> [UIImageView] {
+            cell.contentView.subviews.flatMap(\.subviews).compactMap { $0 as? UIImageView }
+        }
+        XCTAssertEqual(imageViews().count, 1, "A new cell only allocates the avatar image view")
         cell.configure(row: row, layout: layout, actions: actions, store: emoteStore, pipeline: pipeline)
         defer { cell.endDisplaying() }
-        let views = cell.contentView.subviews.flatMap(\.subviews).compactMap { $0 as? UIImageView }
+        let views = imageViews()
+        XCTAssertEqual(views.count, 4, "Only the avatar, picture, like and reply need image views")
         XCTAssertFalse(views.contains { $0.image === bitmap })
 
         pipeline.cache.insert(bitmap, for: avatar.url)
@@ -156,6 +161,9 @@ final class CommentPerformanceTests: XCTestCase {
         cell.willDisplay(pipeline: pipeline)
 
         XCTAssertEqual(views.filter { $0.image === bitmap }.count, 2)
+        cell.prepareForReuse()
+        cell.configure(row: row, layout: layout, actions: actions, store: emoteStore, pipeline: pipeline)
+        XCTAssertEqual(imageViews().map(ObjectIdentifier.init), views.map(ObjectIdentifier.init))
     }
 
     func testRepeatedDisplayDoesNotOrphanNativeEmoteLoad() async throws {

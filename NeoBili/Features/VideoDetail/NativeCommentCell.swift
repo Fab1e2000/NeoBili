@@ -321,7 +321,7 @@ final class NativeCommentCell: UICollectionViewCell {
 
 private final class CommentLabelButton: UIControl {
     private let title = UILabel()
-    private let icon = UIImageView()
+    private var icon: UIImageView?
     private var action: (() -> Void)?
     private var centered = false
     private var measuredTitleWidth: CGFloat = 0
@@ -331,12 +331,9 @@ private final class CommentLabelButton: UIControl {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        for view in [title, icon] as [UIView] {
-            view.isUserInteractionEnabled = false
-            addSubview(view)
-        }
+        title.isUserInteractionEnabled = false
+        addSubview(title)
         title.lineBreakMode = .byTruncatingTail
-        icon.contentMode = .scaleAspectFit
         addTarget(self, action: #selector(activate), for: .touchUpInside)
     }
 
@@ -363,13 +360,22 @@ private final class CommentLabelButton: UIControl {
         symbolSide = spec.symbolSide
         symbolSpacing = spec.symbolSpacing
         trailingSymbol = spec.trailingSymbol
-        icon.image = spec.symbol.flatMap { symbol in
+        if let symbol = spec.symbol {
+            if icon == nil {
+                let imageView = UIImageView()
+                imageView.contentMode = .scaleAspectFit
+                imageView.isUserInteractionEnabled = false
+                addSubview(imageView)
+                icon = imageView
+            }
             let configuration = trailingSymbol
                 ? UIImage.SymbolConfiguration(pointSize: symbolSide, weight: .semibold)
                 : UIImage.SymbolConfiguration(font: spec.font)
-            return UIImage(systemName: symbol, withConfiguration: configuration)
+            icon?.image = UIImage(systemName: symbol, withConfiguration: configuration)
+            icon?.tintColor = color
+        } else {
+            icon?.image = nil
         }
-        icon.tintColor = color
         isUserInteractionEnabled = action != nil
         isAccessibilityElement = true
         accessibilityLabel = accessibility ?? spec.title
@@ -382,9 +388,11 @@ private final class CommentLabelButton: UIControl {
         let center = centered || layer.borderWidth > 0
         let textWidth = max(0, min(bounds.width - symbolSide - symbolSpacing, measuredTitleWidth))
         let x = center ? max(0, (bounds.width - textWidth - symbolSide - symbolSpacing) / 2) : 0
-        let iconX = trailingSymbol ? x + textWidth + symbolSpacing : x
+        if let icon {
+            let iconX = trailingSymbol ? x + textWidth + symbolSpacing : x
+            icon.frame = CGRect(x: iconX, y: (bounds.height - symbolSide) / 2, width: symbolSide, height: symbolSide)
+        }
         let titleX = trailingSymbol ? x : x + symbolSide + symbolSpacing
-        icon.frame = CGRect(x: iconX, y: (bounds.height - symbolSide) / 2, width: symbolSide, height: symbolSide)
         title.frame = CGRect(x: titleX, y: 0, width: textWidth, height: bounds.height)
     }
 }
