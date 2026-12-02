@@ -234,6 +234,48 @@ final class CastTests: XCTestCase {
     // MARK: - CastSessionModel
 
     @MainActor
+    func testSupersededDiscoveryKeepsReplacementLoading() async {
+        let endpoint = URL(string: "http://receiver.example/description.xml")!
+        let stale = CastDevice(id: "stale", name: "Stale receiver", location: endpoint, avTransportControlURL: endpoint)
+        let latest = CastDevice(id: "latest", name: "Latest receiver", location: endpoint, avTransportControlURL: endpoint)
+        let firstStarted = expectation(description: "First discovery began")
+        let latestStarted = expectation(description: "Replacement discovery began")
+        let firstGate = AsyncStream<Void>.makeStream()
+        let latestGate = AsyncStream<Void>.makeStream()
+        defer {
+            firstGate.continuation.finish()
+            latestGate.continuation.finish()
+        }
+        let service = CastService(discoverDevicesOperation: { timeout in
+            if timeout == 1 {
+                firstStarted.fulfill()
+                for await _ in firstGate.stream {}
+                return [stale]
+            }
+            latestStarted.fulfill()
+            for await _ in latestGate.stream {}
+            return [latest]
+        })
+        let model = CastSessionModel(service: service, recentDefaults: nil)
+
+        let firstTask = model.discover(timeout: 1)
+        await fulfillment(of: [firstStarted], timeout: 2)
+        let latestTask = model.discover(timeout: 2)
+        await fulfillment(of: [latestStarted], timeout: 2)
+
+        firstGate.continuation.finish()
+        await firstTask.value
+        XCTAssertTrue(model.isDiscovering)
+        XCTAssertTrue(model.devices.isEmpty)
+        XCTAssertNil(model.discoveryError)
+
+        latestGate.continuation.finish()
+        await latestTask.value
+        XCTAssertFalse(model.isDiscovering)
+        XCTAssertEqual(model.devices, [latest])
+    }
+
+    @MainActor
     func testCastSessionLifecycleAndControls() async throws {
         let device = CastDevice(
             id: "dev-1",

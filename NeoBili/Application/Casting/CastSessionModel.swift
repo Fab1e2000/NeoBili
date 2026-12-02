@@ -53,7 +53,8 @@ final class CastSessionModel {
     var isScrubbing = false
     @ObservationIgnored var onPlaybackEnded: (@MainActor (String) -> Void)?
     private var baseTimeOffset: TimeInterval = 0
-    private var discoverTask: Task<Void, Never>?
+    @ObservationIgnored private var discoverTask: Task<Void, Never>?
+    @ObservationIgnored private var discoveryRequestID: UUID?
     private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var transportChange: Task<Void, Error>?
     @ObservationIgnored private var transportDevice: CastDevice?
@@ -108,15 +109,24 @@ final class CastSessionModel {
         return await startCasting(device: target.device, media: media)
     }
 
-    func discover(timeout: TimeInterval = 3.0) {
+    @discardableResult
+    func discover(timeout: TimeInterval = 3.0) -> Task<Void, Never> {
         discoverTask?.cancel()
+        let request = UUID()
+        discoveryRequestID = request
         isDiscovering = true
         discoveryError = nil
-        discoverTask = Task { [weak self, service] in
-            defer { self?.isDiscovering = false }
+        let task = Task { [weak self, service] in
+            defer {
+                if let self, self.discoveryRequestID == request {
+                    self.discoveryRequestID = nil
+                    self.discoverTask = nil
+                    self.isDiscovering = false
+                }
+            }
             do {
                 let found = try await service.discoverDevices(timeout: timeout)
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, self.discoveryRequestID == request else { return }
                 // 保留之前手动添加的设备，并与最新发现结果去重合并。
                 var merged = found
                 var seen = Set(found.map(\.id))
@@ -127,10 +137,12 @@ final class CastSessionModel {
                 }
                 self.devices = merged
             } catch {
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, self.discoveryRequestID == request else { return }
                 self.discoveryError = error.localizedDescription
             }
         }
+        discoverTask = task
+        return task
     }
 
     func addManualDevice(address: String) async throws -> CastDevice {
