@@ -18,7 +18,7 @@ final class DanmakuController {
     let bvid: String
     let cid: Int
     private var items: [DanmakuItem] = []
-    private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
     private var isShutdown = false
     /// 最近一次已知播放位置：弹幕异步加载完成时从这里开始注入，
     /// 续播/中途打开时不会把之前的历史弹幕一次性灌满屏幕。
@@ -61,7 +61,7 @@ final class DanmakuController {
         return DanmakuEngine.ordered(items)
     }
 
-    deinit { MainActor.assumeIsolated { loadTask?.cancel() } }
+    deinit { loadTask?.cancel() }
 
     func attach(_ engine: DanmakuEngine) {
         guard !isShutdown else { return }

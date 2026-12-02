@@ -74,16 +74,14 @@ final class LivePlayerModel {
         session = MPVPlayerSession(configuration: .live(roomID: room.roomID))
     }
 
-    deinit {
-        MainActor.assumeIsolated {
-            loadTask?.cancel()
-            metadataTask?.cancel()
-            recoveryTask?.cancel()
-            timeoutTask?.cancel()
-            session.onEvent = nil
-            session.stop()
-            if publishesSystemMedia { systemMedia.deactivate(sessionID: mediaSessionID) }
-        }
+    isolated deinit {
+        loadTask?.cancel()
+        metadataTask?.cancel()
+        recoveryTask?.cancel()
+        timeoutTask?.cancel()
+        session.onEvent = nil
+        session.stop()
+        if publishesSystemMedia { systemMedia.deactivate(sessionID: mediaSessionID) }
     }
 
     /// 取流属于播放会话，不随直播页面退出或重建而取消。

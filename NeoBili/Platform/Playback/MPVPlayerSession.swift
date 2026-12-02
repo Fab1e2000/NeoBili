@@ -50,11 +50,9 @@ final class MPVPlayerSession {
         viewController = MPVMetalViewController(configuration: configuration, devicePreparation: devicePreparation)
     }
 
-    deinit {
-        MainActor.assumeIsolated {
-            let audioSession = audioSession, owner = audioOwner
-            viewController.stop { audioSession.release(owner) }
-        }
+    isolated deinit {
+        let audioSession = audioSession, owner = audioOwner
+        viewController.stop { audioSession.release(owner) }
     }
 
     func open(source: PlaybackSource, startTime: TimeInterval = 0) async throws {

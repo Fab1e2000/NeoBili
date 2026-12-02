@@ -1,5 +1,6 @@
 @testable import NeoBiliData
 @testable import NeoBiliDomain
+import Dispatch
 import XCTest
 @testable import NeoBili
 
@@ -95,7 +96,7 @@ final class PlayerLifecycleRepairTests: XCTestCase {
         XCTAssertTrue(items.isEmpty)
     }
 
-    func testDroppingControllerCancelsLoaderWithoutRetainingController() async {
+    func testReleasingControllerOffMainActorCancelsLoaderWithoutRetainingController() async throws {
         let loading = expectation(description: "Danmaku loader started")
         let cancelled = expectation(description: "Released controller cancels task")
         let gate = LifecycleRepairGate()
@@ -108,10 +109,46 @@ final class PlayerLifecycleRepairTests: XCTestCase {
         weak var released = controller
         controller?.load()
         await fulfillment(of: [loading], timeout: 2)
+        let owner = BackgroundPlaybackOwner(try XCTUnwrap(controller))
         controller = nil
+        await owner.release()
         XCTAssertNil(released, "The waiting load task must not retain its controller")
         await fulfillment(of: [cancelled], timeout: 2)
         await gate.release()
+    }
+
+    func testReleasingSessionOffMainActorReleasesAudioOnMainActor() async throws {
+        let deactivated = expectation(description: "Audio focus released after session teardown")
+        var activated = false
+        let audio = PlaybackAudioSession(endpoint: .init(activate: {
+            activated = true
+            $0(true)
+            return nil
+        }, deactivate: {
+            XCTAssertTrue(Thread.isMainThread)
+            $0(true)
+            deactivated.fulfill()
+        }))
+        var session: MPVPlayerSession? = MPVPlayerSession(configuration: .fastStart, audioSession: audio)
+        session?.play()
+        XCTAssertTrue(activated)
+        let owner = BackgroundPlaybackOwner(try XCTUnwrap(session))
+        session = nil
+        await owner.release()
+        await fulfillment(of: [deactivated], timeout: 2)
+    }
+}
+
+private actor BackgroundPlaybackOwner<Value: Sendable> {
+    private let queue = DispatchSerialQueue(label: "neobili.tests.playback-release")
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+    private var value: Value?
+
+    init(_ value: Value) { self.value = value }
+
+    func release() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        value = nil
     }
 }
 

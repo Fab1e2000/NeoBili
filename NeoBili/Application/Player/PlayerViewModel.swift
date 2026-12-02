@@ -325,17 +325,15 @@ final class PlayerViewModel {
         bindEvents()
     }
 
-    deinit {
-        MainActor.assumeIsolated {
-            chaptersTask?.cancel()
-            savePlaybackProgress()
-            reporting.enqueueLegacyCheckpoint()
-            reporting.finishWatchReport(context: reportingContext)
-            dependencies.systemMedia.deactivate(sessionID: systemMediaSessionID)
-            danmaku?.shutdown()
-            sleepTimer.cancel()
-            session.stop()
-        }
+    isolated deinit {
+        chaptersTask?.cancel()
+        savePlaybackProgress()
+        reporting.enqueueLegacyCheckpoint()
+        reporting.finishWatchReport(context: reportingContext)
+        dependencies.systemMedia.deactivate(sessionID: systemMediaSessionID)
+        danmaku?.shutdown()
+        sleepTimer.cancel()
+        session.stop()
     }
 
     func updateSystemMediaMetadata(title: String, artist: String, artworkURL: URL?) {
