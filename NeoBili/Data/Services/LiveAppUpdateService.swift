@@ -83,14 +83,15 @@ private final class LivePackageDownloader: NSObject, URLSessionDownloadDelegate,
                 (ch.isASCII && (ch.isLetter || ch.isNumber || ch == "." || ch == "-" || ch == "_")) ? ch : "_"
             }
             let fileName = "NeoBili-v\(String(sanitizedVersion))-unsigned.ipa"
-            let destinationURL = directory.appendingPathComponent(fileName)
+            let destinationURL = directory
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                .appendingPathComponent(fileName)
 
             let downloader = LivePackageDownloader(destinationURL: destinationURL)
-            downloader.start(url: url, baseConfiguration: baseConfiguration, continuation: continuation)
-
-            continuation.onTermination = { _ in
-                downloader.cancel()
+            continuation.onTermination = { termination in
+                if case .cancelled = termination { downloader.cancel() }
             }
+            downloader.start(url: url, baseConfiguration: baseConfiguration, continuation: continuation)
         }
     }
 
@@ -131,9 +132,7 @@ private final class LivePackageDownloader: NSObject, URLSessionDownloadDelegate,
 
         activeTask?.cancel()
         activeSession?.invalidateAndCancel()
-        if !wasFinished {
-            try? FileManager.default.removeItem(at: destinationURL)
-        }
+        if !wasFinished { removeAttemptDirectory() }
     }
 
     func urlSession(
@@ -158,34 +157,35 @@ private final class LivePackageDownloader: NSObject, URLSessionDownloadDelegate,
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
     ) {
-        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            finish(with: .failure(AppUpdateError.downloadFailed(
-                String(localized: "下载安装包失败（HTTP \(http.statusCode)）。")
-            )))
-            return
-        }
+        guard lock.withLock({ !finished }) else { return }
+        let result = Result { try savePackage(from: location, response: downloadTask.response) }
+        // Cancellation may finish while the delegate owns the temporary download.
+        if !finish(with: result) { removeAttemptDirectory() }
+    }
 
+    private func savePackage(from location: URL, response: URLResponse?) throws -> URL {
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw AppUpdateError.downloadFailed(String(localized: "下载安装包失败（HTTP \(http.statusCode)）。"))
+        }
         let fileManager = FileManager.default
         do {
-            let directory = destinationURL.deletingLastPathComponent()
-            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-            if fileManager.fileExists(atPath: destinationURL.path) {
-                try fileManager.removeItem(at: destinationURL)
-            }
-            try fileManager.moveItem(at: location, to: destinationURL)
-
-            let attributes = try fileManager.attributesOfItem(atPath: destinationURL.path)
+            let attributes = try fileManager.attributesOfItem(atPath: location.path)
             let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
             guard size > 0 else {
-                try? fileManager.removeItem(at: destinationURL)
-                finish(with: .failure(AppUpdateError.downloadFailed(String(localized: "下载的安装包为空。"))))
-                return
+                throw AppUpdateError.downloadFailed(String(localized: "下载的安装包为空。"))
             }
-            finish(with: .success(destinationURL))
+            try fileManager.createDirectory(at: destinationURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fileManager.moveItem(at: location, to: destinationURL)
+            return destinationURL
+        } catch let error as AppUpdateError {
+            throw error
         } catch {
-            try? fileManager.removeItem(at: destinationURL)
-            finish(with: .failure(AppUpdateError.downloadFailed(error.localizedDescription)))
+            throw AppUpdateError.downloadFailed(error.localizedDescription)
         }
+    }
+
+    private func removeAttemptDirectory() {
+        try? FileManager.default.removeItem(at: destinationURL.deletingLastPathComponent())
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -197,11 +197,12 @@ private final class LivePackageDownloader: NSObject, URLSessionDownloadDelegate,
         }
     }
 
-    private func finish(with result: Result<URL, Error>) {
+    @discardableResult
+    private func finish(with result: Result<URL, Error>) -> Bool {
         lock.lock()
         guard !finished else {
             lock.unlock()
-            return
+            return false
         }
         finished = true
         let activeContinuation = continuation
@@ -213,12 +214,13 @@ private final class LivePackageDownloader: NSObject, URLSessionDownloadDelegate,
 
         switch result {
         case .success(let url):
-            activeContinuation?.yield(.completed(url))
+            if case .terminated? = activeContinuation?.yield(.completed(url)) { removeAttemptDirectory() }
             activeContinuation?.finish()
         case .failure(let error):
-            try? FileManager.default.removeItem(at: destinationURL)
+            removeAttemptDirectory()
             activeContinuation?.finish(throwing: error)
         }
         activeSession?.finishTasksAndInvalidate()
+        return true
     }
 }

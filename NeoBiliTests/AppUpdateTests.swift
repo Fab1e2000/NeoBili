@@ -1,5 +1,6 @@
 import XCTest
 import SwiftUI
+import Synchronization
 import UIKit
 @testable import NeoBili
 @testable import NeoBiliDomain
@@ -117,6 +118,11 @@ final class AppUpdateTests: XCTestCase {
     func testLiveServiceFetchesDownloadsAndCleansUp() async throws {
         let sourceURL = URL(string: "https://mock.neobili.test/apps.json")!
         let ipaURL = URL(string: "https://mock.neobili.test/NeoBili-v1.4.0-unsigned.ipa")!
+        let mirrorURL = URL(string: "https://mirror.neobili.test/NeoBili-v1.4.0-unsigned.ipa")!
+        let unavailableURL = URL(string: "https://down.neobili.test/NeoBili-v1.4.0-unsigned.ipa")!
+        let pendingURL = URL(string: "https://pending.neobili.test/NeoBili-v1.4.0-unsigned.ipa")!
+        let pendingRequestStarted = expectation(description: "pending update download started")
+        let pendingConsumerFinished = expectation(description: "cancelled update download stopped waiting")
         let feedJSON = """
         {
           "sourceURL": "\(sourceURL.absoluteString)",
@@ -130,20 +136,26 @@ final class AppUpdateTests: XCTestCase {
         }
         """
         let ipaPayload = Data(repeating: 0x50, count: 1024)
+        let mirrorPayload = Data(repeating: 0x51, count: 1024)
 
         let session = makeMockSession { request in
+            if request.url == pendingURL {
+                pendingRequestStarted.fulfill()
+                return nil
+            }
             if request.url == sourceURL {
                 let response = HTTPURLResponse(url: sourceURL, statusCode: 200, httpVersion: nil, headerFields: nil)!
                 return (response, Data(feedJSON.utf8))
             }
-            if request.url == ipaURL {
+            if let url = request.url, url == ipaURL || url == mirrorURL {
+                let payload = url == ipaURL ? ipaPayload : mirrorPayload
                 let response = HTTPURLResponse(
-                    url: ipaURL,
+                    url: url,
                     statusCode: 200,
                     httpVersion: nil,
-                    headerFields: ["Content-Length": "\(ipaPayload.count)"]
+                    headerFields: ["Content-Length": "\(payload.count)"]
                 )!
-                return (response, ipaPayload)
+                return (response, payload)
             }
             let response = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!
             return (response, Data())
@@ -158,31 +170,67 @@ final class AppUpdateTests: XCTestCase {
         let release = try await service.fetchLatestRelease()
         XCTAssertEqual(release.version, "1.4.0")
 
-        var downloadedURL: URL?
-        for try await event in service.downloadPackage(release.downloadURL, release.version) {
-            if case .completed(let url) = event {
-                downloadedURL = url
+        func download(_ url: URL) async throws -> URL {
+            var downloadedURL: URL?
+            for try await event in service.downloadPackage(url, release.version) {
+                if case .completed(let file) = event { downloadedURL = file }
+            }
+            return try XCTUnwrap(downloadedURL)
+        }
+        let fileURL = try await download(release.downloadURL)
+        do {
+            _ = try await download(unavailableURL)
+            XCTFail("HTTP 404 should fail the download")
+        } catch {
+            guard case .downloadFailed = error as? AppUpdateError else {
+                XCTFail("Unexpected download error: \(error)")
+                return
             }
         }
-        let fileURL = try XCTUnwrap(downloadedURL)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
         XCTAssertEqual(try Data(contentsOf: fileURL), ipaPayload)
+
+        let pendingConsumer = Task {
+            defer { pendingConsumerFinished.fulfill() }
+            do {
+                for try await event in service.downloadPackage(pendingURL, release.version) {
+                    if case .completed = event { XCTFail("Pending request should never complete") }
+                }
+            } catch is CancellationError {
+                return
+            } catch let error as AppUpdateError where error == .cancelled {
+                return
+            } catch {
+                XCTFail("Unexpected download error: \(error)")
+            }
+        }
+        await fulfillment(of: [pendingRequestStarted], timeout: 2)
+        pendingConsumer.cancel()
+        await fulfillment(of: [pendingConsumerFinished], timeout: 2)
+        XCTAssertEqual(try Data(contentsOf: fileURL), ipaPayload)
+
+        let mirrorFile = try await download(mirrorURL)
+        XCTAssertNotEqual(fileURL, mirrorFile)
+        XCTAssertEqual(fileURL.lastPathComponent, "NeoBili-v1.4.0-unsigned.ipa")
+        XCTAssertEqual(mirrorFile.lastPathComponent, fileURL.lastPathComponent)
+        XCTAssertEqual(try Data(contentsOf: fileURL), ipaPayload)
+        XCTAssertEqual(try Data(contentsOf: mirrorFile), mirrorPayload)
 
         service.cleanupPackages()
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mirrorFile.path))
     }
 
     // MARK: - AppUpdateStore
 
     @MainActor
     func testAutoCheckRespectsToggleAnd24HourThrottle() async {
-        var fetchCount = 0
+        let fetchCount = Mutex(0)
         var currentNow = Date(timeIntervalSince1970: 1_760_000_000)
         let release = makeRelease(version: "1.3.6")
 
         let service = AppUpdateService(
             fetchLatestRelease: {
-                fetchCount += 1
+                fetchCount.withLock { $0 += 1 }
                 return release
             }
         )
@@ -198,25 +246,25 @@ final class AppUpdateTests: XCTestCase {
 
         // First auto check runs and shows badge.
         await store.checkAutomaticallyIfNeeded()
-        XCTAssertEqual(fetchCount, 1)
+        XCTAssertEqual(fetchCount.withLock { $0 }, 1)
         XCTAssertTrue(store.showsUpdateBadge)
         XCTAssertEqual(store.availableRelease, release)
 
         // Within 24h: throttled.
         currentNow = currentNow.addingTimeInterval(3600)
         await store.checkAutomaticallyIfNeeded()
-        XCTAssertEqual(fetchCount, 1)
+        XCTAssertEqual(fetchCount.withLock { $0 }, 1)
 
         // After 24h: runs again.
         currentNow = currentNow.addingTimeInterval(AppUpdateConstants.autoCheckInterval)
         await store.checkAutomaticallyIfNeeded()
-        XCTAssertEqual(fetchCount, 2)
+        XCTAssertEqual(fetchCount.withLock { $0 }, 2)
 
         // Disable auto check: skipped even after another 24h.
         store.autoCheckEnabled = false
         currentNow = currentNow.addingTimeInterval(AppUpdateConstants.autoCheckInterval + 60)
         await store.checkAutomaticallyIfNeeded()
-        XCTAssertEqual(fetchCount, 2)
+        XCTAssertEqual(fetchCount.withLock { $0 }, 2)
     }
 
     @MainActor
@@ -241,9 +289,31 @@ final class AppUpdateTests: XCTestCase {
     }
 
     @MainActor
+    func testReplacedManualCheckCannotPublishLateFailure() async {
+        let release = makeRelease(version: "1.3.6")
+        let (firstFetch, started) = AsyncStream<Void>.makeStream()
+        let fetches = UpdateCheckFixture(release: release, firstFetchStarted: started)
+        let store = AppUpdateStore(
+            service: AppUpdateService(fetchLatestRelease: { try await fetches.fetch() }),
+            defaults: defaults,
+            currentVersionProvider: { "1.3.5" }
+        )
+
+        let oldCheck = Task { await store.checkManually() }
+        var starts = firstFetch.makeAsyncIterator()
+        _ = await starts.next()
+        await store.checkManually()
+        XCTAssertEqual(store.checkState, .available(release))
+
+        await fetches.rejectFirstFetch()
+        await oldCheck.value
+        XCTAssertEqual(store.checkState, .available(release))
+    }
+
+    @MainActor
     func testIgnoreVersionClearsBadgeUntilNewerReleaseArrives() async {
-        var remoteRelease = makeRelease(version: "1.3.6")
-        let service = AppUpdateService(fetchLatestRelease: { remoteRelease })
+        let remoteRelease = Mutex(makeRelease(version: "1.3.6"))
+        let service = AppUpdateService(fetchLatestRelease: { remoteRelease.withLock { $0 } })
         let store = AppUpdateStore(
             service: service,
             defaults: defaults,
@@ -265,7 +335,8 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertFalse(store.showsUpdateBadge)
 
         // Newer version clears ignore and shows badge again.
-        remoteRelease = makeRelease(version: "1.3.7")
+        let newerRelease = makeRelease(version: "1.3.7")
+        remoteRelease.withLock { $0 = newerRelease }
         await store.checkManually()
         XCTAssertTrue(store.showsUpdateBadge)
         XCTAssertFalse(store.isAvailableVersionIgnored)
@@ -330,13 +401,13 @@ final class AppUpdateTests: XCTestCase {
     func testDownloadProgressShareAndCleanupLifecycle() async {
         let release = makeRelease(version: "1.3.6")
         let expectedFile = tempDirectory.appendingPathComponent("NeoBili-v1.3.6-unsigned.ipa")
-        var cleanupCount = 0
-        var requestedDownloadURLs: [URL] = []
+        let cleanupCount = Mutex(0)
+        let requestedDownloadURLs = Mutex<[URL]>([])
 
         let service = AppUpdateService(
             fetchLatestRelease: { release },
             downloadPackage: { url, _ in
-                requestedDownloadURLs.append(url)
+                requestedDownloadURLs.withLock { $0.append(url) }
                 return AsyncThrowingStream { continuation in
                     continuation.yield(.progress(fraction: 0.5, completedBytes: 50, totalBytes: 100))
                     continuation.yield(.completed(expectedFile))
@@ -344,7 +415,7 @@ final class AppUpdateTests: XCTestCase {
                 }
             },
             cleanupPackages: {
-                cleanupCount += 1
+                cleanupCount.withLock { $0 += 1 }
             }
         )
 
@@ -365,11 +436,11 @@ final class AppUpdateTests: XCTestCase {
         }
         XCTAssertEqual(store.downloadState, .readyToShare(expectedFile))
         XCTAssertEqual(store.activeDownloadSource, .github)
-        XCTAssertEqual(requestedDownloadURLs.last, release.downloadURL(for: .github))
+        XCTAssertEqual(requestedDownloadURLs.withLock { $0.last }, release.downloadURL(for: .github))
 
         store.finishSharingPackage()
         XCTAssertEqual(store.downloadState, .idle)
-        XCTAssertEqual(cleanupCount, 1)
+        XCTAssertEqual(cleanupCount.withLock { $0 }, 1)
 
         store.startDownload(source: .mirror)
         let mirrorDeadline = Date().addingTimeInterval(2)
@@ -377,7 +448,7 @@ final class AppUpdateTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(store.activeDownloadSource, .mirror)
-        XCTAssertEqual(requestedDownloadURLs.last, release.downloadURL(for: .mirror))
+        XCTAssertEqual(requestedDownloadURLs.withLock { $0.last }, release.downloadURL(for: .mirror))
     }
 
     @MainActor
@@ -424,7 +495,7 @@ final class AppUpdateTests: XCTestCase {
     }
 
     private func makeMockSession(
-        handler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
+        handler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)?
     ) -> URLSession {
         MockUpdateURLProtocol.setHandler(handler)
         let config = URLSessionConfiguration.ephemeral
@@ -433,30 +504,48 @@ final class AppUpdateTests: XCTestCase {
     }
 }
 
-private final class MockUpdateURLProtocol: URLProtocol, @unchecked Sendable {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var handler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))?
+private actor UpdateCheckFixture {
+    let release: AppUpdateRelease
+    let firstFetchStarted: AsyncStream<Void>.Continuation
+    private var firstResponse: CheckedContinuation<AppUpdateRelease, Error>?
 
-    static func setHandler(_ newHandler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)) {
-        lock.lock()
-        handler = newHandler
-        lock.unlock()
+    init(release: AppUpdateRelease, firstFetchStarted: AsyncStream<Void>.Continuation) {
+        self.release = release
+        self.firstFetchStarted = firstFetchStarted
+    }
+
+    func fetch() async throws -> AppUpdateRelease {
+        if firstResponse != nil { return release }
+        return try await withCheckedThrowingContinuation {
+            firstResponse = $0
+            firstFetchStarted.yield()
+        }
+    }
+
+    func rejectFirstFetch() {
+        firstResponse?.resume(throwing: AppUpdateError.networkFailed("old failure"))
+        firstResponse = nil
+    }
+}
+
+private final class MockUpdateURLProtocol: URLProtocol, @unchecked Sendable {
+    private typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)?
+    private static let handler = Mutex<Handler?>(nil)
+
+    static func setHandler(_ newHandler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)?) {
+        handler.withLock { $0 = newHandler }
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        Self.lock.lock()
-        let currentHandler = Self.handler
-        Self.lock.unlock()
-
-        guard let currentHandler else {
+        guard let currentHandler = Self.handler.withLock({ $0 }) else {
             client?.urlProtocol(self, didFailWithError: URLError(.unknown))
             return
         }
         do {
-            let (response, data) = try currentHandler(request)
+            guard let (response, data) = try currentHandler(request) else { return }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
             client?.urlProtocolDidFinishLoading(self)
