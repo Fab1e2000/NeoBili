@@ -4,6 +4,12 @@ import UIKit
 
 /// 收藏夹列表（账号创建的全部收藏夹，含默认收藏夹）。
 struct FavoritesView: View {
+    private struct LoadContext: Equatable {
+        let sessionID: UUID
+        let accountID: Int?
+        let isWaitingForAccount: Bool
+    }
+
     /// 作为底部标签页的根页面挂载（不显示刷新按钮）。
     var isTabRoot = false
     @Environment(\.applicationServices) private var services
@@ -22,6 +28,8 @@ struct FavoritesView: View {
     @State private var folderEditorMode: FavoriteFolderEditorMode?
 
     var body: some View {
+        let context = loadContext
+        let isLoadingFolders = isLoading || context.isWaitingForAccount
         Group {
             if let errorMessage, folders.isEmpty {
                 ContentUnavailableView {
@@ -31,7 +39,7 @@ struct FavoritesView: View {
                 } actions: {
                     Button("重试") { Task { await load() } }
                 }
-            } else if !isLoading, folders.isEmpty {
+            } else if !isLoadingFolders, folders.isEmpty {
                 ContentUnavailableView {
                     Label("还没有收藏夹", systemImage: "star")
                 } description: {
@@ -82,17 +90,19 @@ struct FavoritesView: View {
             .appTextSize()
         }
         .overlay {
-            if isLoading, folders.isEmpty { LoadingTaskAnchor() }
+            if isLoadingFolders, folders.isEmpty { LoadingTaskAnchor() }
         }
-        .task(id: account.sessionID) {
-            if ownerSession != account.sessionID {
-                ownerSession = account.sessionID
+        .task(id: context) {
+            guard !Task.isCancelled, context == loadContext else { return }
+            if ownerSession != context.sessionID {
+                ownerSession = context.sessionID
                 loadID = UUID()
                 folders = []
                 folderPendingDeletion = nil
                 folderEditorMode = nil
                 folderRemovals = ListRemovalState<Int>()
                 isLoading = false
+                errorMessage = nil
             }
             await load()
         }
@@ -182,7 +192,13 @@ struct FavoritesView: View {
 
     private var animatesExit: Bool { !reduceMotion && animations.isEnabled(phase: .exit) }
 
-    private var canRefresh: Bool { !isLoading && !folderRemovals.hasPending }
+    private var loadContext: LoadContext {
+        let accountID = account.accountID
+        return LoadContext(sessionID: account.sessionID, accountID: accountID,
+                           isWaitingForAccount: accountID == nil && account.isRestoringSession)
+    }
+
+    private var canRefresh: Bool { !isLoading && !loadContext.isWaitingForAccount && !folderRemovals.hasPending }
 
     private func refreshFolders() async {
         guard canRefresh else { return }
@@ -210,7 +226,7 @@ struct FavoritesView: View {
     }
 
     private func load() async {
-        guard !folderRemovals.hasPending, !isLoading else { return }
+        guard canRefresh else { return }
         let requestID = UUID()
         loadID = requestID
         let sessionID = account.sessionID

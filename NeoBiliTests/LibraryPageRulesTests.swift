@@ -165,16 +165,18 @@ final class LibraryPageRulesTests: XCTestCase {
     }
 
     @MainActor
-    func testFavoritesListEndsWithCreateFolderButton() async throws {
+    func testFavoritesLoadAfterAccountRestorationAndEndWithCreateFolderButton() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
 
         let session = UUID()
+        let folderOwners = Mutex<[Int]>([])
         var services = ApplicationServices(session: .init(currentID: { session }, homeAccount: { .init(accountID: 42, hasAppCredential: false) }))
-        services.library.favoriteFoldersOperation = { _, _ in
-            [
+        services.library.favoriteFoldersOperation = { mid, _ in
+            folderOwners.withLock { $0.append(mid) }
+            return [
                 FavFolder(id: 1, title: "默认收藏夹", mediaCount: 12, attr: 0),
                 FavFolder(id: 2, title: "技术分享", mediaCount: 8, attr: 2),
                 FavFolder(id: 3, title: "私密清单", mediaCount: 3, attr: 3)
@@ -184,14 +186,18 @@ final class LibraryPageRulesTests: XCTestCase {
         let suite = "neobili.favorites.plain.\(UUID())"
         let accountDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { accountDefaults.removePersistentDomain(forName: suite) }
+        let credentials = PendingModelResult<AccountCredentialsSnapshot>()
         let client = AccountSessionClient(
-            credentials: { .init(hasCredentials: true, accountID: 42) },
+            credentials: { await credentials.value() },
             save: { _, _ in },
             clear: {},
             profile: { throw URLError(.notConnectedToInternet) }
         )
         let account = AccountStore(client: client, defaults: accountDefaults, likeStore: VideoLikeStore(), monitorNetwork: false)
-        await account.restoreSessionIfNeeded()
+        let restoringSessionID = account.sessionID
+        let restoration = Task { await account.restoreSessionIfNeeded() }
+        defer { credentials.resolve(.init(hasCredentials: false)) }
+        await waitForPendingRequest { credentials.isWaiting }
         let feedback = ActionFeedback()
 
         let host = UIHostingController(
@@ -204,10 +210,20 @@ final class LibraryPageRulesTests: XCTestCase {
         window.makeKeyAndVisible()
         try await TestWindowTransition.wait(for: host)
 
+        _ = try await waitForCollectionView(in: host.view) { view in
+            view.numberOfSections >= 1 && view.numberOfItems(inSection: 0) == 1
+        }
+        XCTAssertTrue(account.isRestoringSession)
+        XCTAssertTrue(folderOwners.withLock { $0.isEmpty })
+        credentials.resolve(.init(hasCredentials: true, accountID: 42))
+        await restoration.value
+        XCTAssertEqual(account.sessionID, restoringSessionID)
+
         let collectionView = try await waitForCollectionView(in: host.view) { view in
             view.numberOfSections >= 1 && view.numberOfItems(inSection: 0) == 4
         }
         collectionView.layoutIfNeeded()
+        XCTAssertEqual(folderOwners.withLock { $0 }, [42])
 
         let createRow = try XCTUnwrap(collectionView.cellForItem(at: IndexPath(item: 3, section: 0)))
         XCTAssertNotNil(accessibilityItem(in: createRow) {
