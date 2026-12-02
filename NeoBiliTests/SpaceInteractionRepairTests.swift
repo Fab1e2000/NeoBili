@@ -219,14 +219,88 @@ final class SpaceInteractionRepairTests: XCTestCase {
         let first = try XCTUnwrap(model.videos.first)
         let oldPage = Task { await model.loadMoreVideosIfNeeded(current: first) }
         try await waitUntil { await gate.count == 2 }
-        let refresh = Task { await model.reloadVideos() }
+        await gate.resolve(2, try page("BVFirst", total: 3))
         try await waitUntil { await gate.count == 3 }
-        await gate.resolve(3, try page("BVFresh", total: 1))
+        let refresh = Task { await model.reloadVideos() }
+        try await waitUntil { await gate.count == 4 }
+        await gate.resolve(4, try page("BVFresh", total: 1))
         await refresh.value
-        await gate.resolve(2, try page("BVOldPage", total: 2))
+        await gate.resolve(3, try page("BVOldPage", total: 3))
         await oldPage.value
         XCTAssertEqual(model.videos.map(\.bvid), ["BVFresh"])
         XCTAssertFalse(model.isLoadingMoreVideos)
+    }
+
+    func testVideosContinuePastDuplicatePageAndStopAtReportedEnd() async throws {
+        let requests = Mutex<[Int]>([])
+        var services = services()
+        services.community.spaceVideosOperation = { _, page in
+            requests.withLock { $0.append(page) }
+            return try Self.submissions(
+                page < 3 ? ["BVFirst"] : ["BVNext"],
+                number: page, size: 2, total: 6
+            )
+        }
+        let model = SpaceViewModel(mid: 42, services: services)
+        await model.reloadVideos()
+        let first = try XCTUnwrap(model.videos.first)
+
+        await model.loadMoreVideosIfNeeded(current: first)
+        XCTAssertEqual(model.videos.map(\.bvid), ["BVFirst", "BVNext"])
+        await model.loadReplacementPage()
+        XCTAssertEqual(requests.withLock { $0 }, [1, 2, 3])
+    }
+
+    func testVideosRetryAfterDuplicatePageInCommittedRefresh() async throws {
+        let requests = Mutex<[Int]>([])
+        var services = services()
+        services.community.spaceVideosOperation = { _, page in
+            let request = requests.withLock { pages in
+                pages.append(page)
+                return pages.count
+            }
+            switch (request, page) {
+            case (1, 1): return try Self.submissions(["BVFirst", "BVNext"], number: page, total: 8)
+            case (2, 1), (3, 2): return try Self.submissions(["BVFirst"], number: page, total: 3)
+            case (4, 3): throw URLError(.timedOut)
+            case (5, 3): return try Self.submissions(["BVNext"], number: page, total: 3)
+            default:
+                XCTFail("Unexpected submissions request \(request) for page \(page)")
+                throw URLError(.badServerResponse)
+            }
+        }
+        let model = SpaceViewModel(mid: 42, services: services)
+        await model.reloadVideos()
+        let staged = await model.stageVideosRefresh()
+        XCTAssertTrue(staged)
+        await model.loadReplacementPage()
+        XCTAssertEqual(model.videos.map(\.bvid), ["BVFirst", "BVNext"])
+        XCTAssertEqual(requests.withLock { $0 }, [1, 1])
+
+        model.commitVideosRefresh()
+        await model.loadReplacementPage()
+        XCTAssertEqual(model.videos.map(\.bvid), ["BVFirst"])
+        XCTAssertFalse(model.isLoadingMoreVideos)
+        await model.loadReplacementPage()
+        await model.loadReplacementPage()
+        XCTAssertEqual(model.videos.map(\.bvid), ["BVFirst", "BVNext"])
+        XCTAssertEqual(requests.withLock { $0 }, [1, 1, 2, 3, 3])
+    }
+
+    func testVideosStopWhenServerRepeatsAnEarlierPageNumber() async {
+        let requests = Mutex<[Int]>([])
+        var services = services()
+        services.community.spaceVideosOperation = { _, page in
+            requests.withLock { $0.append(page) }
+            return try Self.submissions(["BVFirst"], number: 1, total: 3)
+        }
+        let model = SpaceViewModel(mid: 42, services: services)
+        await model.reloadVideos()
+        await model.loadReplacementPage()
+        await model.loadReplacementPage()
+
+        XCTAssertEqual(model.videos.map(\.bvid), ["BVFirst"])
+        XCTAssertEqual(requests.withLock { $0 }, [1, 2])
     }
 
     func testFailedRefreshPreservesContentAndPaginationAndRetryRecovers() async throws {
@@ -347,6 +421,19 @@ final class SpaceInteractionRepairTests: XCTestCase {
         return ApplicationServices(session: .init(currentID: { sessionID }, homeAccount: {
             .init(accountID: 99, hasAppCredential: false)
         }))
+    }
+
+    private nonisolated static func submissions(
+        _ ids: [String], number: Int, size: Int? = nil, total: Int
+    ) throws -> SpaceVideoPage {
+        var page = ["pn": number, "count": total]
+        page["ps"] = size
+        let payload: [String: Any] = [
+            "list": ["vlist": ids.map { ["bvid": $0] }],
+            "page": page
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        return try JSONDecoder().decode(SpaceVideoPage.self, from: data)
     }
 
     private func context(loggedIn: Bool = true, accountID: Int = 99) -> SpaceViewModel.FollowContext {
