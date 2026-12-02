@@ -9,6 +9,9 @@ final class VideoDetailViewModel {
     private let sourceEntry: PlaybackEntry
     private let entryAid: Int
     @ObservationIgnored private var relatedIDs: Set<String> = []
+    @ObservationIgnored private let relatedFilter = FilteredVideosMemo<VideoSummary>()
+    @ObservationIgnored private var relatedMissingDuration = false
+    @ObservationIgnored private var relatedMissingDimension = false
     @ObservationIgnored private var seenRelatedCursors: Set<Data> = []
     private var relatedPagination: Data?
     private(set) var needsManualRelatedContinuation = false
@@ -36,6 +39,9 @@ final class VideoDetailViewModel {
     private(set) var isLoadingRelated = false
     private(set) var relatedErrorMessage: String?
     var isWaitingForFirstRelated: Bool { !relatedLoaded && relatedErrorMessage == nil }
+#if NEOBILI_REGRESSION
+    var relatedFilterRecomputationCount: Int { relatedFilter.recomputationCount }
+#endif
 
     /// 稿件标签。加载失败只是少一行 chip，不影响页面其它部分。
     private(set) var tags: [VideoTag] = []
@@ -134,6 +140,21 @@ final class VideoDetailViewModel {
 
     func loadRelated() async { await fetchRelatedPage(loadMore: false) }
 
+    func filteredRelated(hidesPortraitVideos: Bool, filtering: VideoFilterDependencies)
+        -> (videos: [VideoSummary], hasPendingMetadata: Bool) {
+        let videos = related
+        let filtersByDuration = filtering.duration.minimumSeconds > 0
+        guard hidesPortraitVideos || filtersByDuration else { return (videos, false) }
+        // Metadata lookups can expire without publishing a new revision.
+        // Memoize only projections that the summaries can resolve themselves.
+        if (filtersByDuration && relatedMissingDuration) || (hidesPortraitVideos && relatedMissingDimension) {
+            let visible = videos.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: filtering)
+            return (visible, visible.isEmpty && videos.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering))
+        }
+        return (relatedFilter.videos(videos, revision: videos.count, hidesPortraitVideos: hidesPortraitVideos,
+                                    filtering: filtering), false)
+    }
+
     func loadMoreRelated(hasVisibleRows: @MainActor ([VideoSummary]) async -> Bool = { !$0.isEmpty }) async {
         guard relatedErrorMessage == nil, !needsManualRelatedContinuation else { return }
         await fetchRelatedPage(loadMore: true, hasVisibleRows: hasVisibleRows)
@@ -159,7 +180,11 @@ final class VideoDetailViewModel {
                     expectedSessionID: appAccountSessionID, pagination: relatedPagination) }
                 guard acceptsLoadResult else { return }
                 let unique = page.videos.filter { relatedIDs.insert($0.bvid).inserted }
-                if !unique.isEmpty { related.append(contentsOf: unique) }
+                if !unique.isEmpty {
+                    relatedMissingDuration = relatedMissingDuration || unique.contains { !$0.skipsVideoFilters && $0.duration <= 0 }
+                    relatedMissingDimension = relatedMissingDimension || unique.contains { !$0.skipsVideoFilters && $0.dimension?.isValid != true }
+                    related.append(contentsOf: unique)
+                }
                 relatedLoaded = true
                 relatedPagination = page.pagination
                 canLoadMoreRelated = page.canLoadMore && page.pagination.map { seenRelatedCursors.insert($0).inserted } == true

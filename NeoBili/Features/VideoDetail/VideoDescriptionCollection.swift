@@ -539,12 +539,11 @@ struct VideoDescriptionContent: View {
 
     var body: some View {
         let all = viewModel?.related ?? []
-        let filtersEnabled = hidesPortraitVideos || filtering.duration.minimumSeconds > 0
-        let videos = filtersEnabled ? all.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: filtering) : all
+        let filtered = viewModel?.filteredRelated(hidesPortraitVideos: hidesPortraitVideos, filtering: filtering)
+        let videos = filtered?.videos ?? []
         let relatedError = viewModel?.relatedErrorMessage
         let showsSkeleton = all.isEmpty && viewModel?.isWaitingForFirstRelated == true
-        let pendingDimensions = filtersEnabled && videos.isEmpty && all.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering)
-        let loading = viewModel?.isLoadingRelated == true || pendingDimensions
+        let loading = viewModel?.isLoadingRelated == true || filtered?.hasPendingMetadata == true
         let manualContinuation = viewModel?.needsManualRelatedContinuation == true
         let loadsEmptyPage = showsRelated && videos.isEmpty && !loading && !manualContinuation
             && relatedError == nil && viewModel?.canLoadMoreRelated == true

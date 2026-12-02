@@ -93,6 +93,47 @@ final class RelatedCollectionTests: XCTestCase {
                      stat: VideoStat(view: id, danmaku: 0, like: 0, favorite: 0, coin: 0, share: 0, reply: 0))
     }
 
+    #if NEOBILI_REGRESSION
+    func testRelatedFilteringReusesCompleteSummariesAndExpiresLookedUpDurations() async throws {
+        let suite = "related-filter.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var now = Date(timeIntervalSince1970: 1000)
+        let filtering = VideoFilterDependencies(duration: .init(defaults: defaults),
+            metadata: PortraitVideoStore(defaults: defaults, now: { now }, metadataLoader: { _ in
+                .init(dimension: nil, durationSeconds: 180)
+            }))
+        filtering.duration.minimumMinutes = 2
+        let short = video(1), long = video(2, duration: 180)
+        let secondLong = video(3, duration: 240), unknown = video(4, duration: 0)
+        let model = VideoDetailViewModel(bvid: "BVFixture", relatedPageLoader: { cursor in
+            switch cursor?.first {
+            case 1: AppRelatedPage(videos: [secondLong], pagination: Data([2]), canLoadMore: true, hasRelatedModule: true)
+            case 2: AppRelatedPage(videos: [unknown], canLoadMore: false, hasRelatedModule: true)
+            default: AppRelatedPage(videos: [short, long], pagination: Data([1]), canLoadMore: true, hasRelatedModule: true)
+            }
+        })
+
+        await model.loadRelated()
+        for _ in 0..<10 {
+            XCTAssertEqual(model.filteredRelated(hidesPortraitVideos: false, filtering: filtering).videos, [long])
+        }
+        XCTAssertEqual(model.relatedFilterRecomputationCount, 1)
+
+        await model.loadMoreRelated()
+        XCTAssertEqual(model.filteredRelated(hidesPortraitVideos: false, filtering: filtering).videos, [long, secondLong])
+        XCTAssertEqual(model.relatedFilterRecomputationCount, 2)
+
+        await model.loadMoreRelated()
+        await filtering.metadata.resolve([unknown.bvid], requiringDuration: true)
+        XCTAssertEqual(model.filteredRelated(hidesPortraitVideos: false, filtering: filtering).videos, [long, secondLong, unknown])
+        let revision = filtering.metadata.metadataRevision
+        now = now.addingTimeInterval(301)
+        XCTAssertEqual(filtering.metadata.metadataRevision, revision)
+        XCTAssertEqual(model.filteredRelated(hidesPortraitVideos: false, filtering: filtering).videos, [long, secondLong])
+    }
+    #endif
+
     func testFilteredFirstRelatedPageAdvancesWithoutAnyVisibleVideoCell() async throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
         let filtering = VideoFilterDependencies(duration: .init(defaults: defaults),
