@@ -197,6 +197,48 @@ final class OfflineCacheTests: XCTestCase {
         XCTAssertEqual(snapshot.completed, [entry])
     }
 
+    func testRestartReclaimsRetiredGenerationAndKeepsCurrentMediaPlayable() async throws {
+        struct SavedManifest: Codable {
+            let completed: [String: OfflineCacheEntry]
+            let pending: [String: OfflineCacheEntry]
+            let retired: [UUID]
+        }
+        let root = try directory()
+        let retired = UUID()
+        var entry = OfflineCacheEntry(video: video(), quality: 80, accountID: nil)
+        var resource = try XCTUnwrap(resources(subtitle: false).resources.first)
+        resource.isComplete = true
+        entry.state = .completed
+        entry.resources = [resource]
+
+        let retiredDirectory = root.appendingPathComponent(retired.uuidString, isDirectory: true)
+        let currentDirectory = root.appendingPathComponent(entry.generation.uuidString, isDirectory: true)
+        let media = Data("\0\0\0\u{18}ftypisom-current".utf8)
+        try FileManager.default.createDirectory(at: retiredDirectory, withIntermediateDirectories: false)
+        try Data("retired media".utf8).write(to: retiredDirectory.appendingPathComponent(resource.filename))
+        try FileManager.default.createDirectory(at: currentDirectory, withIntermediateDirectories: false)
+        let currentFile = currentDirectory.appendingPathComponent(resource.filename)
+        try media.write(to: currentFile)
+
+        // A replacement can be durable while the old generation still has a playback lease.
+        let manifest = SavedManifest(completed: [entry.id: entry], pending: [:], retired: [retired])
+        let manifestFile = root.appendingPathComponent("manifest.json")
+        try JSONEncoder().encode(manifest).write(to: manifestFile)
+
+        let repo = OfflineCacheRepository(directory: root, transport: CacheTestTransport(),
+            prepare: { _ in XCTFail("The saved media should be playable offline"); throw OfflineCacheError.unconfigured },
+            accountID: { nil })
+        await repo.start()
+        let descriptor = try await repo.service.playback(entry.id)
+        XCTAssertEqual(descriptor.videoURLs, [currentFile])
+        XCTAssertEqual(try Data(contentsOf: currentFile), media)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: retiredDirectory.path))
+        let saved = try JSONDecoder().decode(SavedManifest.self, from: Data(contentsOf: manifestFile))
+        XCTAssertEqual(saved.completed, [entry.id: entry])
+        XCTAssertTrue(saved.retired.isEmpty)
+        await repo.service.releasePlayback(descriptor.leaseID)
+    }
+
     func testSubtitleFailureStaysPendingAndOtherVideoCompletes() async throws {
         let root = try directory(), transfer = CacheTestTransport(), plan = resources()
         let repo = OfflineCacheRepository(directory: root, transport: transfer, prepare: { _ in plan }, accountID: { nil })
