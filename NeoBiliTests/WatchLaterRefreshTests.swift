@@ -72,37 +72,58 @@ final class WatchLaterRefreshTests: XCTestCase {
         XCTAssertEqual(model.items.map(\.id), [2, 3], "a snapshot taken before the removal must not bring the item back")
     }
 
-    func testControllerCommitsOnlyAfterSuccessfulFetchAndAlwaysRestoresOpacity() async throws {
+    func testControllerCommitsOnlyAfterSuccessfulFetchAndAlwaysRestoresOpacity() async {
         let controller = ListRefreshController()
-        var events: [String] = []
-        controller.start(hasContent: true, animatesExit: false, source: .watchLater,
-                         fetch: { events.append("fetch"); return true },
-                         commit: { events.append("commit") }, discard: { events.append("discard") })
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(events, ["fetch", "commit", "discard"])
-        XCTAssertFalse(controller.isRefreshing)
-        XCTAssertEqual(controller.contentOpacity, 1)
+        defer { controller.reset() }
 
-        events = []
-        controller.start(hasContent: true, animatesExit: false, source: .watchLater,
-                         fetch: { events.append("fetch"); return false },
-                         commit: { events.append("commit") }, discard: { events.append("discard") })
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(events, ["fetch", "discard"], "a failed request restores the old content without committing")
-        XCTAssertFalse(controller.isRefreshing)
+        for succeeds in [true, false] {
+            var events: [String] = []
+            let finished = expectation(description: "refresh finished after fetch returned \(succeeds)")
+            controller.start(
+                hasContent: true, animatesExit: false, source: .watchLater,
+                fetch: {
+                    events.append("fetch")
+                    return succeeds
+                },
+                commit: { events.append("commit") },
+                discard: {
+                    events.append("discard")
+                    finished.fulfill()
+                }
+            )
+            await fulfillment(of: [finished], timeout: 2)
+            XCTAssertEqual(events, succeeds ? ["fetch", "commit", "discard"] : ["fetch", "discard"])
+            XCTAssertFalse(controller.isRefreshing)
+            XCTAssertEqual(controller.contentOpacity, 1)
+        }
     }
 
-    func testControllerResetCancelsInFlightRefresh() async throws {
+    func testControllerResetCancelsInFlightRefresh() async {
         let controller = ListRefreshController()
-        var committed = false
-        controller.start(hasContent: true, animatesExit: false, source: .watchLater,
-                         fetch: { try? await Task.sleep(for: .milliseconds(300)); return true },
-                         commit: { committed = true }, discard: {})
-        try await Task.sleep(for: .milliseconds(50))
+        let response = AsyncStream<Bool>.makeStream()
+        defer {
+            controller.reset()
+            response.continuation.finish()
+        }
+        let started = expectation(description: "refresh request started")
+        let cancelled = expectation(description: "refresh request observed cancellation")
+        controller.start(
+            hasContent: true, animatesExit: false, source: .watchLater,
+            fetch: {
+                var iterator = response.stream.makeAsyncIterator()
+                started.fulfill()
+                _ = await iterator.next()
+                XCTAssertTrue(Task.isCancelled)
+                cancelled.fulfill()
+                return true
+            },
+            commit: { XCTFail("A reset refresh must not commit") },
+            discard: {}
+        )
+        await fulfillment(of: [started], timeout: 2)
         XCTAssertTrue(controller.isRefreshing)
         controller.reset()
-        try await Task.sleep(for: .milliseconds(450))
-        XCTAssertFalse(committed)
+        await fulfillment(of: [cancelled], timeout: 2)
         XCTAssertFalse(controller.isRefreshing)
     }
 }

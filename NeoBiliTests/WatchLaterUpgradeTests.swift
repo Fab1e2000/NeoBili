@@ -84,6 +84,44 @@ final class WatchLaterUpgradeTests: XCTestCase {
         XCTAssertEqual(model.items.map(\.id), [2]); XCTAssertFalse(model.isRemoving)
     }
 
+    func testAccountChangeRejectsAnInFlightPageFromThePreviousAccount() async throws {
+        let oldSession = UUID(), newSession = UUID()
+        let oldItem = try item(1), newItem = try item(2), staleItem = try item(3)
+        let session = Mutex(oldSession)
+        let oldPage = AsyncStream<WatchLaterListPage>.makeStream()
+        defer { oldPage.continuation.finish() }
+        let oldPageStarted = expectation(description: "previous account pagination started")
+        let model = WatchLaterModel(client: .init(load: { key, split, owner in
+            if owner == newSession {
+                XCTAssertEqual(key, "")
+                XCTAssertEqual(split, "")
+                return .init(items: [newItem])
+            }
+            if key.isEmpty { return .init(items: [oldItem], nextKey: "old-next", splitKey: "old-split", hasMore: true) }
+            XCTAssertEqual(key, "old-next")
+            XCTAssertEqual(split, "old-split")
+            oldPageStarted.fulfill()
+            for await page in oldPage.stream { return page }
+            throw CancellationError()
+        }, remove: { _, _ in XCTFail("Loading must not write") }, session: { session.withLock { $0 } }))
+
+        await model.loadInitial()
+        XCTAssertEqual(model.items.map(\.id), [1])
+        let pending = Task { await model.load() }
+        await fulfillment(of: [oldPageStarted], timeout: 2)
+
+        session.withLock { $0 = newSession }
+        await model.loadInitial()
+        XCTAssertEqual(model.items.map(\.id), [2])
+
+        oldPage.continuation.yield(.init(items: [staleItem], nextKey: "stale-next", hasMore: true))
+        oldPage.continuation.finish()
+        await pending.value
+        XCTAssertEqual(model.items.map(\.id), [2])
+        XCTAssertFalse(model.hasMore)
+        XCTAssertFalse(model.isLoading)
+    }
+
     func testSelectionLayoutInPageAndTabAcrossAppearanceAndTextSize() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow; let window = UIWindow(windowScene: scene)

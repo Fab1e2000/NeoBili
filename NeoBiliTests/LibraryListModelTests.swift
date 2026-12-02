@@ -13,9 +13,31 @@ final class LibraryListModelTests: XCTestCase {
         return ApplicationServices(session: .init(currentID: { session }, homeAccount: { .init(accountID: nil, hasAppCredential: false) }))
     }
 
-    private func favorites(_ ids: [Int]) throws -> FavResourceList {
-        let rows = ids.map { ["id": $0, "type": 2, "title": "测试"] as [String: Any] }
+    private func favorites(_ ids: [Int], type: Int = 2) throws -> FavResourceList {
+        let rows = ids.map { ["id": $0, "type": type, "title": "测试"] as [String: Any] }
         return try JSONDecoder().decode(FavResourceList.self, from: JSONSerialization.data(withJSONObject: ["medias": rows]))
+    }
+
+    func testFavoritesCanContinueAfterAFullPageWithoutVideos() async throws {
+        let model = FavoriteFolderListModel()
+        let first = try favorites(Array(1...20), type: 12)
+        let second = try favorites([21])
+        let requests = Mutex<[[Int]]>([])
+        var services = services()
+        services.library.favoriteVideosOperation = { folderID, page in
+            requests.withLock { $0.append([folderID, page]) }
+            return page == 1 ? first : second
+        }
+
+        await model.reload(services: services, folder: folder)
+        XCTAssertTrue(model.videos.isEmpty)
+        XCTAssertTrue(model.hasMore)
+
+        await model.loadNextPage(services: services, folder: folder, refreshing: false)
+        XCTAssertEqual(model.videos.map(\.id), [21])
+        XCTAssertFalse(model.hasMore)
+        await model.loadNextPage(services: services, folder: folder, refreshing: false)
+        XCTAssertEqual(requests.withLock { $0 }, [[folder.id, 1], [folder.id, 2]])
     }
 
     func testFavoritesRefreshSupersedesPaginationAndPrunesSelection() async throws {
@@ -65,6 +87,42 @@ final class LibraryListModelTests: XCTestCase {
         await favorites.loadNextPage(services: services, folder: folder, refreshing: false)
         XCTAssertEqual(history.errorMessage, timeout.loadFailureDescription)
         XCTAssertEqual(favorites.errorMessage, timeout.loadFailureDescription)
+    }
+
+    func testHistoryCanContinueAfterAFilteredPageUsingBothCursorFields() async throws {
+        let model = HistoryListModel()
+        let first = try JSONDecoder().decode(HistoryCursorPage.self, from: Data(#"""
+        {"cursor":{"max":7,"max_view_at":42},"list":[
+        {"title":"直播","history":{"business":"live","oid":1}}]}
+        """#.utf8))
+        let second = try JSONDecoder().decode(HistoryCursorPage.self, from: Data(#"""
+        {"cursor":{"max":7,"view_at":41},"list":[
+        {"title":"A","history":{"business":"archive","oid":2,"bvid":"BV2"}}]}
+        """#.utf8))
+        let last = try historyPage(3)
+        let requests = Mutex<[[Int]]>([])
+        var services = services()
+        services.library.historyPageOperation = { max, viewAt in
+            requests.withLock { $0.append([max, viewAt]) }
+            switch (max, viewAt) {
+            case (0, 0): return first
+            case (7, 42): return second
+            default: return last
+            }
+        }
+
+        await model.reload(services: services)
+        XCTAssertTrue(model.items.isEmpty)
+        XCTAssertTrue(model.hasMore)
+
+        await model.loadNextPage(services: services, refreshing: false)
+        XCTAssertEqual(model.items.map(\.id), ["archive-2"])
+        XCTAssertTrue(model.hasMore)
+
+        await model.loadNextPage(services: services, refreshing: false)
+        XCTAssertEqual(model.items.map(\.id), ["archive-2", "archive-3"])
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(requests.withLock { $0 }, [[0, 0], [7, 42], [7, 41]])
     }
 
     func testHistoryRemovalDiscardsLatePageAndRestoresOriginalOrderOnFailure() async throws {
