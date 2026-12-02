@@ -215,7 +215,8 @@ final class SpaceInteractionRepairTests: XCTestCase {
         try await waitUntil { await gate.count == 1 }
         await gate.resolve(1, try page("BVFirst", total: 2))
         await initial.value
-        let oldPage = Task { await model.loadReplacementPage() }
+        let first = try XCTUnwrap(model.videos.first)
+        let oldPage = Task { await model.loadMoreVideosIfNeeded(current: first) }
         try await waitUntil { await gate.count == 2 }
         let refresh = Task { await model.reloadVideos() }
         try await waitUntil { await gate.count == 3 }

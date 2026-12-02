@@ -187,7 +187,12 @@ final class SpaceCollectionsTests: XCTestCase {
         }
         let model = SpaceCollectionDetailModel(collection: collection, hostMID: 42, services: services, filtering: filtering)
         await model.loadIfNeeded()
-        for _ in 0..<8 { await model.loadReplacementPage() }
+        let hidden = try XCTUnwrap(model.archives.first { $0.bvid == "BVshort" })
+        await model.loadMoreIfNeeded(current: hidden, hidingKnownPortraitVideos: true)
+        XCTAssertEqual(model.archives.count, 2)
+        let visible = try XCTUnwrap(model.archives.first { $0.bvid == "BV1" })
+        await model.loadMoreIfNeeded(current: visible, hidingKnownPortraitVideos: true)
+        for _ in 0..<7 { await model.loadReplacementPage() }
 
         XCTAssertEqual(model.archives.count, 10)
         XCTAssertEqual(model.archives.hidingKnownPortraitVideos(true, filtering: filtering).map(\.bvid), ["BV1"])

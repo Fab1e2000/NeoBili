@@ -185,10 +185,9 @@ final class SpaceViewModel {
         current video: SpaceVideo,
         hidingKnownPortraitVideos hidesPortraitVideos: Bool = false
     ) async {
-        let visibleVideos = videos.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: filtering)
         guard hasMoreVideos, !isLoadingVideos, !isLoadingMoreVideos,
-              let index = visibleVideos.firstIndex(of: video),
-              index >= visibleVideos.count - 5
+              videos.containsInVisibleVideoSuffix(5, hidingPortrait: hidesPortraitVideos, filtering: filtering,
+                                                   where: { $0 == video })
         else { return }
 
         await loadReplacementPage()

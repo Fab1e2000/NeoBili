@@ -30,6 +30,32 @@ final class PortraitVideoFilterTests: XCTestCase {
         )
     }
 
+    func testVisibleVideoSuffixStopsAfterFiveEligibleItemsWithoutScanningTheList() {
+        let filtering = fixture()
+        filtering.duration.minimumMinutes = 1
+        var inspected = 0
+        let videos = (0..<100).map { id in
+            let dimension: VideoDimension? = switch id {
+            case 95: .init(width: 720, height: 1280)
+            case 99: nil
+            default: .init(width: 1280, height: 720)
+            }
+            return SuffixVideo(id: id, dimension: dimension, videoDurationSeconds: id == 93 ? 30 : 120,
+                               recordInspection: { inspected += 1 })
+        }
+        let visibleTail = videos.hidingKnownPortraitVideos(true, filtering: filtering).suffix(5).map(\.id)
+        XCTAssertEqual(visibleTail, [92, 94, 96, 97, 98])
+        XCTAssertEqual(inspected, 100)
+
+        for id in [91, 92, 93, 95, 99] {
+            inspected = 0
+            let found = videos.containsInVisibleVideoSuffix(5, hidingPortrait: true, filtering: filtering,
+                                                            where: { $0.id == id })
+            XCTAssertEqual(found, visibleTail.contains(id))
+            XCTAssertEqual(inspected, 8)
+        }
+    }
+
     func testDimensionDecodesNumbersAndNumericStrings() throws {
         let data = Data(#"{"width":"1080","height":1920,"rotate":"0"}"#.utf8)
         let dimension = try JSONDecoder().decode(VideoDimension.self, from: data)
@@ -86,5 +112,18 @@ final class PortraitVideoFilterTests: XCTestCase {
             stat: VideoStat(view: 0, danmaku: 0, like: 0, favorite: 0, coin: 0, share: 0, reply: 0),
             dimension: dimension
         )
+    }
+}
+
+private struct SuffixVideo: VideoDimensionProviding {
+    let id: Int
+    let dimension: VideoDimension?
+    let videoDurationSeconds: Int?
+    let recordInspection: () -> Void
+
+    var dimensionLookupBVID: String? { nil }
+    var skipsVideoFilters: Bool {
+        recordInspection()
+        return false
     }
 }

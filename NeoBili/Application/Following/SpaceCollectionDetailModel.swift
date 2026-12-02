@@ -50,9 +50,9 @@ final class SpaceCollectionDetailModel {
     func discardRefresh() { list.discardRefresh() }
 
     func loadMoreIfNeeded(current: SpaceCollectionArchive, hidingKnownPortraitVideos enabled: Bool) async {
-        guard list.paginationError == nil else { return }
-        let visible = archives.hidingKnownPortraitVideos(enabled, filtering: filtering)
-        guard visible.suffix(5).contains(where: { $0.id == current.id }) else { return }
+        guard list.canLoadMore, list.paginationError == nil,
+              archives.containsInVisibleVideoSuffix(5, hidingPortrait: enabled, filtering: filtering,
+                                                    where: { $0.id == current.id }) else { return }
         await loadReplacementPage()
     }
 

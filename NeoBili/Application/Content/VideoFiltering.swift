@@ -23,6 +23,24 @@ extension Sequence where Element: VideoDimensionProviding {
     }
 }
 
+extension BidirectionalCollection where Element: VideoDimensionProviding {
+    /// A row's pagination check only needs the last few videos that pass the filters.
+    @MainActor
+    func containsInVisibleVideoSuffix(
+        _ count: Int, hidingPortrait: Bool, filtering: VideoFilterDependencies,
+        where matches: (Element) -> Bool
+    ) -> Bool {
+        guard count > 0 else { return false }
+        var remaining = count
+        for video in reversed() where video.canDisplayVideo(hidingPortrait: hidingPortrait, filtering: filtering) {
+            if matches(video) { return true }
+            remaining -= 1
+            if remaining == 0 { break }
+        }
+        return false
+    }
+}
+
 extension VideoDimensionProviding {
 
     /// 列表值优先，缓存补齐；任何一个已知过滤条件成立，就不再查询其它字段。
