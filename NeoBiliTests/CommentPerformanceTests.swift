@@ -199,7 +199,12 @@ final class CommentPerformanceTests: XCTestCase {
          "replies":[{"rpid":87,"ctime":1,"like":0,"rcount":0,"member":{"uname":"回复","avatar":""},
           "content":{"message":"[doge]","emote":{"[doge]":{"url":"https://example.invalid/visibility.png","meta":{"size":1}}}}}]}
         """.utf8))
-        let row = CommentsViewModel(aid: 1).rowModel(for: comment)
+        let session = UUID()
+        var services = ApplicationServices(session: .init(
+            currentID: { session }, homeAccount: { .init(accountID: 42, hasAppCredential: false) }))
+        services.comment.likeCommentOperation = { _, _, _, _ in }
+        let model = CommentsViewModel(oid: 1, type: 1, services: services)
+        let row = model.rowModel(for: comment)
         let environment = CommentGeometryEnvironment(width: 390, size: .large, scale: 3, bold: false,
             scheme: .light, theme: .pink, includesTimes: false, allowsReply: true)
         let layout = CommentRowGeometry.prepared(row, environment: environment)
@@ -233,8 +238,17 @@ final class CommentPerformanceTests: XCTestCase {
         XCTAssertNil(cell.scheduledEmoteLoad, "A warm cell does not need to schedule a preload")
         XCTAssertEqual(textViews.map(\.renderedEmotes), [[bodyEmote], [previewEmote]])
 
-        cell.endDisplaying()
         notifications.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        XCTAssertTrue(store.needsRender(for: bodyEmote.url, sizes: [bodyEmote.size, previewEmote.size]))
+        await model.toggleLike(comment, isLoggedIn: true)
+        let likedRow = model.rowModel(for: comment)
+        XCTAssertTrue(likedRow.isLiked)
+        let likedLayout = CommentRowGeometry.prepared(likedRow, environment: environment, reusing: layout)
+        cell.configure(row: likedRow, layout: likedLayout, actions: actions, store: store, pipeline: .live)
+        XCTAssertEqual(textViews.map(\.renderedEmotes), [[bodyEmote], [previewEmote]])
+        XCTAssertNil(cell.scheduledEmoteLoad, "A like update should keep the displayed emotes without reloading them")
+
+        cell.endDisplaying()
         cell.willDisplay(pipeline: .live)
         XCTAssertEqual(textViews.map(\.renderedEmotes), [[bodyEmote], [previewEmote]])
         await (try XCTUnwrap(cell.scheduledEmoteLoad)).value

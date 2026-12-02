@@ -71,12 +71,14 @@ final class NativeCommentCell: UICollectionViewCell {
         commentID = nil
     }
 
-    private func clearContent() {
+    private func clearContent(keepingTextImages: Bool = false) {
         untrackMarkers()
         activeMarkers = 0
         for view in contentView.subviews { view.isHidden = true }
-        message.reset()
-        for preview in previews { preview.reset() }
+        if !keepingTextImages {
+            message.reset()
+            for preview in previews { preview.reset() }
+        }
         accessibilityElements = []
     }
 
@@ -85,9 +87,10 @@ final class NativeCommentCell: UICollectionViewCell {
         let resources = layout.resources
         let retainsImages = imageCache === pipeline.cache && self.resources?.images == resources.images
             && commentID == row.comment.id
-        let retainsLoads = retainsImages && emoteStore === store && self.resources?.emotes == resources.emotes
+        let retainsTextImages = emoteStore === store && commentID == row.comment.id
+        let retainsLoads = retainsImages && retainsTextImages && self.resources?.emotes == resources.emotes
         if !retainsLoads { stopLoading() }
-        clearContent()
+        clearContent(keepingTextImages: retainsTextImages)
         imageCache = pipeline.cache
         self.resources = resources
         commentID = row.comment.id
@@ -176,6 +179,7 @@ final class NativeCommentCell: UICollectionViewCell {
             allReplies.apply(layout.allReplies, color: .label, action: { actions.thread(comment) })
             elements.append(allReplies)
         }
+        for preview in previews.dropFirst(layout.previews.count) { preview.reset() }
         accessibilityElements = elements.filter { !$0.isHidden }
         if !retainsImages { avatar.imageView.image = nil }
         for button in pictureViews.dropFirst(layout.pictures.count) { button.imageView.image = nil }
@@ -449,14 +453,19 @@ class NativeCommentTextView: UIView {
                    scale: CGFloat, commands: @escaping () -> [CommentMenuCommand], open: @escaping (URL) -> Void) {
         frame = item.frame
         backgroundColor = surface
+        if text !== item.text, !images.isEmpty {
+            images = images.filter { item.text.emoteFramesByURL[$0.key.url]?[$0.key] != nil }
+        }
         text = item.text
         self.theme = theme
         self.commands = commands
         self.open = open
-        images.removeAll(keepingCapacity: true)
         for (url, variants) in item.text.emoteFramesByURL {
             for emote in variants.keys {
-                images[emote] = store.image(for: url, height: emote.size.height, scale: emote.size.scale, observesChanges: false)
+                // A visible paragraph can still use its bitmap after cache eviction.
+                if let image = store.image(for: url, height: emote.size.height, scale: emote.size.scale, observesChanges: false) {
+                    images[emote] = image
+                }
             }
         }
         contentScaleFactor = scale
