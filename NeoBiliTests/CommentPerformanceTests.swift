@@ -122,6 +122,42 @@ final class CommentPerformanceTests: XCTestCase {
             store: store, pipeline: pipeline, geometry: geometry))
     }
 
+    func testNativeCellShowsImagesCachedAfterConfigurationOnFirstDisplay() throws {
+        let comment = try JSONDecoder().decode(Comment.self, from: Data("""
+        {"rpid":88,"ctime":1,"like":0,"rcount":0,
+         "member":{"mid":2,"uname":"测试","avatar":"https://example.invalid/avatar.jpg"},
+         "content":{"message":"测试配图",
+                    "pictures":[{"img_src":"https://example.invalid/picture.jpg","img_width":320,"img_height":180}]}}
+        """.utf8))
+        let row = CommentsViewModel(aid: 1).rowModel(for: comment)
+        let environment = CommentGeometryEnvironment(width: 390, size: .large, scale: 3, bold: false,
+            scheme: .light, theme: .pink, includesTimes: false, allowsReply: true)
+        let layout = CommentRowGeometry.prepared(row, environment: environment)
+        let avatar = try XCTUnwrap(layout.resources.images.first { $0.slot == .avatar })
+        let picture = try XCTUnwrap(layout.resources.images.first { $0.slot == .picture(0) })
+        let pipeline = BiliImagePipeline(cache: BiliImageCache(notifications: NotificationCenter())) { _ in
+            XCTFail("The visible cell should use the prefetched images")
+            throw URLError(.notConnectedToInternet)
+        }
+        let bitmap = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+            UIColor.systemPink.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let cell = NativeCommentCell()
+        let actions = NativeCommentActions(author: { _ in }, link: { _ in }, like: { _ in }, reply: { _ in },
+            expand: { _ in }, thread: { _ in }, picture: { _ in }, menu: nil)
+        cell.configure(row: row, layout: layout, actions: actions, store: emoteStore, pipeline: pipeline)
+        defer { cell.endDisplaying() }
+        let views = cell.contentView.subviews.flatMap(\.subviews).compactMap { $0 as? UIImageView }
+        XCTAssertFalse(views.contains { $0.image === bitmap })
+
+        pipeline.cache.insert(bitmap, for: avatar.url)
+        pipeline.cache.insert(bitmap, for: picture.url, pixelSize: picture.pixels)
+        cell.willDisplay(pipeline: pipeline)
+
+        XCTAssertEqual(views.filter { $0.image === bitmap }.count, 2)
+    }
+
     func testRepeatedDisplayDoesNotOrphanNativeEmoteLoad() async throws {
         let started = expectation(description: "visible cell starts the emote request")
         let cancelled = expectation(description: "leaving the screen cancels the original request")

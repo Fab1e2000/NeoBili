@@ -231,6 +231,8 @@ final class NativeCommentCell: UICollectionViewCell {
         guard !displayed else { return }
         displayed = true
         for marker in markers.prefix(activeMarkers) { marker.registry?.track(marker) }
+        // A prepared cell may have been configured before prefetch finished.
+        showCachedImages(pipeline: pipeline, onlyMissing: true)
         startLoading(pipeline: pipeline)
     }
 
@@ -259,10 +261,12 @@ final class NativeCommentCell: UICollectionViewCell {
         }
     }
 
-    private func showCachedImages(pipeline: BiliImagePipeline) {
+    private func showCachedImages(pipeline: BiliImagePipeline, onlyMissing: Bool = false) {
         for image in resources?.images ?? [] {
+            let view = imageView(for: image.slot)
+            if onlyMissing, view.image != nil { continue }
             if let bitmap = BiliImageMemoryCache.image(for: image.url, pixelSize: image.pixels, pipeline: pipeline) {
-                imageView(for: image.slot).image = bitmap
+                view.image = bitmap
             }
         }
     }
