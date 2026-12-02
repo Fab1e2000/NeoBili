@@ -566,6 +566,60 @@ final class LiveDanmakuLifecycleTests: XCTestCase {
         model.stop()
     }
 
+    func testReplacementConnectionRejectsFramesDecodedForOldConnection() async throws {
+        let connection = TestNetworking.stream()
+        defer { connection.stop() }
+        connection.start(roomID: 1) { _ in }
+
+        let decodingStarted = expectation(description: "Old frame is waiting for decoding")
+        var pendingDecode: CheckedContinuation<Void, Never>?
+        let oldFrame = Task {
+            await connection.decodeAndApply {
+                await withCheckedContinuation {
+                    pendingDecode = $0
+                    decodingStarted.fulfill()
+                }
+                return [.authenticated, .event(.popularity(11))]
+            }
+        }
+        await fulfillment(of: [decodingStarted], timeout: 2)
+        let resume = try XCTUnwrap(pendingDecode)
+
+        var authenticated = false
+        var popularity: [Int] = []
+        connection.start(roomID: 2) { event in
+            if case .connection(.connected) = event { authenticated = true }
+            if case let .popularity(value) = event { popularity.append(value) }
+        }
+        resume.resume()
+        await oldFrame.value
+
+        XCTAssertFalse(authenticated)
+        XCTAssertTrue(popularity.isEmpty)
+        await connection.decodeAndApply {
+            [.authenticated, .event(.popularity(22)), .event(.popularity(23))]
+        }
+        XCTAssertTrue(authenticated)
+        XCTAssertEqual(popularity, [22, 23])
+    }
+
+    func testReplacementDuringDeliveryRejectsRemainingFramesInBatch() async {
+        let connection = TestNetworking.stream()
+        defer { connection.stop() }
+        var delivered: [Int] = []
+        connection.start(roomID: 1) { event in
+            guard case .popularity(11) = event else { return }
+            delivered.append(11)
+            connection.start(roomID: 2) { event in
+                if case let .popularity(value) = event { delivered.append(value) }
+            }
+        }
+        await connection.decodeAndApply { [.event(.popularity(11)), .event(.popularity(12))] }
+        await connection.decodeAndApply { [.event(.popularity(22))] }
+
+        XCTAssertEqual(delivered, [11, 22])
+    }
+
     func testNewRoomHistoryDoesNotWaitForOldRoomAndRejectsOldResponse() async throws {
         let gate = LiveSuperChatGate()
         let model = LiveDanmakuModel(superChatLoader: { room in await gate.load(room) })
