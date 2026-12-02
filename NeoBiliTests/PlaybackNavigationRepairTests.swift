@@ -21,6 +21,74 @@ final class PlaybackNavigationRepairTests: XCTestCase {
         XCTAssertEqual(store.activeCid, 13)
     }
 
+    func testPlaybackEndAdvancesPartsBeforeCrossingCollectionSections() async throws {
+        let firstEpisode = UgcSeasonEpisode(episodeId: 1, aid: 1, cid: 11, bvid: "BVFirst",
+                                            title: "First", arc: nil, pages: nil)
+        let nextEpisode = UgcSeasonEpisode(episodeId: 2, aid: 2, cid: 21, bvid: "BVSecond",
+                                           title: "Second", arc: nil, pages: nil)
+        let season = UgcSeason(id: 1, title: "Collection", cover: nil, mid: nil, sections: [
+            UgcSeasonSection(id: 1, title: "First Section", episodes: [firstEpisode]),
+            UgcSeasonSection(id: 2, title: "Second Section", episodes: [nextEpisode])
+        ])
+        let entry = detail(bvid: "BVFirst", aid: 1, cid: 11, pages: [
+            VideoPart(cid: 11, page: 1, part: "First part", duration: 1),
+            VideoPart(cid: 12, page: 2, part: "Second part", duration: 1)
+        ], season: season)
+        let store = try makeStore { bvid in
+            guard bvid == entry.bvid else { throw URLError(.resourceUnavailable) }
+            return entry
+        }
+        defer { store.close() }
+        store.open(.init(bvid: entry.bvid, cid: entry.cid), from: "card")
+        try await waitUntil { store.detailViewModel?.detail?.bvid == entry.bvid }
+        XCTAssertTrue(store.isWaitingForPlayback)
+        store.requestPlayback()
+
+        let firstEvents = try XCTUnwrap(store.player?.session.onEvent)
+        firstEvents(.firstFrame)
+        firstEvents(.ended)
+        XCTAssertEqual(store.route?.bvid, entry.bvid)
+        XCTAssertEqual(store.player?.cid, 12)
+        XCTAssertFalse(store.canGoBack)
+
+        let secondEvents = try XCTUnwrap(store.player?.session.onEvent)
+        secondEvents(.firstFrame)
+        secondEvents(.ended)
+        XCTAssertEqual(store.route?.bvid, nextEpisode.bvid)
+        XCTAssertEqual(store.route?.playbackEntry, .collection)
+        XCTAssertEqual(store.player?.cid, nextEpisode.cid)
+        XCTAssertFalse(store.isWaitingForPlayback)
+
+        store.goBack()
+        XCTAssertEqual(store.route?.bvid, entry.bvid)
+        XCTAssertEqual(store.activeCid, 12)
+        XCTAssertTrue(store.isWaitingForPlayback)
+    }
+
+    func testEndFromReplacedPlayerCannotAdvanceCurrentPart() async throws {
+        let entry = detail(bvid: "BVParts", aid: 1, cid: 11, pages: [
+            VideoPart(cid: 11, page: 1, part: "First part", duration: 1),
+            VideoPart(cid: 12, page: 2, part: "Second part", duration: 1),
+            VideoPart(cid: 13, page: 3, part: "Third part", duration: 1)
+        ])
+        let store = try makeStore { _ in entry }
+        defer { store.close() }
+        store.open(.init(bvid: entry.bvid, cid: entry.cid), from: "card")
+        try await waitUntil { store.detailViewModel?.detail?.bvid == entry.bvid }
+        store.requestPlayback()
+        let firstPlayer = try XCTUnwrap(store.player)
+        XCTAssertEqual(firstPlayer.cid, 11)
+        let lateEnd = try XCTUnwrap(firstPlayer.onPlaybackEnded)
+
+        store.selectPart(cid: 13)
+        let currentPlayer = try XCTUnwrap(store.player)
+        XCTAssertEqual(currentPlayer.cid, 13)
+        withExtendedLifetime(firstPlayer) { lateEnd() }
+
+        XCTAssertTrue(store.player === currentPlayer)
+        XCTAssertEqual(store.activeCid, 13)
+    }
+
     func testHistoryRestoresSelectedPartForEntryWithoutCidAndRelatedNavigation() throws {
         let store = try makeStore()
         defer { store.close() }
@@ -192,11 +260,11 @@ final class PlaybackNavigationRepairTests: XCTestCase {
         }, dependencies: dependencies)
     }
 
-    private func detail(bvid: String, aid: Int, cid: Int) -> VideoDetail {
+    private func detail(bvid: String, aid: Int, cid: Int, pages: [VideoPart] = [], season: UgcSeason? = nil) -> VideoDetail {
         VideoDetail(bvid: bvid, aid: aid, cid: cid, title: "Fixture", desc: "", pic: "", duration: 1, pubdate: 0,
                     owner: .init(mid: 0, name: "", face: ""),
                     stat: .init(view: 0, danmaku: 0, like: 0, favorite: 0, coin: 0, share: 0, reply: 0),
-                    pages: [], tname: nil, copyright: nil, ugcSeason: nil)
+                    pages: pages, tname: nil, copyright: nil, ugcSeason: season)
     }
 
     private func waitUntil(_ predicate: () -> Bool) async throws {

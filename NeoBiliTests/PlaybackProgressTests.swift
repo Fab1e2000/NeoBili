@@ -35,6 +35,26 @@ final class PlaybackProgressTests: XCTestCase {
         XCTAssertEqual(store.resumePosition(bvid: "BVResumeTest", cid: 2), 0)
     }
 
+    func testInterruptedLegacyMigrationRestoresBothPartsAfterRelaunch() throws {
+        let defaults = try makeDefaults()
+        let legacyKey = "neobili.playbackProgress.v1"
+        let firstPart = #"{"position":47.25,"duration":300,"updatedAt":1000}"#
+        let secondPart = #"{"position":81,"updatedAt":1200}"#
+        defaults.set(Data("{\"BVResumeTest:1\":\(firstPart),\"BVResumeTest:2\":\(secondPart)}".utf8),
+                     forKey: legacyKey)
+        // A process can exit after copying one record but before committing the index.
+        defaults.set(Data(firstPart.utf8), forKey: "neobili.playbackProgress.v2.entry.BVResumeTest:1")
+
+        let migrated = PlaybackProgressStore(defaults: defaults)
+        XCTAssertEqual(migrated.resumePosition(bvid: "BVResumeTest", cid: 1), 47.25)
+        XCTAssertEqual(migrated.resumePosition(bvid: "BVResumeTest", cid: 2), 81)
+        XCTAssertNil(defaults.data(forKey: legacyKey))
+
+        let reopened = PlaybackProgressStore(defaults: defaults)
+        XCTAssertEqual(reopened.resumePosition(bvid: "BVResumeTest", cid: 1), 47.25)
+        XCTAssertEqual(reopened.resumePosition(bvid: "BVResumeTest", cid: 2), 81)
+    }
+
     func testReopenedStoreEvictsOldestValidRecordAndIgnoresUnindexedData() throws {
         let defaults = try makeDefaults()
         let indexKey = "neobili.playbackProgress.v2.keys"
