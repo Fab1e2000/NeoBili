@@ -234,6 +234,37 @@ final class CommentFeatureTests: XCTestCase {
         XCTAssertEqual(model.totalCount, 1)
     }
 
+    func testReplyAppendPreservesChangesMadeWhilePageIsInFlight() async throws {
+        let root = try fixture(100, count: 5)
+        let first = try fixture(1), removed = try fixture(2, uid: 42), third = try fixture(3)
+        let fourth = try fixture(4), last = try fixture(5), submitted = try fixture(6)
+        var pending: CheckedContinuation<CommentReplyPage, Never>?
+        var pages: [Int] = []
+        let model = CommentsViewModel(oid: 1, type: 1, services: services(TestCommentSession()), fetchReplies: { _, _, _, number in
+            pages.append(number)
+            if number == 2 { return await withCheckedContinuation { pending = $0 } }
+            return .init(page: .init(num: number, size: 0, count: 5),
+                         replies: number == 1 ? [first, removed] : [third, fourth, last, fourth])
+        })
+        await model.loadRepliesIfNeeded(for: root)
+        let deletion = try XCTUnwrap(model.deletion(for: removed, root: root, accountID: 42, isLoggedIn: true))
+        let request = Task { await model.loadMoreReplies(for: root) }
+        await waitUntil { pending != nil }
+        guard let pending else { request.cancel(); return }
+        await model.delete(deletion, accountID: 42, isLoggedIn: true)
+        model.acceptSubmission(submitted, root: root.id)
+        pending.resume(returning: .init(page: .init(num: 2, size: 0, count: 5), replies: [removed, third, third]))
+        await request.value
+
+        XCTAssertEqual(model.allReplies(for: root).map(\.id), [submitted.id, first.id, third.id])
+        XCTAssertTrue(model.hasMoreReplies(root))
+        await model.loadMoreReplies(for: root)
+        XCTAssertEqual(model.allReplies(for: root).map(\.id), [submitted.id, first.id, third.id, fourth.id, last.id])
+        XCTAssertFalse(model.hasMoreReplies(root), "Server coverage includes a locally deleted server reply")
+        await model.loadMoreReplies(for: root)
+        XCTAssertEqual(pages, [1, 2, 3])
+    }
+
     func testDeleteRootRemovesPinAndThreadAndLateRefreshCannotRestoreIt() async throws {
         let root = try fixture(1, uid: 42, count: 1, replies: [object(11)])
         let session = TestCommentSession()

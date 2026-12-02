@@ -258,10 +258,15 @@ final class CommentsViewModel {
         if let count = allCount { allCount = count + 1 }
         if let root {
             submittedReplies[root, default: []].insert(comment, at: 0)
-            var replies = loadedReplies[root] ?? latestRoots[root]?.replies ?? []
-            if !replies.contains(where: { $0.id == comment.id }) { replies.insert(comment, at: 0) }
-            loadedReplies[root] = visibleUnique(replies)
-            replyIDs[root] = Set(replies.map(\.id))
+            if loadedReplies[root] == nil {
+                var known: Set<Int> = []
+                var replies = visibleUnique(latestRoots[root]?.replies ?? [], addingTo: &known)
+                if known.insert(comment.id).inserted { replies.insert(comment, at: 0) }
+                replyIDs[root] = known
+                loadedReplies[root] = replies
+            } else if replyIDs[root, default: []].insert(comment.id).inserted {
+                loadedReplies[root, default: []].insert(comment, at: 0)
+            }
             if let count = replyCountOverrides[root] { replyCountOverrides[root] = count + 1 }
             updateRootRows([root])
         } else if commentIDs.insert(comment.id).inserted {
@@ -484,21 +489,28 @@ final class CommentsViewModel {
             try Task.checkCancellation()
             guard replyGeneration[root, default: 0] == request, !deletedIDs.contains(root) else { return }
             let incoming = page.replies ?? []
-            var known = replacing ? Set<Int>() : (replyIDs[root] ?? [])
-            var all = replacing ? (submittedReplies[root] ?? []) : (loadedReplies[root] ?? [])
-            known.formUnion(all.map(\.id))
-            all.append(contentsOf: incoming.filter { !deletedIDs.contains($0.id) && known.insert($0.id).inserted })
-            loadedReplies[root] = visibleUnique(all)
-            replyIDs[root] = Set(all.map(\.id))
+            if replacing {
+                var known: Set<Int> = []
+                var visible = visibleUnique(submittedReplies[root] ?? [], addingTo: &known)
+                visible.append(contentsOf: visibleUnique(incoming, addingTo: &known))
+                replyIDs[root] = known
+                loadedReplies[root] = visible
+            } else {
+                let fresh = visibleUnique(incoming, addingTo: &replyIDs[root, default: []])
+                if !fresh.isEmpty || loadedReplies[root] == nil {
+                    loadedReplies[root, default: []].append(contentsOf: fresh)
+                }
+            }
             replyNextPage[root] = number + 1
-            var covered = replacing ? Set<Int>() : (serverReplyIDs[root] ?? [])
-            let previousCoverage = covered.count
-            covered.formUnion(incoming.map(\.id))
-            serverReplyIDs[root] = covered
-            let count = reconciledCount(page.page.count, root: root, incoming: Set(incoming.map(\.id)), since: revision)
+            let incomingIDs = Set(incoming.map(\.id))
+            let previousCoverage = replacing ? 0 : serverReplyIDs[root, default: []].count
+            if replacing { serverReplyIDs[root] = incomingIDs }
+            else { serverReplyIDs[root, default: []].formUnion(incomingIDs) }
+            let covered = serverReplyIDs[root, default: []].count
+            let count = reconciledCount(page.page.count, root: root, incoming: incomingIDs, since: revision)
             serverReplyCounts[root] = count
             if replyCountOverrides[root] != nil { replyCountOverrides[root] = count }
-            if Self.hasNextPage(incoming: incoming, covered: covered.count, previousCoverage: previousCoverage,
+            if Self.hasNextPage(incoming: incoming, covered: covered, previousCoverage: previousCoverage,
                                 page: number, info: page.page) { moreRepliesIDs.insert(root) }
             else { moreRepliesIDs.remove(root) }
             updateRootRows([root])
@@ -569,6 +581,8 @@ final class CommentsViewModel {
                 commentIDs.remove(comment.id)
                 totalCount = max(0, totalCount - 1)
                 loadedReplies[comment.id] = nil
+                replyIDs[comment.id] = nil
+                serverReplyIDs[comment.id] = nil
                 submittedReplies[comment.id] = nil
                 replyErrors[comment.id] = nil
                 moreRepliesIDs.remove(comment.id)
@@ -610,6 +624,10 @@ final class CommentsViewModel {
 
     private func visibleUnique(_ values: [Comment]) -> [Comment] {
         var known: Set<Int> = []
+        return visibleUnique(values, addingTo: &known)
+    }
+
+    private func visibleUnique(_ values: [Comment], addingTo known: inout Set<Int>) -> [Comment] {
         return values.filter { !deletedIDs.contains($0.id) && known.insert($0.id).inserted }
     }
 
