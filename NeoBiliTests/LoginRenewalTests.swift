@@ -79,6 +79,32 @@ final class LoginRenewalTests: XCTestCase {
         XCTAssertFalse(empty.hasCredentials)
     }
 
+    func testInvalidSavedBundleFallsBackToMatchingLegacyCredentials() throws {
+        let legacy = login("legacy")
+        for malformed in [true, false] {
+            let storage = CredentialStorage.memory()
+            let current = AccountCredentialPersistence(storage: storage, scope: "test-ios")
+            current.writeLegacyMirror(legacy)
+            _ = current.replaceTelemetryEpoch("legacy-epoch")
+
+            if malformed {
+                storage.write("{", "neobili.login.bundle.v1")
+            } else {
+                let oldClient = AccountCredentialPersistence(storage: storage, scope: "test-legacy-client")
+                try oldClient.saveVerifiedBundle(login("other", mid: "99"), epoch: "other-epoch")
+            }
+
+            let restored = current.restoreLogin(telemetryEpoch: current.restoreTelemetryEpoch())
+            XCTAssertEqual(restored.sessdata, legacy.cookies.sessdata)
+            XCTAssertEqual(restored.csrf, legacy.cookies.biliJct)
+            XCTAssertEqual(restored.accountID, legacy.cookies.dedeUserID)
+            XCTAssertEqual(restored.accessKey, legacy.accessKey)
+            XCTAssertEqual(restored.telemetryEpoch, "legacy-epoch")
+            XCTAssertNil(restored.renewableLogin)
+            XCTAssertFalse(restored.needsMigration)
+        }
+    }
+
     func testNoRefreshDoesNotRotateAndActivationIsThrottled() async throws {
         let identity = identity(), old = login(), count = Mutex(0)
         try await identity.saveSMSLogin(old, expectedSessionID: identity.loginSessionID, authorizationOnly: false)
