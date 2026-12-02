@@ -26,20 +26,58 @@ final class HomeAutoRefreshTests: XCTestCase {
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         let staged = VideoSummary(bvid: "BVstaged", aid: 2, cid: 2, title: "staged", pic: "", desc: "",
                                   duration: 60, pubdate: 0, owner: video.owner, stat: video.stat)
-        var next = video
-        let model = HomeViewModel(defaults: defaults, fetchRecommendations: { _ in
-            RecommendationBatch(videos: [next], nextRequest: nil)
+        var cursors: [Int] = []
+        let model = HomeViewModel(defaults: defaults, fetchRecommendations: { request in
+            if request.isRefresh {
+                return RecommendationBatch(videos: [staged], nextRequest: request.next(appCursor: 41),
+                                           exposurePolicy: .init(showRatio: 0.75))
+            }
+            if request.pageIndex > 0 {
+                cursors.append(request.appCursor)
+                return RecommendationBatch(videos: [], nextRequest: nil)
+            }
+            return RecommendationBatch(videos: [self.video], nextRequest: request.next(appCursor: 19),
+                                       exposurePolicy: .init(showRatio: 0.25))
         })
         await model.loadInitial()
-        XCTAssertEqual(model.videos.map(\.bvid), ["BVrefresh"])
 
-        next = staged
         await model.refresh(staged: true, userInitiated: true)
         XCTAssertEqual(model.videos.map(\.bvid), ["BVrefresh"], "the staged batch stays hidden")
+        XCTAssertEqual(model.exposurePolicy.showRatio, 0.25, "the visible rows keep their exposure policy")
 
         model.discardStagedRefresh()
         model.commitStagedRefresh()
         XCTAssertEqual(model.videos.map(\.bvid), ["BVrefresh"], "a discarded batch never replaces the list")
+        await model.loadReplacementPage()
+        XCTAssertEqual(cursors, [19], "pagination continues from the accepted batch")
+
+        await model.refresh(staged: true, userInitiated: true)
+        model.commitStagedRefresh()
+        XCTAssertEqual(model.videos.first?.bvid, "BVstaged")
+        XCTAssertEqual(model.exposurePolicy.showRatio, 0.75)
+        await model.loadReplacementPage()
+        XCTAssertEqual(cursors, [19, 41], "committing the refresh adopts its pagination cursor")
+    }
+
+    func testEmptyStagedRefreshUpdatesPaginationOnlyWhenCommitted() async {
+        var cursors: [Int] = []
+        let model = HomeViewModel(defaults: UserDefaults(suiteName: UUID().uuidString)!, fetchRecommendations: { request in
+            if request.isRefresh { return RecommendationBatch(videos: [], nextRequest: nil) }
+            if request.pageIndex > 0 { cursors.append(request.appCursor) }
+            return RecommendationBatch(videos: [self.video], nextRequest: request.next(appCursor: 19))
+        })
+        await model.loadInitial()
+
+        await model.refresh(staged: true)
+        model.discardStagedRefresh()
+        await model.loadReplacementPage()
+        XCTAssertEqual(cursors, [19])
+
+        await model.refresh(staged: true)
+        model.commitStagedRefresh()
+        await model.loadReplacementPage()
+        XCTAssertEqual(cursors, [19])
+        XCTAssertEqual(model.videos.map(\.bvid), ["BVrefresh"])
     }
 
     #if NEOBILI_REGRESSION

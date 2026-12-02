@@ -279,8 +279,7 @@ final class HomeViewModel {
     private let fetchRecommendations: (RecommendationRequest) async throws -> RecommendationBatch
     /// 刷新拿到的新批次先寄存在这里，等界面把旧卡片淡尽再合并进列表。
     /// 数据一到就换列表的话，用户会看到旧卡片在半透明状态下突然变成新卡片。
-    private var pendingRefresh: (videos: [VideoSummary], refreshCursor: Int?, session: UUID, source: RecommendationRequest.Source)?
-    private var stageNextRefresh = false
+    private var pendingRefresh: (batch: RecommendationBatch, session: UUID)?
     private var activeLoadTask: Task<Void, Never>?
     private var activeLoadID: UUID?
 
@@ -347,17 +346,15 @@ final class HomeViewModel {
     func refresh(staged: Bool = false, userInitiated: Bool = false) async {
         if userInitiated, isLoading { return }
         // App 刷新取当前已采纳批次的首游标；网页刷新仍从第一页开始。
-        stageNextRefresh = staged
-        await startLoad(reason: .refresh, replacingActiveLoad: true)
+        await startLoad(reason: .refresh, replacingActiveLoad: true, staged: staged)
     }
 
-    /// 把寄存的新批次合并进列表。没有寄存内容（请求失败、或者没有新推荐）时什么都不做。
+    /// 将寄存批次的列表、游标与曝光规则一并换入。
     func commitStagedRefresh() {
-        guard let batch = pendingRefresh else { return }
+        guard let pending = pendingRefresh else { return }
         pendingRefresh = nil
-        guard batch.session == currentSessionID(), batch.source == source else { return }
-        applyRefresh(batch.videos)
-        appRefreshCursor = batch.refreshCursor ?? 0
+        guard pending.session == currentSessionID() else { return }
+        applyRefresh(pending.batch)
     }
 
     /// 离开页面、换账号或刷新被取消时丢弃寄存批次，避免它一直挡住分页。
@@ -382,7 +379,7 @@ final class HomeViewModel {
 
     /// 网络任务由 ViewModel 自己持有，不再依附某一张正在滚动的卡片。
     /// 因此 SwiftUI 回收卡片或结束下拉动画时，请求不会被意外取消。
-    private func startLoad(reason: LoadReason, replacingActiveLoad: Bool) async {
+    private func startLoad(reason: LoadReason, replacingActiveLoad: Bool, staged: Bool = false) async {
         // 旧卡片仍可能触发分页。等新批次提交，并且还有下一页时，才改变加载和错误状态。
         if reason == .loadMore {
             guard pendingRefresh == nil, nextRequest != nil else { return }
@@ -403,7 +400,7 @@ final class HomeViewModel {
 
         let task = Task { [weak self] in
             guard let self else { return }
-            await self.performLoad(reason: reason, loadID: loadID)
+            await self.performLoad(reason: reason, loadID: loadID, staged: staged)
         }
         activeLoadTask = task
         await task.value
@@ -413,7 +410,7 @@ final class HomeViewModel {
         }
     }
 
-    private func performLoad(reason: LoadReason, loadID: UUID) async {
+    private func performLoad(reason: LoadReason, loadID: UUID, staged: Bool) async {
         guard activeLoadID == loadID, !Task.isCancelled else { return }
         defer {
             if activeLoadID == loadID {
@@ -448,23 +445,17 @@ final class HomeViewModel {
             try Task.checkCancellation()
             let response = try await fetchRecommendations(request)
             guard activeLoadID == loadID, !Task.isCancelled, currentSessionID() == session else { return }
-            // 即使这一页全被过滤或去重，仍以原始响应推进；过期请求不能写回游标。
-            nextRequest = response.nextRequest
-            exposurePolicy = response.exposurePolicy ?? .init()
-            let newBatch = response.videos
-            guard !newBatch.isEmpty else { return }
-
             switch reason {
             case .refresh:
-                if stageNextRefresh {
-                    pendingRefresh = (newBatch, response.refreshCursor, session, source)
+                if staged {
+                    pendingRefresh = (response, session)
                 } else {
-                    applyRefresh(newBatch)
-                    appRefreshCursor = response.refreshCursor ?? 0
+                    applyRefresh(response)
                 }
             case .initial, .loadMore:
+                applyPageMetadata(response)
                 let wasEmpty = videos.isEmpty
-                appendUnique(newBatch)
+                appendUnique(response.videos)
                 if wasEmpty, !videos.isEmpty { appRefreshCursor = response.refreshCursor ?? 0 }
             }
         } catch {
@@ -474,13 +465,21 @@ final class HomeViewModel {
         }
     }
 
+    private func applyPageMetadata(_ batch: RecommendationBatch) {
+        // 即使这一页全被过滤或去重，仍以原始响应推进。
+        nextRequest = batch.nextRequest
+        exposurePolicy = batch.exposurePolicy ?? .init()
+    }
+
     /// 复刻 PiliPlus 的保留刷新：新内容放在上面，旧内容接在提示卡之后。
     /// 旧列表超过 200 条时只保留前 50 条，避免连续刷新让内存无限增长。
     /// 两项都可以在推荐流设置里关掉：不保留就整页换新，不提示就不插提示卡。
-    private func applyRefresh(_ batch: [VideoSummary]) {
+    private func applyRefresh(_ batch: RecommendationBatch) {
+        applyPageMetadata(batch)
         var refreshedIDs: Set<String> = []
-        let newVideos = batch.filter { refreshedIDs.insert($0.bvid).inserted }
+        let newVideos = batch.videos.filter { refreshedIDs.insert($0.bvid).inserted }
         guard !newVideos.isEmpty else { return }
+        appRefreshCursor = batch.refreshCursor ?? 0
 
         let keepsLastData = defaults.object(forKey: RecommendationFilter.keepLastDataKey) as? Bool ?? true
         guard keepsLastData, !videos.isEmpty else {
