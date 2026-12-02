@@ -289,46 +289,65 @@ final class DanmakuEngine: UIView {
         if !item.isScroll && (item.isTop ? blockTop : blockBottom) { return }
         guard bounds.width > 10, activeCount < (isResourceConstrained() ? 30 : Self.maximumActiveLayers) else { return }
         rebuildTracks()
-        // Reject a saturated lane before text measurement and bitmap drawing.
-        // Width-dependent catch-up checks still run in place(scroll:layer:width:).
-        if item.isScroll {
-            guard scrollTracks.contains(where: { track in
+        let viewportWidth = bounds.width
+        let isScroll = item.isScroll
+        let firstTrackIndex: Int
+        if isScroll {
+            // Find the first open entrance before measuring or rasterizing.
+            guard let index = scrollTracks.firstIndex(where: { track in
                 guard let previous = track.last else { return true }
-                return previous.x + previous.width <= bounds.width
+                return previous.x + previous.width <= viewportWidth
             }) else { return }
+            firstTrackIndex = index
         } else {
-            guard staticTracks.contains(where: { $0 == nil }) else { return }
+            // Top and bottom comments fill the same lanes from opposite ends.
+            let index = item.isTop ? staticTracks.firstIndex(where: { $0 == nil })
+                                   : staticTracks.lastIndex(where: { $0 == nil })
+            guard let index else { return }
+            firstTrackIndex = index
         }
 #if NEOBILI_REGRESSION
         bitmapRequestCount += 1
 #endif
+        var trackIndex = firstTrackIndex
+        var scrollSpeed: CGFloat = 0
         guard let layer = Self.bitmap(for: item.text, color: coloredEnabled ? item.color : 0xFFFFFF, fontSize: fontSize,
                                       framed: item.isSelf, cache: bitmapCache,
                                       scale: min(window?.screen.scale ?? traitCollection.displayScale,
                                                  Self.bitmapScaleLimit),
                                       canPlace: { [self] width in
-                                          !item.isScroll || scrollTrackIndex(width: width) != nil
+                                          guard isScroll else { return true }
+                                          let speed = (viewportWidth + width) / CGFloat(max(scrollDuration, 1))
+                                          guard let index = scrollTrackIndex(startingAt: firstTrackIndex,
+                                                                             viewportWidth: viewportWidth,
+                                                                             speed: speed) else { return false }
+                                          trackIndex = index
+                                          scrollSpeed = speed
+                                          return true
                                       },
                                       hasBudget: { [self] in hasRasterizationBudget() },
                                       canRasterize: { [self] in admitRasterization() }) else { return }
         let width = layer.bounds.width
-        if item.isScroll {
-            place(scroll: item, layer: layer, width: width)
+        let y = rowHeight / 2 + rowHeight * CGFloat(trackIndex)
+        if isScroll {
+            scrollTracks[trackIndex].append(ScrollItem(layer: layer, width: width, speed: scrollSpeed, x: viewportWidth))
+            layer.position = CGPoint(x: viewportWidth + width / 2, y: y)
         } else {
-            place(static: item, layer: layer, width: width)
+            staticTracks[trackIndex] = StaticItem(layer: layer, remaining: max(staticDuration, 1))
+            layer.position = CGPoint(x: (viewportWidth - width) / 2 + width / 2, y: y)
         }
+        install(layer)
     }
 
-    /// 滚动弹幕：同轨道前一条右缘必须已让出右入口，且窄的前条不能被宽的新条追尾
-    /// （PiliPlus _scrollCanAddToTrack 的两条判定）。找不到轨道就丢弃。
-    private func scrollTrackIndex(width: CGFloat) -> Int? {
-        for index in scrollTracks.indices {
+    /// In an open lane the previous comment must still exit before the new
+    /// comment catches it (PiliPlus's width-dependent collision rule).
+    private func scrollTrackIndex(startingAt firstIndex: Int, viewportWidth: CGFloat, speed: CGFloat) -> Int? {
+        for index in firstIndex..<scrollTracks.count {
             if let previous = scrollTracks[index].last {
                 let previousRight = previous.x + previous.width
-                guard previousRight <= bounds.width else { continue }
-                let nextSpeed = (bounds.width + width) / CGFloat(max(scrollDuration, 1))
-                if nextSpeed > previous.speed {
-                    let catchUpTime = (bounds.width - previousRight) / (nextSpeed - previous.speed)
+                guard previousRight <= viewportWidth else { continue }
+                if speed > previous.speed {
+                    let catchUpTime = (viewportWidth - previousRight) / (speed - previous.speed)
                     let exitTime = previousRight / previous.speed
                     if catchUpTime < exitTime { continue }
                 }
@@ -336,34 +355,6 @@ final class DanmakuEngine: UIView {
             return index
         }
         return nil
-    }
-
-    private func place(scroll item: DanmakuItem, layer: CALayer, width: CGFloat) {
-        if let index = scrollTrackIndex(width: width) {
-            scrollTracks[index].append(ScrollItem(
-                layer: layer, width: width,
-                speed: (bounds.width + width) / CGFloat(max(scrollDuration, 1)),
-                x: bounds.width
-            ))
-            layer.position = CGPoint(x: bounds.width + width / 2, y: rowHeight / 2 + rowHeight * CGFloat(index))
-            install(layer)
-            return
-        }
-    }
-
-    /// 底部弹幕从最靠下的轨道往上排，顶部弹幕从最靠上的轨道往下排（PiliPlus 的反向遍历）。
-    private func place(static item: DanmakuItem, layer: CALayer, width: CGFloat) {
-        let trackIndices: [Int] = item.isTop
-            ? Array(0..<staticTracks.count)
-            : Array((0..<staticTracks.count).reversed())
-        for index in trackIndices {
-            guard staticTracks[index] == nil else { continue }
-            staticTracks[index] = StaticItem(layer: layer, remaining: max(staticDuration, 1))
-            layer.position = CGPoint(x: (bounds.width - width) / 2 + width / 2,
-                                     y: rowHeight / 2 + rowHeight * CGFloat(index))
-            install(layer)
-            return
-        }
     }
 
     private func install(_ layer: CALayer) {

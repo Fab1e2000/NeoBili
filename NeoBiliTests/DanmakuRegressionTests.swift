@@ -372,6 +372,24 @@ final class DanmakuRegressionTests: XCTestCase {
         XCTAssertEqual(engine.rasterizationCount, 1)
     }
 
+    func testScrollingPlacementContinuesPastCatchUpAndBlockedLanes() throws {
+        let engine = DanmakuEngine(frame: CGRect(x: 0, y: 0, width: 400, height: 144))
+        engine.mode = .live
+        engine.renderingTime = { 0 }
+        engine.isResourceConstrained = { false }
+        engine.enqueue(text: "短", color: 0xFFFFFF)
+        engine.enqueue(text: String(repeating: "入口尚未让出", count: 4), color: 0xFFFFFF)
+        engine.advance(by: 2)
+        let occupied = try XCTUnwrap(engine.layer.sublayers)
+        XCTAssertEqual(occupied.map(\.position.y), [12, 36])
+        XCTAssertLessThanOrEqual(try XCTUnwrap(occupied.first).frame.maxX, 400)
+        XCTAssertGreaterThan(try XCTUnwrap(occupied.dropFirst().first).frame.maxX, 400)
+
+        engine.enqueue(text: String(repeating: "很长的弹幕", count: 20), color: 0xFFFFFF)
+        XCTAssertEqual(engine.layer.sublayers?.map(\.position.y), [12, 36, 60])
+        XCTAssertEqual(engine.rasterizationCount, 3)
+    }
+
     func testSaturatedBurstSkipsBitmapWorkAndReopensAfterExpiry() {
         for mode in [1, 4, 5] {
             let engine = DanmakuEngine(frame: CGRect(x: 0, y: 0, width: 400, height: 24))
