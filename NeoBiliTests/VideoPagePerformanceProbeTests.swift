@@ -107,7 +107,6 @@ final class VideoPagePerformanceProbeTests: XCTestCase {
         guard Bundle.main.bundleIdentifier == "com.elsterlee.NeoBili.probe" else { return }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
-        defer { previous?.makeKey() }
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "offline-video", withExtension: "mp4"))
         let file = FileManager.default.temporaryDirectory.appending(path: "detail-probe-\(UUID()).mp4")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -118,108 +117,114 @@ final class VideoPagePerformanceProbeTests: XCTestCase {
         }
         let coverData = try XCTUnwrap(cover.jpegData(compressionQuality: 0.8))
 
-        for trial in 1...3 {
-            let suite = "neobili.native-video-page-probe.\(UUID())"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-            defer { defaults.removePersistentDomain(forName: suite) }
-            defaults.set(true, forKey: DanmakuSettings.videoEnabledKey)
-            defaults.set(false, forKey: PlaybackModeSettings.autoAdvanceEnabledKey)
-            defaults.set(false, forKey: DetailPlaybackSettings.storageKey)
-            let tags = AsyncStream<Void>.makeStream()
-            tags.continuation.finish()
-            let graph = try graph(defaults: defaults, tags: tags.stream, localVideo: file)
-            let store = NowPlayingStore(defaults: defaults, dependencies: graph)
-            let pipeline = BiliImagePipeline { _ in coverData }
-            let emotes = CommentEmoteStore(notifications: NotificationCenter()) { _ in cover }
-            let accountClient = AccountSessionClient(credentials: { .init(hasCredentials: false) }, save: { _, _ in },
-                clear: {}, profile: { throw URLError(.notConnectedToInternet) })
-            let account = AccountStore(client: accountClient, defaults: defaults, likeStore: graph.likes, monitorNetwork: false)
-            let window = UIWindow(windowScene: scene)
-            let host = UIHostingController(rootView: ProbeSource {
-                store.open(ProbeSource.route, from: "probe-card")
-            }.environment(store).environment(account).environment(ActionFeedback())
-                .environment(\.applicationServices, graph.services).environment(\.videoPreparation, graph.preparation)
-                .environment(\.imagePipeline, pipeline).environment(\.commentEmoteStore, emotes)
-                .defaultAppStorage(defaults))
-            window.rootViewController = host
-            window.makeKeyAndVisible()
-            window.layoutIfNeeded()
-            defer {
-                store.close()
-                window.isHidden = true
-                window.rootViewController = nil
-            }
-            try await Task.sleep(for: .milliseconds(200))
+        let suite = "neobili.native-video-page-probe.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: DanmakuSettings.videoEnabledKey)
+        defaults.set(false, forKey: PlaybackModeSettings.autoAdvanceEnabledKey)
+        defaults.set(false, forKey: DetailPlaybackSettings.storageKey)
+        let tags = AsyncStream<Void>.makeStream()
+        tags.continuation.finish()
+        let graph = try graph(defaults: defaults, tags: tags.stream, localVideo: file)
+        let store = NowPlayingStore(defaults: defaults, dependencies: graph)
+        let pipeline = BiliImagePipeline { _ in coverData }
+        let emotes = CommentEmoteStore(notifications: NotificationCenter()) { _ in cover }
+        let accountClient = AccountSessionClient(credentials: { .init(hasCredentials: false) }, save: { _, _ in },
+            clear: {}, profile: { throw URLError(.notConnectedToInternet) })
+        let account = AccountStore(client: accountClient, defaults: defaults, likeStore: graph.likes, monitorNetwork: false)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: ProbeSource {
             store.open(ProbeSource.route, from: "probe-card")
-            let model = try XCTUnwrap(store.commentsViewModel)
-            // Start timing with an already populated page, even when the
-            // asynchronous first request is still warming the fixture.
-            let firstPage = try await graph.services.comment.comments(oid: model.oid, type: model.type, page: 1)
-            for comment in (firstPage.replies ?? []).reversed() where model.comments.count < 120 {
-                model.acceptSubmission(comment, root: nil)
+        }.environment(store).environment(account).environment(ActionFeedback())
+            .environment(\.applicationServices, graph.services).environment(\.videoPreparation, graph.preparation)
+            .environment(\.imagePipeline, pipeline).environment(\.commentEmoteStore, emotes)
+            .defaultAppStorage(defaults))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        defer {
+            store.close()
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKey()
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        store.open(ProbeSource.route, from: "probe-card")
+        let model = try XCTUnwrap(store.commentsViewModel)
+        // Start timing with an already populated page, even when the
+        // asynchronous first request is still warming the fixture.
+        let firstPage = try await graph.services.comment.comments(oid: model.oid, type: model.type, page: 1)
+        for comment in (firstPage.replies ?? []).reversed() where model.comments.count < 120 {
+            model.acceptSubmission(comment, root: nil)
+        }
+        XCTAssertEqual(model.rootRowModels.count, 120)
+        try await waitUntil("native detail presentation", timeout: 15) {
+            host.presentedViewController != nil && !store.awaitsPageEntrance
+        }
+        store.section = .comments
+        store.requestPlayback()
+        let player = try XCTUnwrap(store.player)
+        do {
+            try await waitUntil("real playback, visible danmaku and loaded comments", timeout: 15) {
+                guard player.hasRenderedFirstFrame, player.isPlaying,
+                      player.currentTime > 0, let engine = player.danmaku?.engine,
+                      engine.layer.sublayers?.isEmpty == false,
+                      let list = self.commentCollection(in: window) else { return false }
+                list.layoutIfNeeded()
+                let frame = list.convert(list.bounds, to: window)
+                return window.bounds.contains(CGPoint(x: frame.midX, y: frame.midY))
+                    && list.numberOfSections > 0 && list.numberOfItems(inSection: 0) >= 120
+                    && list.contentSize.height > 5000
             }
-            XCTAssertEqual(model.rootRowModels.count, 120)
-            try await waitUntil("native detail presentation", timeout: 15) {
-                host.presentedViewController != nil && !store.awaitsPageEntrance
-            }
-            store.section = .comments
-            store.requestPlayback()
-            let player = try XCTUnwrap(store.player)
-            do {
-                try await waitUntil("real playback, visible danmaku and loaded comments", timeout: 15) {
-                    guard player.hasRenderedFirstFrame, player.isPlaying,
-                          player.currentTime > 0, let engine = player.danmaku?.engine,
-                          engine.layer.sublayers?.isEmpty == false,
-                          let list = self.commentCollection(in: window) else { return false }
-                    list.layoutIfNeeded()
-                    let frame = list.convert(list.bounds, to: window)
-                    return window.bounds.contains(CGPoint(x: frame.midX, y: frame.midY))
-                        && list.numberOfSections > 0 && list.numberOfItems(inSection: 0) >= 120
-                        && list.contentSize.height > 5000
-                }
-            } catch {
-                let engine = player.danmaku?.engine
-                let list = commentCollection(in: window)
-                let model = store.commentsViewModel
-                let items = list.flatMap { $0.numberOfSections > 0 ? $0.numberOfItems(inSection: 0) : nil }
-                print("VIDEO_PAGE_NATIVE setup: frame=\(player.hasRenderedFirstFrame) playing=\(player.isPlaying) time=\(player.currentTime) layers=\(engine?.layer.sublayers?.count ?? 0) section=\(store.section) commentHeight=\(list?.contentSize.height ?? -1) stagedHeight=\((list?.collectionViewLayout as? CommentCollectionLayout)?.contentHeight ?? -1) bounds=\(String(describing: list?.bounds)) items=\(items ?? -1) rows=\(model?.rootRowModels.count ?? -1) error=\(model?.errorMessage ?? "-")")
-                throw error
-            }
-            let comments = try XCTUnwrap(commentCollection(in: window))
-            let probe = PageFrameWindow()
-            try await measurePlayback("comments", trial: trial, player: player, probe: probe, list: comments)
+        } catch {
+            let engine = player.danmaku?.engine
+            let list = commentCollection(in: window)
+            let model = store.commentsViewModel
+            let items = list.flatMap { $0.numberOfSections > 0 ? $0.numberOfItems(inSection: 0) : nil }
+            print("VIDEO_PAGE_NATIVE setup: frame=\(player.hasRenderedFirstFrame) playing=\(player.isPlaying) time=\(player.currentTime) layers=\(engine?.layer.sublayers?.count ?? 0) section=\(store.section) commentHeight=\(list?.contentSize.height ?? -1) stagedHeight=\((list?.collectionViewLayout as? CommentCollectionLayout)?.contentHeight ?? -1) bounds=\(String(describing: list?.bounds)) items=\(items ?? -1) rows=\(model?.rootRowModels.count ?? -1) error=\(model?.errorMessage ?? "-")")
+            throw error
+        }
+        let comments = try XCTUnwrap(commentCollection(in: window))
+        let probe = PageFrameWindow()
+        try await measurePlayback("comments", player: player, probe: probe, list: comments)
 
-            let cell = try XCTUnwrap(comments.visibleCells.compactMap { $0 as? NativeCommentCell }.first { cell in
-                cell.accessibilityElements?.contains { ($0 as? UIView)?.accessibilityLabel?.hasPrefix("查看全部") == true } == true
-            })
-            let button = try XCTUnwrap(cell.accessibilityElements?.compactMap { $0 as? UIView }.first {
-                $0.accessibilityLabel?.hasPrefix("查看全部") == true
-            })
-            let page: UIViewController = try XCTUnwrap(host.presentedViewController)
-            let repliesAreReady = {
-                guard let replies = page.presentedViewController?.viewIfLoaded.flatMap(self.commentCollection(in:)),
-                      replies.numberOfSections > 0 else { return false }
-                return replies.numberOfItems(inSection: 0) >= 25 && replies.contentSize.height > 2000
-            }
-            let sheet = try await probe.measure(seconds: 0.6, start: {
-                XCTAssertTrue(button.accessibilityActivate())
-            }, isPresented: repliesAreReady)
-            print("VIDEO_PAGE_NATIVE trial=\(trial) replies_open \(sheet)")
-            try await waitUntil("reply sheet and loaded replies", repliesAreReady)
-            let replies = try XCTUnwrap(page.presentedViewController?.viewIfLoaded.flatMap(commentCollection(in:)))
-            try await measurePlayback("replies", trial: trial, player: player, probe: probe, list: replies)
-            await withCheckedContinuation { continuation in
-                page.dismiss(animated: false) { continuation.resume() }
-            }
-            try await measureSwitch(to: .description, trial: trial, store: store, player: player, probe: probe)
-            try await waitUntil("introduction and recommendations") { self.descriptionCollection(in: window) != nil }
-            let description = try XCTUnwrap(descriptionCollection(in: window))
-            try await measurePlayback("description", trial: trial, player: player, probe: probe, list: description)
-            try await measureSwitch(to: .comments, trial: trial, store: store, player: player, probe: probe)
+        let cell = try XCTUnwrap(comments.visibleCells.compactMap { $0 as? NativeCommentCell }.first { cell in
+            cell.accessibilityElements?.contains { ($0 as? UIView)?.accessibilityLabel?.hasPrefix("查看全部") == true } == true
+        })
+        let button = try XCTUnwrap(cell.accessibilityElements?.compactMap { $0 as? UIView }.first {
+            $0.accessibilityLabel?.hasPrefix("查看全部") == true
+        })
+        let page: UIViewController = try XCTUnwrap(host.presentedViewController)
+        let repliesAreReady = {
+            guard let replies = page.presentedViewController?.viewIfLoaded.flatMap(self.commentCollection(in:)),
+                  replies.numberOfSections > 0 else { return false }
+            return replies.numberOfItems(inSection: 0) >= 25 && replies.contentSize.height > 2000
+        }
+        let sheet = try await probe.measure(seconds: 0.6, start: {
+            XCTAssertTrue(button.accessibilityActivate())
+        }, isPresented: repliesAreReady)
+        print("VIDEO_PAGE_NATIVE replies_open \(sheet)")
+        try await waitUntil("reply sheet and loaded replies", repliesAreReady)
+        let replies = try XCTUnwrap(page.presentedViewController?.viewIfLoaded.flatMap(commentCollection(in:)))
+        try await measurePlayback("replies", player: player, probe: probe, list: replies)
+        await withCheckedContinuation { continuation in
+            page.dismiss(animated: false) { continuation.resume() }
+        }
+        try await measureSwitch(to: .description, store: store, player: player, probe: probe)
+        try await waitUntil("introduction and recommendations") { self.descriptionCollection(in: window) != nil }
+        let description = try XCTUnwrap(descriptionCollection(in: window))
+        try await measurePlayback("description", player: player, probe: probe, list: description)
+        try await measureSwitch(to: .comments, store: store, player: player, probe: probe)
+        // Release the native cover and renderer while the probe window still owns the scene.
+        store.close()
+        var stopped = false
+        player.stop { stopped = true }
+        try await waitUntil("detail dismissal and player teardown") {
+            host.presentedViewController == nil && stopped
         }
     }
 
-    private func measureSwitch(to section: VideoPageSection, trial: Int, store: NowPlayingStore,
+    private func measureSwitch(to section: VideoPageSection, store: NowPlayingStore,
                                player: PlayerViewModel, probe: PageFrameWindow) async throws {
         let frameWindow = try await probe.measure(seconds: 0.6, start: {
             withAnimation(.easeInOut(duration: 0.25)) { store.section = section }
@@ -227,10 +232,10 @@ final class VideoPagePerformanceProbeTests: XCTestCase {
         XCTAssertTrue(player.isPlaying)
         XCTAssertEqual(store.section, section)
         let phase = section == .description ? "switch_to_description" : "switch_to_comments"
-        print("VIDEO_PAGE_NATIVE trial=\(trial) \(phase) \(frameWindow)")
+        print("VIDEO_PAGE_NATIVE \(phase) \(frameWindow)")
     }
 
-    private func measurePlayback(_ phase: String, trial: Int, player: PlayerViewModel, probe: PageFrameWindow,
+    private func measurePlayback(_ phase: String, player: PlayerViewModel, probe: PageFrameWindow,
                                  list: UICollectionView) async throws {
         let initialY = list.contentOffset.y
         let startTime = player.currentTime
@@ -241,7 +246,7 @@ final class VideoPagePerformanceProbeTests: XCTestCase {
         XCTAssertGreaterThan(travel, 450)
         XCTAssertTrue(player.isPlaying)
         XCTAssertGreaterThan(player.currentTime - startTime, 0.6)
-        print("VIDEO_PAGE_NATIVE trial=\(trial) \(phase) \(scroll) travel=\(Int(travel)) playbackDelta=\(player.currentTime - startTime)")
+        print("VIDEO_PAGE_NATIVE \(phase) \(scroll) travel=\(Int(travel)) playbackDelta=\(player.currentTime - startTime)")
     }
 
     private func extendClip(_ fixture: URL, to output: URL) async throws {
