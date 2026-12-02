@@ -462,6 +462,29 @@ final class DanmakuRegressionTests: XCTestCase {
         XCTAssertEqual(engine.layer.sublayers?.count, 90)
         XCTAssertEqual(engine.rasterizationCount, 1)
     }
+
+    func testTimelineSkipsRemainingAdmissionAtConstrainedLayerLimit() {
+        let engine = DanmakuEngine(frame: CGRect(x: 0, y: 0, width: 400, height: 2_400))
+        var constrained = true
+        engine.renderingTime = { 0 }
+        engine.isResourceConstrained = { constrained }
+        let fixed = DanmakuItem(time: 1, text: "复用位图", mode: 5, color: 0xFFFFFF)
+        let later = DanmakuItem(time: 2, text: fixed.text, mode: 1, color: fixed.color)
+        engine.prepare(items: Array(repeating: fixed, count: 1_000) + [later])
+
+        engine.update(currentTime: 1)
+        XCTAssertEqual(engine.timelineAdmissionCount, 31)
+        XCTAssertEqual(engine.layer.sublayers?.count, 30)
+        XCTAssertEqual(engine.rasterizationCount, 1)
+
+        constrained = false
+        engine.update(currentTime: 1)
+        XCTAssertEqual(engine.timelineAdmissionCount, 31)
+        engine.update(currentTime: 2)
+        XCTAssertEqual(engine.timelineAdmissionCount, 32)
+        XCTAssertEqual(engine.layer.sublayers?.count, 31)
+        XCTAssertEqual(engine.rasterizationCount, 1)
+    }
 #endif
 
     func testPauseFreezesFixedCommentLifetime() throws {

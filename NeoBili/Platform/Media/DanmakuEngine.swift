@@ -314,7 +314,7 @@ final class DanmakuEngine: UIView {
     private func present(_ item: DanmakuItem) -> UnavailableTracks? {
         guard !isInBackground, bounds.width > 10, activeCount < Self.maximumActiveLayers else { return .all }
         if !item.isScroll && (item.isTop ? blockTop : blockBottom) { return nil }
-        guard activeCount < 30 || !isResourceConstrained() else { return nil }
+        guard activeCount < 30 || !isResourceConstrained() else { return .all }
         rebuildTracks()
         let viewportWidth = bounds.width
         let isScroll = item.isScroll
