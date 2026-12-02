@@ -415,7 +415,7 @@ private struct SpacePage: View {
                 .videoTransitionSource(video.bvid, in: videoTransition)
                 .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
                 .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
-                .task {
+                .task(id: viewModel.videosGeneration) {
                     await viewModel.loadMoreVideosIfNeeded(
                         current: video,
                         hidingKnownPortraitVideos: hidesPortraitVideos

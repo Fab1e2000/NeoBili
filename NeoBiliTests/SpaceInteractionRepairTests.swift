@@ -1,4 +1,5 @@
 @testable import NeoBiliDomain
+import Synchronization
 import XCTest
 @testable import NeoBili
 
@@ -304,6 +305,41 @@ final class SpaceInteractionRepairTests: XCTestCase {
         model.commitVideosRefresh()
         XCTAssertEqual(model.videos.map(\.bvid), ["BVNew"])
         XCTAssertNotNil(model.videosError)
+    }
+
+    func testVideosCannotPaginateTheOldCursorWhileRefreshIsStaged() async throws {
+        let requests = Mutex<[Int]>([])
+        var services = services()
+        services.community.spaceVideosOperation = { _, page in
+            let request = requests.withLock { pages in
+                pages.append(page)
+                return pages.count
+            }
+            let bvid: String
+            switch page {
+            case 1: bvid = request == 1 ? "BVOldFirst" : "BVNewFirst"
+            case 2: bvid = request == 2 ? "BVOldSecond" : "BVNewSecond"
+            default: bvid = "BVStaleThird"
+            }
+            return try JSONDecoder().decode(SpaceVideoPage.self, from: Data(
+                "{\"list\":{\"vlist\":[{\"bvid\":\"\(bvid)\"}]},\"page\":{\"count\":4}}".utf8))
+        }
+        let model = SpaceViewModel(mid: 42, services: services)
+        await model.reloadVideos()
+        await model.loadReplacementPage()
+        let staged = await model.stageVideosRefresh()
+        XCTAssertTrue(staged)
+        let oldTail = try XCTUnwrap(model.videos.last)
+
+        await model.loadMoreVideosIfNeeded(current: oldTail)
+        await model.loadReplacementPage()
+        XCTAssertEqual(requests.withLock { $0 }, [1, 2, 1])
+        XCTAssertEqual(model.videos.map(\.bvid), ["BVOldFirst", "BVOldSecond"])
+
+        model.commitVideosRefresh()
+        await model.loadReplacementPage()
+        XCTAssertEqual(requests.withLock { $0 }, [1, 2, 1, 2])
+        XCTAssertEqual(model.videos.map(\.bvid), ["BVNewFirst", "BVNewSecond"])
     }
 
     private func services() -> ApplicationServices {

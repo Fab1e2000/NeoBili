@@ -92,6 +92,7 @@ App target 包含 App、Application、Features、Platform 和共享 UI。Applica
 播放器事件、画质与手势设置值属于 Domain；mpv 加载和渲染宿主、窗口方向属于 Platform。观看上报、列表删除/入场状态以及设置持久化属于 Application。Domain 不持有 UserDefaults；设备偏好的读取适配位于 Data，纯 URL 归一化位于 Domain。
 
 UP 主空间按「投稿 / 合集 / 动态」组织三栏，各栏独立滚动和刷新，共享资料头部的折叠位置。
+投稿刷新暂存后暂停分页，首批换入后按新游标判断可见卡片是否触发分页。
 `SpaceViewModel` 组合 `SpaceCollectionsModel` 和 `DynamicFeedModel`，首次进入「合集」时加载合集和系列。
 `SpaceCollectionDetailModel` 随导航继承服务与视频过滤依赖，根据合集或系列类型调用 `CommunityService` 的分集操作，
 与目录共用分页和暂存刷新，排序切换使前一排序的请求失效。目录和分集均复用 `VideoListCard`。

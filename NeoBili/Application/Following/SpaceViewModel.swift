@@ -124,47 +124,33 @@ final class SpaceViewModel {
     }
 
     func reloadVideos() async {
-        guard !isLoadingVideos else { return }
-        let request = UUID()
-        videosRequestID = request
-        isLoadingMoreVideos = false
-        isLoadingVideos = true
-        videosError = nil
-        defer { if videosRequestID == request { isLoadingVideos = false } }
-
-        do {
-            let result = try await services.community.spaceVideos(mid: mid, page: 1)
-            guard videosRequestID == request, !Task.isCancelled else { return }
-            videosGeneration += 1
-            videos = Self.removingDuplicates(result.videos)
-            page = 1
-            hasMoreVideos = result.hasMore(after: videos.count)
-        } catch {
-            guard videosRequestID == request, !Task.isCancelled, !error.isCancellation else { return }
-            // 刷新失败保留已可读的投稿和分页游标；首屏失败仍展示错误页。
-            if videos.isEmpty { hasMoreVideos = false }
-            videosError = error.loadFailureDescription
-        }
+        _ = await loadFirstVideosPage(staged: false)
     }
 
     /// 取回第一页投稿但不改动当前列表；成功后由 `commitVideosRefresh()` 换入。
     func stageVideosRefresh() async -> Bool {
-        guard !isLoadingVideos else { return false }
+        await loadFirstVideosPage(staged: true)
+    }
+
+    private func loadFirstVideosPage(staged: Bool) async -> Bool {
+        guard !isLoadingVideos, stagedVideos == nil, !Task.isCancelled else { return false }
         let request = UUID()
         videosRequestID = request
         isLoadingMoreVideos = false
         isLoadingVideos = true
         videosError = nil
-        stagedVideos = nil
         defer { if videosRequestID == request { isLoadingVideos = false } }
         do {
             let result = try await services.community.spaceVideos(mid: mid, page: 1)
             guard videosRequestID == request, !Task.isCancelled else { return false }
             let list = Self.removingDuplicates(result.videos)
             stagedVideos = (list, result.hasMore(after: list.count))
+            if !staged { commitVideosRefresh() }
             return true
         } catch {
             guard videosRequestID == request, !Task.isCancelled, !error.isCancellation else { return false }
+            // 刷新失败时保留现有分页游标。首屏加载失败时只允许重试第一页。
+            if !staged, videos.isEmpty { hasMoreVideos = false }
             videosError = error.loadFailureDescription
             return false
         }
@@ -194,7 +180,8 @@ final class SpaceViewModel {
     }
 
     func loadReplacementPage() async {
-        guard hasMoreVideos, !isLoadingVideos, !isLoadingMoreVideos else { return }
+        // 刷新已取回、尚未提交时，屏幕仍引用旧投稿，不能再按旧游标发请求。
+        guard stagedVideos == nil, hasMoreVideos, !isLoadingVideos, !isLoadingMoreVideos, !Task.isCancelled else { return }
         let request = videosRequestID
         isLoadingMoreVideos = true
         defer { if videosRequestID == request { isLoadingMoreVideos = false } }
