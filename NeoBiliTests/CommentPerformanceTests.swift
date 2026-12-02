@@ -365,8 +365,11 @@ final class CommentPerformanceTests: XCTestCase {
             scheme: .light, theme: .pink, includesTimes: false, allowsReply: true)
         let layout = CommentRowGeometry.prepared(row, environment: environment)
         let textView = RecordingCommentTextView()
-        textView.configure(layout.message, theme: .systemPink, surface: .systemBackground, store: emoteStore,
-                           scale: environment.scale, commands: { [] }, open: { _ in })
+        func bind(theme: UIColor = .systemPink, commands: @escaping () -> [CommentMenuCommand] = { [] }) {
+            textView.configure(layout.message, theme: theme, surface: .systemBackground, store: emoteStore,
+                               scale: environment.scale, commands: commands, open: { _ in })
+        }
+        bind()
         textView.invalidatedFrames.removeAll()
 
         let url = try XCTUnwrap(URL(string: "https://example.invalid/repeat.png"))
@@ -391,10 +394,32 @@ final class CommentPerformanceTests: XCTestCase {
         textView.invalidatedFrames.removeAll()
         for (emote, bitmap) in bitmaps { textView.updateImage(bitmap, for: emote) }
         XCTAssertTrue(textView.invalidatedFrames.isEmpty)
+
+        textView.fullInvalidations = 0
+        bind(commands: { [.init(id: "copy", title: "复制全文", symbol: "doc.on.doc", perform: {})] })
+        XCTAssertEqual(textView.fullInvalidations, 0, "Rebinding actions does not change the paragraph bitmap")
+        let paragraph = try XCTUnwrap(textView.accessibilityElements?.first as? UIAccessibilityElement)
+        XCTAssertEqual(paragraph.accessibilityCustomActions?.first?.name, "复制全文")
+
+        bind(theme: .systemTeal)
+        XCTAssertEqual(textView.fullInvalidations, 1)
+        let replacement = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        emoteStore.insertOriginalForTesting(replacement, for: url)
+        bind(theme: .systemTeal)
+        XCTAssertEqual(textView.fullInvalidations, 2, "A replacement emote still invalidates the paragraph")
     }
 
     private final class RecordingCommentTextView: NativeCommentTextView {
+        var fullInvalidations = 0
         var invalidatedFrames: [CGRect] = []
+
+        override func setNeedsDisplay() {
+            super.setNeedsDisplay()
+            fullInvalidations += 1
+        }
 
         override func setNeedsDisplay(_ rect: CGRect) {
             super.setNeedsDisplay(rect)

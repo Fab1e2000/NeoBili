@@ -433,6 +433,7 @@ class NativeCommentTextView: UIView {
     private var text: CommentTextLayout?
     private var images: [CommentTextLayout.Emote: UIImage] = [:]
     private var theme = UIColor.tintColor
+    private var drawingTraits: UITraitCollection?
     private var open: ((URL) -> Void)?
     private var commands: (() -> [CommentMenuCommand])?
 
@@ -451,9 +452,17 @@ class NativeCommentTextView: UIView {
 
     func configure(_ item: CommentRowGeometry.TextFrame, theme: UIColor, surface: UIColor, store: CommentEmoteStore,
                    scale: CGFloat, commands: @escaping () -> [CommentMenuCommand], open: @escaping (URL) -> Void) {
-        frame = item.frame
-        backgroundColor = surface
-        if text !== item.text, !images.isEmpty {
+        let textChanged = text !== item.text
+        let surfaceChanged = backgroundColor != surface
+        let scaleChanged = contentScaleFactor != scale
+        let traits = traitCollection
+        var needsRedraw = textChanged || bounds.size != item.frame.size
+            || self.theme != theme || surfaceChanged || scaleChanged
+            || traits.hasDifferentColorAppearance(comparedTo: drawingTraits)
+        drawingTraits = traits
+        if frame != item.frame { frame = item.frame }
+        if surfaceChanged { backgroundColor = surface }
+        if textChanged, !images.isEmpty {
             images = images.filter { item.text.emoteFramesByURL[$0.key.url]?[$0.key] != nil }
         }
         text = item.text
@@ -463,14 +472,17 @@ class NativeCommentTextView: UIView {
         for (url, variants) in item.text.emoteFramesByURL {
             for emote in variants.keys {
                 // A visible paragraph can still use its bitmap after cache eviction.
-                if let image = store.image(for: url, height: emote.size.height, scale: emote.size.scale, observesChanges: false) {
+                if let image = store.image(for: url, height: emote.size.height, scale: emote.size.scale, observesChanges: false),
+                   images[emote] !== image {
                     images[emote] = image
+                    needsRedraw = true
                 }
             }
         }
-        contentScaleFactor = scale
+        if scaleChanged { contentScaleFactor = scale }
         isHidden = false
-        setNeedsDisplay()
+        // Changes such as a like or reply count still rebind the actions.
+        if needsRedraw { setNeedsDisplay() }
     }
 
     func reset() {
