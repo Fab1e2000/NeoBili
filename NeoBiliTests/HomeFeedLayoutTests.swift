@@ -1,5 +1,7 @@
 @testable import NeoBiliData
 @testable import NeoBiliDomain
+import Observation
+import Synchronization
 import XCTest
 @testable import NeoBili
 
@@ -79,7 +81,14 @@ final class HomeFeedLayoutTests: XCTestCase {
         XCTAssertNotNil(model.errorMessage)
         XCTAssertEqual(model.videos.map(\.aid), [1])
         await model.loadReplacementPage()
+        let listChanges = Mutex(0)
+        withObservationTracking {
+            _ = model.videos
+        } onChange: {
+            listChanges.withLock { $0 += 1 }
+        }
         await model.loadReplacementPage()
+        XCTAssertEqual(listChanges.withLock { $0 }, 0, "A duplicate-only page must not invalidate the feed")
         await model.loadReplacementPage()
         await model.loadReplacementPage() // No cursor: no extra request.
         XCTAssertEqual(requested.map(\.appCursor), [0, 1745482992, 1745482992, 1745482980, 1745482970])
@@ -88,6 +97,35 @@ final class HomeFeedLayoutTests: XCTestCase {
         XCTAssertEqual(requested[1], requested[2], "Retry preserves the complete request")
         XCTAssertEqual(model.videos.map(\.aid), [1, 2])
         XCTAssertNil(model.errorMessage)
+    }
+
+    func testPaginationAcceptsIDsDroppedByRefreshAndFeedback() async throws {
+        let suite = "neobili.home-pagination.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: RecommendationFilter.keepLastDataKey)
+        let session = UUID()
+        let initial = (1...201).map(video)
+        let fresh = video(300)
+        var requests = 0
+        let model = HomeViewModel(defaults: defaults, source: .app, dislikeVideo: { _, _ in },
+            currentAccount: { .init(hasAppCredential: false) }, currentSessionID: { session },
+            fetchRecommendations: { request in
+                requests += 1
+                let next = request.next(appCursor: requests)
+                switch requests {
+                case 1: return .init(videos: initial, nextRequest: next)
+                case 2: return .init(videos: [fresh, fresh], nextRequest: next)
+                default: return .init(videos: [fresh, initial[0], initial[200], initial[200]], nextRequest: nil)
+                }
+            })
+        await model.loadInitial()
+        await model.refresh()
+        XCTAssertEqual(model.videos.map(\.aid), [300] + Array(1...50))
+        _ = await model.dislikeWebRecommendation(initial[0], dislike: true)
+        await model.loadReplacementPage()
+        XCTAssertEqual(model.videos.map(\.aid), [300] + Array(2...50) + [1, 201])
+        XCTAssertEqual(requests, 3)
     }
 
     func testSavedSourceChangeWaitsForRestartAndAccountChangeResetsCursor() async {

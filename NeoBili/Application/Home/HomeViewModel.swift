@@ -101,6 +101,7 @@ final class HomeViewModel {
     @ObservationIgnored let filtering: VideoFilterDependencies
     @ObservationIgnored private let feedbackService: RecommendationService
     private(set) var videos: [VideoSummary] = []
+    @ObservationIgnored private var videoIDs: Set<String> = []
     private(set) var exposurePolicy = RecommendationExposurePolicy()
     private(set) var isLoading = false
     private(set) var isLoadingMore = false
@@ -196,7 +197,11 @@ final class HomeViewModel {
                 let removed = videos.prefix(boundary).count { $0.owner.mid == owner.mid }
                 lastRefreshAt = boundary - removed
             }
-            videos.removeAll { $0.owner.mid == owner.mid }
+            videos.removeAll { video in
+                guard video.owner.mid == owner.mid else { return false }
+                videoIDs.remove(video.bvid)
+                return true
+            }
             videosRevision += 1
             return String(localized: "已拉黑 \(owner.name)")
         } catch {
@@ -209,6 +214,7 @@ final class HomeViewModel {
     private func remove(_ video: VideoSummary) {
         guard let index = videos.firstIndex(where: { $0.bvid == video.bvid }) else { return }
         videos.remove(at: index)
+        videoIDs.remove(video.bvid)
         videosRevision += 1
         if let lastRefreshAt, index < lastRefreshAt { self.lastRefreshAt = lastRefreshAt - 1 }
     }
@@ -360,7 +366,7 @@ final class HomeViewModel {
     }
 
     func loadMoreIfNeeded(current video: VideoSummary, hidingKnownPortraitVideos hidesPortraitVideos: Bool = false) async {
-        guard !isLoading, pendingRefresh == nil else { return }
+        guard !isLoading, pendingRefresh == nil, nextRequest != nil else { return }
         // 每张卡出现都会调用：只从末尾往前看最后 5 张可见视频，
         // 不在滚动时把整个列表过滤一遍。
         let tail = videos.reversed().lazy
@@ -472,11 +478,13 @@ final class HomeViewModel {
     /// 旧列表超过 200 条时只保留前 50 条，避免连续刷新让内存无限增长。
     /// 两项都可以在推荐流设置里关掉：不保留就整页换新，不提示就不插提示卡。
     private func applyRefresh(_ batch: [VideoSummary]) {
-        let newVideos = Self.removingDuplicates(from: batch)
+        var refreshedIDs: Set<String> = []
+        let newVideos = batch.filter { refreshedIDs.insert($0.bvid).inserted }
         guard !newVideos.isEmpty else { return }
 
         let keepsLastData = defaults.object(forKey: RecommendationFilter.keepLastDataKey) as? Bool ?? true
         guard keepsLastData, !videos.isEmpty else {
+            videoIDs = refreshedIDs
             videos = newVideos
             videosRevision += 1
             lastRefreshAt = nil
@@ -484,9 +492,9 @@ final class HomeViewModel {
         }
 
         let keepCount = videos.count > 200 ? 50 : videos.count
-        let newIDs = Set(newVideos.map(\.bvid))
-        let previousVideos = videos.prefix(keepCount).filter { !newIDs.contains($0.bvid) }
+        let previousVideos = videos.prefix(keepCount).filter { refreshedIDs.insert($0.bvid).inserted }
 
+        videoIDs = refreshedIDs
         videos = newVideos + previousVideos
         videosRevision += 1
         let showsTip = defaults.object(forKey: RecommendationFilter.lastSeenTipKey) as? Bool ?? true
@@ -495,15 +503,9 @@ final class HomeViewModel {
 
     /// 分页只追加尚未出现的视频，避免重复 bvid 破坏 SwiftUI 卡片标识。
     private func appendUnique(_ batch: [VideoSummary]) {
-        let existingIDs = Set(videos.map(\.bvid))
-        let uniqueBatch = Self.removingDuplicates(from: batch)
-            .filter { !existingIDs.contains($0.bvid) }
+        let uniqueBatch = batch.filter { videoIDs.insert($0.bvid).inserted }
+        guard !uniqueBatch.isEmpty else { return }
         videos.append(contentsOf: uniqueBatch)
-        if !uniqueBatch.isEmpty { videosRevision += 1 }
-    }
-
-    private static func removingDuplicates(from videos: [VideoSummary]) -> [VideoSummary] {
-        var seen = Set<String>()
-        return videos.filter { seen.insert($0.bvid).inserted }
+        videosRevision += 1
     }
 }
