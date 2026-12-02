@@ -31,6 +31,7 @@ final class DynamicFeedModel {
 
     /// 随已提交列表维护的身份索引；不参与视图观察。
     @ObservationIgnored private var entryIDs: Set<String> = []
+    @ObservationIgnored private var seenOffsets: Set<String> = []
     /// 下一页的游标。空串表示要从头取。
     private var offset = ""
     private var page = 1
@@ -140,6 +141,7 @@ final class DynamicFeedModel {
         entryIDs = Set(entries.map(\.id))
         offset = feed.offset
         hasMore = feed.hasMore && !feed.offset.isEmpty
+        seenOffsets = hasMore ? [offset] : []
         page = 1
     }
 
@@ -169,14 +171,21 @@ final class DynamicFeedModel {
         defer { if loadGeneration == generation { isLoadingMore = false } }
 
         do {
-            let feed = try await fetch(page: page + 1, offset: offset)
-            guard likeStore.sessionID == accountSessionID, loadGeneration == generation, !Task.isCancelled else { return }
-            page += 1
-            offset = feed.offset
-            hasMore = feed.hasMore && !feed.offset.isEmpty && !feed.items.isEmpty
-            // 每页只转换一次；去重集合随分页增量维护，长列表不再反复扫描历史内容。
-            let incoming = feed.entries.filter { entryIDs.insert($0.id).inserted }
-            entries.append(contentsOf: incoming)
+            while hasMore {
+                try Task.checkCancellation()
+                let feed = try await fetch(page: page + 1, offset: offset)
+                guard likeStore.sessionID == accountSessionID, loadGeneration == generation, !Task.isCancelled else { return }
+                page += 1
+                offset = feed.offset
+                hasMore = feed.hasMore && !offset.isEmpty && seenOffsets.insert(offset).inserted
+
+                // 没有新行时，可见尾行不会再次触发分页。沿有效游标继续，失败后从已推进的游标重试。
+                let incoming = feed.entries.filter { entryIDs.insert($0.id).inserted }
+                if !incoming.isEmpty {
+                    entries.append(contentsOf: incoming)
+                    return
+                }
+            }
         } catch {
             // 翻页失败不打扰用户：列表里已有的内容仍然能看。
         }

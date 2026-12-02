@@ -36,6 +36,78 @@ final class DynamicFeedPerformanceTests: XCTestCase {
         XCTAssertEqual(model.entries.map(\.id), (0..<12).map(String.init))
     }
 
+    func testPaginationContinuesAcrossPagesWithoutNewEntries() async throws {
+        let first = try page(ids: ["first"], offset: "first")
+        let duplicate = try page(ids: ["first"], offset: "duplicate")
+        let unsupported = try page(ids: ["forwarded"], offset: "unsupported", type: "DYNAMIC_TYPE_FORWARD")
+        let last = try page(ids: ["next"], offset: "", hasMore: false)
+        let pages = [first, duplicate, unsupported, last]
+        var requestedPages: [Int] = []
+        var requestedOffsets: [String?] = []
+        let model = DynamicFeedModel(source: .following, likeStore: VideoLikeStore()) { _, number, offset in
+            requestedPages.append(number)
+            requestedOffsets.append(offset)
+            guard pages.indices.contains(number - 1) else { throw URLError(.badServerResponse) }
+            return pages[number - 1]
+        }
+
+        await model.loadInitial()
+        await model.loadMoreIfNeeded(current: try XCTUnwrap(first.entries.first))
+
+        XCTAssertEqual(requestedPages, [1, 2, 3, 4])
+        XCTAssertEqual(requestedOffsets, [nil, "first", "duplicate", "unsupported"])
+        XCTAssertEqual(model.entries.map(\.id), ["first", "next"])
+        XCTAssertFalse(model.isLoadingMore)
+    }
+
+    func testPaginationStopsAtCursorCycleAfterKeepingNewEntries() async throws {
+        let pages = [try page(ids: ["a"], offset: "a"),
+                     try page(ids: ["b"], offset: "b"),
+                     try page(ids: ["c"], offset: "a")]
+        var requestedPages: [Int] = []
+        let model = DynamicFeedModel(source: .space(hostMid: 1), likeStore: VideoLikeStore()) { _, number, _ in
+            requestedPages.append(number)
+            guard pages.indices.contains(number - 1) else { throw URLError(.badServerResponse) }
+            return pages[number - 1]
+        }
+
+        await model.loadInitial()
+        await model.loadReplacementPage()
+        await model.loadReplacementPage()
+        await model.loadReplacementPage()
+
+        XCTAssertEqual(requestedPages, [1, 2, 3])
+        XCTAssertEqual(model.entries.map(\.id), ["a", "b", "c"])
+    }
+
+    func testPaginationFailureRetriesFromTheLastSuccessfullyAdvancedOffset() async throws {
+        let first = try page(ids: ["first"], offset: "first")
+        let duplicate = try page(ids: ["first"], offset: "duplicate")
+        let last = try page(ids: ["next"], offset: "", hasMore: false)
+        var requestedPages: [Int] = []
+        var requestedOffsets: [String?] = []
+        let model = DynamicFeedModel(source: .following, likeStore: VideoLikeStore()) { _, number, offset in
+            requestedPages.append(number)
+            requestedOffsets.append(offset)
+            switch requestedPages.count {
+            case 1: return first
+            case 2: return duplicate
+            case 3: throw URLError(.notConnectedToInternet)
+            default: return last
+            }
+        }
+
+        await model.loadInitial()
+        await model.loadReplacementPage()
+        XCTAssertEqual(model.entries.map(\.id), ["first"])
+        XCTAssertFalse(model.isLoadingMore)
+        await model.loadReplacementPage()
+
+        XCTAssertEqual(requestedPages, [1, 2, 3, 3])
+        XCTAssertEqual(requestedOffsets, [nil, "first", "duplicate", "duplicate"])
+        XCTAssertEqual(model.entries.map(\.id), ["first", "next"])
+    }
+
     func testRefreshDropsOldIdentityIndexAndAllowsOldIDsInNewPages() async throws {
         let first = try page(ids: ["old"])
         let refreshed = try page(ids: ["new"])
@@ -139,12 +211,13 @@ final class DynamicFeedPerformanceTests: XCTestCase {
         XCTAssertFalse(model.isLoading)
     }
 
-    private func page(ids: [String], text: String = "test") throws -> DynamicFeedPage {
+    private func page(ids: [String], text: String = "test", offset: String = "cursor",
+                      hasMore: Bool = true, type: String = "DYNAMIC_TYPE_WORD") throws -> DynamicFeedPage {
         let items: [[String: Any]] = ids.map {
-            ["id_str": $0, "type": "DYNAMIC_TYPE_WORD",
+            ["id_str": $0, "type": type,
              "modules": ["module_dynamic": ["desc": ["text": text]]]]
         }
-        let data = try JSONSerialization.data(withJSONObject: ["has_more": true, "offset": "cursor", "items": items])
+        let data = try JSONSerialization.data(withJSONObject: ["has_more": hasMore, "offset": offset, "items": items])
         return try JSONDecoder().decode(DynamicFeedPage.self, from: data)
     }
 }
