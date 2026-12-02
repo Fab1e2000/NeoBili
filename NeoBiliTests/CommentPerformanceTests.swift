@@ -77,6 +77,51 @@ final class CommentPerformanceTests: XCTestCase {
         await fulfillment(of: [cancelled], timeout: 2)
     }
 
+    func testPreparedRowPrefetchLoadsMissingPictureAndSkipsWarmRow() async throws {
+        let comment = try JSONDecoder().decode(Comment.self, from: Data("""
+        {"rpid":85,"ctime":1,"like":0,"rcount":0,
+         "member":{"uname":"测试","avatar":"https://example.invalid/avatar.jpg"},
+         "content":{"message":"[doge]","emote":{"[doge]":{"url":"https://example.invalid/warm.png"}},
+                    "pictures":[{"img_src":"https://example.invalid/picture.jpg","img_width":320,"img_height":180}]}}
+        """.utf8))
+        let row = CommentsViewModel(aid: 1).rowModel(for: comment)
+        let environment = CommentGeometryEnvironment(width: 390, size: .large, scale: 3, bold: false,
+            scheme: .light, theme: .pink, includesTimes: false, allowsReply: true)
+        let geometry = CommentRowGeometry.prepared(row, environment: environment)
+        let avatar = try XCTUnwrap(geometry.resources.images.first { $0.slot == .avatar })
+        let picture = try XCTUnwrap(geometry.resources.images.first { $0.slot == .picture(0) })
+        let emote = try XCTUnwrap(geometry.resources.emotes.first)
+        let bitmap = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+            UIColor.systemPink.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let data = try XCTUnwrap(bitmap.jpegData(compressionQuality: 0.8))
+        let store = CommentEmoteStore(notifications: NotificationCenter()) { _ in
+            XCTFail("Cached emotes should reuse their rendered variant")
+            throw URLError(.notConnectedToInternet)
+        }
+        store.insertOriginalForTesting(bitmap, for: emote.key)
+        for size in emote.value {
+            XCTAssertNotNil(store.image(for: emote.key, height: size.height, scale: size.scale))
+        }
+        let pipeline = BiliImagePipeline(cache: BiliImageCache(notifications: NotificationCenter())) { url in
+            XCTAssertEqual(url, picture.url)
+            return data
+        }
+        pipeline.cache.insert(bitmap, for: avatar.url)
+
+        let prefetch = CommentPrefetchController()
+        defer { prefetch.cancelAll() }
+        let path = IndexPath(item: 1, section: 0)
+        let task = try XCTUnwrap(prefetch.prefetch(at: path, row: row, environment: environment,
+            store: store, pipeline: pipeline, geometry: geometry))
+        await task.value
+        XCTAssertNotNil(pipeline.cache.cachedImage(for: picture.url, pixelSize: picture.pixels))
+        prefetch.cancel(at: [path])
+        XCTAssertNil(prefetch.prefetch(at: path, row: row, environment: environment,
+            store: store, pipeline: pipeline, geometry: geometry))
+    }
+
     func testRepeatedDisplayDoesNotOrphanNativeEmoteLoad() async throws {
         let started = expectation(description: "visible cell starts the emote request")
         let cancelled = expectation(description: "leaving the screen cancels the original request")

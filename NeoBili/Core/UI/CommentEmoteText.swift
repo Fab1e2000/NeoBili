@@ -77,6 +77,10 @@ final class CommentEmoteStore {
         let size: RenderSize
     }
 
+    func needsRender(for url: URL, sizes: Set<RenderSize>) -> Bool {
+        sizes.contains { scaledCache.value(for: RenderRequest(url: url, size: $0)) == nil }
+    }
+
     /// 返回已按目标高度缩放的表情。未就绪时调用方使用同尺寸占位图。
     func image(for url: URL, height: CGFloat, scale: CGFloat = 1, observesChanges: Bool = true) -> UIImage? {
         let request = RenderRequest(url: url, size: RenderSize(height: height, scale: scale))
@@ -105,9 +109,7 @@ final class CommentEmoteStore {
                 if sizes.isEmpty {
                     guard originalsCache.value(for: url) == nil else { continue }
                 } else {
-                    guard sizes.contains(where: {
-                        scaledCache.value(for: RenderRequest(url: url, size: $0)) == nil
-                    }) else { continue }
+                    guard needsRender(for: url, sizes: sizes) else { continue }
                 }
                 group.addTask { [weak self] in await self?.load(url: url, sizes: sizes) }
             }
@@ -126,9 +128,7 @@ final class CommentEmoteStore {
 
     func preload(renderSizes: [URL: Set<RenderSize>]) async {
         await withTaskGroup(of: Void.self) { group in
-            for (url, sizes) in renderSizes where sizes.contains(where: {
-                scaledCache.value(for: RenderRequest(url: url, size: $0)) == nil
-            }) {
+            for (url, sizes) in renderSizes where needsRender(for: url, sizes: sizes) {
                 guard !Task.isCancelled else { break }
                 group.addTask { [weak self] in await self?.load(url: url, sizes: sizes) }
             }

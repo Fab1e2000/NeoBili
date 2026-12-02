@@ -12,6 +12,13 @@ struct CommentResources: Sendable {
     let images: [Image]
     let emotes: [URL: Set<CommentEmoteStore.RenderSize>]
 
+    var isEmpty: Bool { images.isEmpty && emotes.isEmpty }
+
+    private init(images: [Image], emotes: [URL: Set<CommentEmoteStore.RenderSize>]) {
+        self.images = images
+        self.emotes = emotes
+    }
+
     init(comment: Comment, avatarSize: CGSize, pictures: [CommentRowGeometry.Picture],
          message: CommentTextLayout, previews: [CommentRowGeometry.TextFrame], scale: CGFloat) {
         var images: [Image] = []
@@ -41,6 +48,12 @@ struct CommentResources: Sendable {
         emotes = sizes
     }
 
+    @MainActor
+    func uncached(store: CommentEmoteStore, pipeline: BiliImagePipeline) -> Self {
+        Self(images: images.filter { BiliImageMemoryCache.image(for: $0.url, pixelSize: $0.pixels, pipeline: pipeline) == nil },
+             emotes: emotes.filter { store.needsRender(for: $0.key, sizes: $0.value) })
+    }
+
     private static func thumbnail(_ url: URL, suffix: String) -> URL {
         guard ViewerImage.canResize(url), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let base = parts.percentEncodedPath.split(separator: "@", maxSplits: 1).first else { return url }
@@ -58,14 +71,23 @@ final class CommentPrefetchController {
     private var pending: [IndexPath: Entry] = [:]
     private var displayed: [ObjectIdentifier: Entry] = [:]
 
+    @discardableResult
     func prefetch(at path: IndexPath, row: CommentRowModel, environment: CommentGeometryEnvironment,
-                  store: CommentEmoteStore, pipeline: BiliImagePipeline, geometry: CommentRowGeometry? = nil) {
-        guard pending[path] == nil else { return }
+                  store: CommentEmoteStore, pipeline: BiliImagePipeline,
+                  geometry: CommentRowGeometry? = nil) -> Task<Void, Never>? {
+        guard pending[path] == nil else { return nil }
+        let missing = geometry?.resources.uncached(store: store, pipeline: pipeline)
+        guard missing?.isEmpty != true else { return nil }
         let task = Task(priority: .utility) {
-            let prepared: CommentRowGeometry? = if let geometry { geometry } else {
-                try? await CommentRowGeometry.prepare([row], environment: environment).first
+            let resources: CommentResources
+            if let missing {
+                resources = missing
+            } else {
+                guard let prepared = try? await CommentRowGeometry.prepare([row], environment: environment).first,
+                      !Task.isCancelled else { return }
+                resources = prepared.resources.uncached(store: store, pipeline: pipeline)
             }
-            guard let resources = prepared?.resources, !Task.isCancelled else { return }
+            guard !resources.isEmpty, !Task.isCancelled else { return }
             await withTaskGroup(of: Void.self) { group in
                 if !resources.emotes.isEmpty {
                     group.addTask { await store.preload(renderSizes: resources.emotes) }
@@ -80,6 +102,7 @@ final class CommentPrefetchController {
             }
         }
         pending[path] = Entry(id: row.comment.id, task: task)
+        return task
     }
 
     func reconcile(_ idAt: (IndexPath) -> Int?) {
