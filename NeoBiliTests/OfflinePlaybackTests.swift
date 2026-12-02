@@ -110,12 +110,24 @@ final class OfflinePlaybackTests: XCTestCase {
     }
 
     func testSubtitleLanguageAndSeekBoundaries() {
-        let track = OfflineSubtitleTrack(id: "en", language: "en", title: "English", cues: [
-            .init(from: 0, to: 1, content: "First"), .init(from: 2, to: 4, content: "Second")])
+        var track = OfflineSubtitleTrack(id: "en", language: "en", title: "English", cues: [
+            .init(from: 0, to: 1, content: "First"),
+            .init(from: 2, to: 4, content: "Second"),
+            .init(from: 2, to: 3, content: "Overlap"),
+            .init(from: 5, to: 5, content: "Instant")
+        ])
         XCTAssertEqual(track.text(at: 0), "First")
         XCTAssertEqual(track.text(at: 1), "")
+        XCTAssertEqual(track.text(at: 2), "Second\nOverlap")
         XCTAssertEqual(track.text(at: 3), "Second")
+        XCTAssertEqual(track.text(at: 5), "")
         XCTAssertEqual(track.text(at: 0.5), "First")
+
+        track.cues.append(.init(from: 0.25, to: 2.75, content: "Appended"))
+        XCTAssertEqual(track.text(at: 2.5), "Second\nOverlap\nAppended")
+        track.cues = [.init(from: 1, to: 6, content: "Replacement")]
+        XCTAssertEqual(track.text(at: 0.5), "")
+        XCTAssertEqual(track.text(at: 5), "Replacement")
     }
 
     func testSharedImageLoaderReadsCachedCoversWithoutNetwork() async throws {

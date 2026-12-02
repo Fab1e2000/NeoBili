@@ -138,13 +138,54 @@ public struct OfflineSubtitleTrack: Sendable, Identifiable {
     public var id: String
     public var language: String
     public var title: String
-    public var cues: [OfflineSubtitleCue]
+    public var cues: [OfflineSubtitleCue] {
+        didSet { latestEndTimes = Self.makeLatestEndTimes(cues) }
+    }
+    private var latestEndTimes: [Double]?
+
     public init(id: String, language: String, title: String, cues: [OfflineSubtitleCue]) {
         self.id = id; self.language = language; self.title = title; self.cues = cues
+        latestEndTimes = Self.makeLatestEndTimes(cues)
     }
+
     public func text(at time: Double) -> String {
-        cues.filter { $0.from <= time && time < $0.to }.map(\.content).joined(separator: "\n")
+        guard let latestEndTimes else {
+            return cues.lazy.filter { $0.from <= time && time < $0.to }.map(\.content).joined(separator: "\n")
+        }
+        // Every cue before this index has ended, even when cues overlap.
+        var lower = 0
+        var upper = latestEndTimes.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if latestEndTimes[middle] <= time { lower = middle + 1 }
+            else { upper = middle }
+        }
+        guard lower < cues.count, cues[lower].from <= time else { return "" }
+        var text = cues[lower].content
+        for cue in cues[(lower + 1)...] {
+            if cue.from > time { break }
+            if time < cue.to {
+                text += "\n"
+                text += cue.content
+            }
+        }
+        return text
     }
+
+    private static func makeLatestEndTimes(_ cues: [OfflineSubtitleCue]) -> [Double]? {
+        var latestEndTimes: [Double] = []
+        latestEndTimes.reserveCapacity(cues.count)
+        var previousStart = -Double.infinity
+        var latestEnd = -Double.infinity
+        for cue in cues {
+            guard cue.from.isFinite, cue.to.isFinite, cue.from >= previousStart else { return nil }
+            latestEnd = max(latestEnd, cue.to)
+            latestEndTimes.append(latestEnd)
+            previousStart = cue.from
+        }
+        return latestEndTimes
+    }
+
     public static func decode(_ data: Data) throws -> [OfflineSubtitleCue] {
         struct File: Decodable { let body: [OfflineSubtitleCue] }
         let cues = try JSONDecoder().decode(File.self, from: data).body
