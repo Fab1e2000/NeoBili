@@ -104,8 +104,15 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-        func configure(title: String, metadata: String, description: String, expanded: Bool, typeSize: DynamicTypeSize) {
+        @discardableResult
+        func configure(title: String, metadata: String, description: String, expanded: Bool, typeSize: DynamicTypeSize) -> Bool {
             let fontChanged = self.typeSize != typeSize
+            let titleChanged = titleLabel.text != title
+            let metadataChanged = metadataLabel.text != metadata
+            let descriptionChanged = descriptionText != description
+            guard fontChanged || titleChanged || metadataChanged || descriptionChanged || self.expanded != expanded else {
+                return false
+            }
             if fontChanged {
                 self.typeSize = typeSize
                 let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
@@ -115,9 +122,6 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
                 descriptionView?.font = AppFont.preferred(.subheadline, traits: traits)
             }
             // Expansion never assigns or retypesets the title.
-            let titleChanged = titleLabel.text != title
-            let metadataChanged = metadataLabel.text != metadata
-            let descriptionChanged = descriptionText != description
             let previouslyHadDescription = hasDescription
             if titleChanged { titleLabel.text = title }
             if metadataChanged { metadataLabel.text = metadata }
@@ -150,6 +154,7 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
             titleLabel.accessibilityValue = hasDescription ? (expanded ? String(localized: "已展开") : String(localized: "已收起")) : nil
             invalidateIntrinsicContentSize()
             setNeedsLayout()
+            return true
         }
 
         private func makeDescriptionView(typeSize: DynamicTypeSize) -> UITextView {

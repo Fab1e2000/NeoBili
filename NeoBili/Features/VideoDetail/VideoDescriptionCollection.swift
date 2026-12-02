@@ -481,8 +481,9 @@ final class IntroductionCollectionCell: UICollectionViewCell {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     func configure(_ card: VideoIntroductionCard, typeSize: DynamicTypeSize, bottomSpacing: CGFloat) {
+        let spacingChanged = self.bottomSpacing != bottomSpacing
         self.bottomSpacing = bottomSpacing
-        introductionView.configure(title: card.title,
+        let contentChanged = introductionView.configure(title: card.title,
             metadata: card.metadata,
             description: card.desc, expanded: card.isExpanded, typeSize: typeSize)
         introductionView.onToggle = { [weak self] in
@@ -496,7 +497,7 @@ final class IntroductionCollectionCell: UICollectionViewCell {
             if UIAccessibility.isReduceMotionEnabled { UIView.performWithoutAnimation(update) }
             else { update() }
         }
-        setNeedsLayout()
+        if contentChanged || spacingChanged { setNeedsLayout() }
     }
     var measuredHeight: CGFloat { introductionView.height(for: max(1, bounds.width - 32)) + bottomSpacing }
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {

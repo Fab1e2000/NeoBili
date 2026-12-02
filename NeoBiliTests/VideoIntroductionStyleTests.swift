@@ -49,6 +49,35 @@ final class VideoIntroductionStyleTests: XCTestCase {
         XCTAssertGreaterThan(view.height(for: 360), shortExpanded)
     }
 
+    func testRebindingEquivalentIntroductionKeepsAccessibilityActionAndUsesCurrentBinding() throws {
+        let cell = IntroductionCollectionCell(frame: CGRect(x: 0, y: 0, width: 390, height: 100))
+        var initialExpansion = false
+        var replacementExpansion = false
+        func card(_ isExpanded: Binding<Bool>) -> VideoIntroductionCard {
+            VideoIntroductionCard(title: "简介标题", metadata: "播放 · 发布时间", desc: "简介正文", isExpanded: isExpanded)
+        }
+
+        cell.configure(card(Binding(get: { initialExpansion }, set: { initialExpansion = $0 })),
+                       typeSize: .large, bottomSpacing: 12)
+        let label = cell.introductionView.titleLabel
+        let action = try XCTUnwrap(label.accessibilityCustomActions?.first)
+        let collapsedHeight = cell.measuredHeight
+        let replacement = card(Binding(get: { replacementExpansion }, set: { replacementExpansion = $0 }))
+        cell.configure(replacement, typeSize: .large, bottomSpacing: 12)
+        XCTAssertTrue(label.accessibilityCustomActions?.first === action)
+        XCTAssertEqual(cell.measuredHeight, collapsedHeight)
+
+        let target = try XCTUnwrap(action.target as? NSObject)
+        _ = target.perform(action.selector)
+        XCTAssertFalse(initialExpansion)
+        XCTAssertTrue(replacementExpansion)
+        XCTAssertGreaterThan(cell.measuredHeight, collapsedHeight)
+
+        let expandedHeight = cell.measuredHeight
+        cell.configure(replacement, typeSize: .large, bottomSpacing: 20)
+        XCTAssertEqual(cell.measuredHeight, expandedHeight + 8)
+    }
+
     func testOwnerAndIntroductionInBothAppearancesAndExpandedStates() async throws {
         let host = try IntroductionSnapshotHost()
         defer { host.close() }
