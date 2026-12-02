@@ -245,6 +245,38 @@ final class OfflineCacheTests: XCTestCase {
         let resumed = await repo.snapshot(); XCTAssertEqual(resumed.tasks.first?.accountID, "another")
     }
 
+    func testAccountChangeKeepsDownloadResumedDuringAnotherPause() async throws {
+        let transfer = CacheTestTransport(), account = CacheTestAccount(), plan = resources(subtitle: false)
+        let repo = OfflineCacheRepository(directory: try directory(), transport: transfer,
+            prepare: { _ in plan }, accountID: { await account.value })
+        await repo.start(); await transfer.network()
+        try await repo.enqueue([video(1), video(2)], quality: 80, audioQuality: 0, replace: false)
+        try await waitFor { await transfer.count() == 4 }
+
+        await transfer.blockNextPause()
+        defer { Task { await transfer.releaseBlockedPause() } }
+        await account.change("another")
+        let change = Task { await repo.accountDidChange() }
+        try await waitFor { await transfer.isPauseBlocked }
+        let inFlight = await repo.snapshot().tasks
+        let paused = try XCTUnwrap(inFlight.first { $0.state == .accountPaused })
+        let other = try XCTUnwrap(inFlight.first { $0.id != paused.id })
+
+        try await repo.service.resume(other.id, false)
+        try await waitFor { await transfer.count() == 6 }
+        await transfer.releaseBlockedPause()
+        await change.value
+
+        let tasks = await repo.snapshot().tasks
+        let resumed = try XCTUnwrap(tasks.first { $0.id == other.id })
+        XCTAssertEqual(resumed.accountID, "another")
+        XCTAssertEqual(resumed.state, .downloading)
+        XCTAssertEqual(tasks.first { $0.id == paused.id }?.state, .accountPaused)
+        let running = await transfer.existingTokens()
+        XCTAssertEqual(running.count, 2)
+        XCTAssertTrue(running.allSatisfy { $0.hasPrefix(resumed.generation.uuidString + "/") })
+    }
+
     func testReplacementRetainsOldVersionUntilCompleteAndPlaybackLeaseEnds() async throws {
         let root = try directory(), transfer = CacheTestTransport(), plan = resources(subtitle: false)
         let repo = OfflineCacheRepository(directory: root, transport: transfer, prepare: { _ in plan }, accountID: { nil })
@@ -414,6 +446,9 @@ actor CacheTestTransport: OfflineCacheTransport {
     private let continuation: AsyncStream<OfflineTransferEvent>.Continuation
     private(set) var requests: [Request] = []
     private var running: Set<String> = []
+    private var blocksNextPause = false
+    private var blockedPause: CheckedContinuation<Void, Never>?
+    var isPauseBlocked: Bool { blockedPause != nil }
     init() {
         let stream = AsyncStream<OfflineTransferEvent>.makeStream()
         events = stream.stream; continuation = stream.continuation
@@ -422,7 +457,20 @@ actor CacheTestTransport: OfflineCacheTransport {
     func start(token: String, url: URL, cellular: Bool, resumeData: Data?) {
         requests.append(.init(token: token, cellular: cellular, resumeData: resumeData)); running.insert(token)
     }
-    func pause(token: String) -> Data? { running.remove(token); return Data("resume".utf8) }
+    func blockNextPause() { blocksNextPause = true }
+    func releaseBlockedPause() {
+        blocksNextPause = false
+        let continuation = blockedPause
+        blockedPause = nil
+        continuation?.resume()
+    }
+    func pause(token: String) async -> Data? {
+        if running.remove(token) != nil, blocksNextPause {
+            blocksNextPause = false
+            await withCheckedContinuation { blockedPause = $0 }
+        }
+        return Data("resume".utf8)
+    }
     func cancel(token: String) { running.remove(token) }
     func network(available: Bool = true, cellular: Bool = false) { continuation.yield(.network(available: available, cellular: cellular)) }
     func failure(_ token: String, resumeData: Data? = nil) {

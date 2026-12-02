@@ -27,6 +27,7 @@ public actor OfflineCacheRepository {
     private var preparations: [String: Task<Void, Never>] = [:]
     private var preparationIDs: [String: UUID] = [:]
     private var operationIDs: [String: UUID] = [:]
+    private var accountChangeID = UUID()
     private var observation: Task<Void, Never>?
     private var observers: [UUID: AsyncStream<OfflineCacheSnapshot>.Continuation] = [:]
     private var leases: [UUID: UUID] = [:]
@@ -290,10 +291,16 @@ public actor OfflineCacheRepository {
     }
 
     public func accountDidChange() async {
+        let change = UUID()
+        accountChangeID = change
         await start()
         let account = await accountID()
-        for entry in Array(manifest.pending.values) where entry.accountID != account {
-            do { try await pause(entry.id, state: .accountPaused) }
+        for id in Array(manifest.pending.keys) {
+            guard accountChangeID == change else { return }
+            // A transport pause can suspend while another download resumes or is replaced.
+            guard let entry = manifest.pending[id], entry.accountID != account,
+                  entry.state != .accountPaused else { continue }
+            do { try await pause(id, state: .accountPaused) }
             catch { storageError = error.localizedDescription; publish() }
         }
     }
