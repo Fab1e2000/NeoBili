@@ -83,6 +83,7 @@ final class CommentTextLayout: @unchecked Sendable {
     let canExpand: Bool
     let spokenText: String
     let emotes: [Placement]
+    let emoteFramesByURL: [URL: [Emote: [CGRect]]]
     let links: [Link]
     let cacheCost: Int
     private let badge: (CGRect, String, UIFont)?
@@ -208,15 +209,21 @@ final class CommentTextLayout: @unchecked Sendable {
             return CGRect(x: line.minX + location.x + bounds.minX,
                           y: line.minY + location.y - bounds.maxY, width: bounds.width, height: bounds.height)
         }
-        emotes = pendingEmotes.compactMap { index, emote in
+        let placements = pendingEmotes.compactMap { index, emote in
             attachmentFrame(at: index).map { Placement(emote: emote, frame: $0) }
         }
+        emotes = placements
+        var framesByURL: [URL: [Emote: [CGRect]]] = [:]
+        for placement in placements {
+            framesByURL[placement.emote.url, default: [:]][placement.emote, default: []].append(placement.frame)
+        }
+        emoteFramesByURL = framesByURL
         links = pendingLinks.compactMap { range, url, title in
             let rects = frames(range)
             return rects.isEmpty ? nil : Link(url: url, title: title, frames: rects)
         }
         badge = pendingBadge.flatMap { index, title, face in attachmentFrame(at: index).map { ($0, title, face) } }
-        cacheCost = text.length * 80 + 512
+        cacheCost = text.length * 80 + 512 + placements.count * MemoryLayout<CGRect>.stride
         self.storage = storage
         self.manager = manager
         self.container = container

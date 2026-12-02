@@ -172,6 +172,53 @@ final class CommentPerformanceTests: XCTestCase {
         XCTAssertEqual(grid.last?.url.absoluteString, signedImage)
     }
 
+    func testRepeatedEmoteRepaintsEveryPlacementWhenRendered() throws {
+        let comment = try JSONDecoder().decode(Comment.self, from: Data("""
+        {"rpid":84,"ctime":1,"like":0,"rcount":0,"member":{"uname":"测试","avatar":""},
+         "content":{"message":"[small] [other] [small] [large] [small] [large]",
+          "emote":{"[small]":{"url":"https://example.invalid/repeat.png","meta":{"size":1}},
+                   "[large]":{"url":"https://example.invalid/repeat.png","meta":{"size":2}},
+                   "[other]":{"url":"https://example.invalid/other.png","meta":{"size":1}}}}}
+        """.utf8))
+        let row = CommentsViewModel(aid: 1).rowModel(for: comment)
+        let environment = CommentGeometryEnvironment(width: 390, size: .large, scale: 3, bold: false,
+            scheme: .light, theme: .pink, includesTimes: false, allowsReply: true)
+        let layout = CommentRowGeometry.prepared(row, environment: environment)
+        let textView = RecordingCommentTextView()
+        textView.configure(layout.message, theme: .systemPink, surface: .systemBackground, store: emoteStore,
+                           scale: environment.scale, commands: { [] }, open: { _ in })
+        textView.invalidatedFrames.removeAll()
+
+        let url = try XCTUnwrap(URL(string: "https://example.invalid/repeat.png"))
+        let placements = layout.message.text.emotes.filter { $0.emote.url == url }
+        XCTAssertEqual(placements.count, 5)
+        XCTAssertEqual(Set(placements.map(\.emote.size)).count, 2)
+        XCTAssertEqual(layout.message.text.emoteFramesByURL[url]?.count, 2)
+        let bitmap = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+            UIColor.systemPink.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        emoteStore.insertOriginalForTesting(bitmap, for: url)
+        textView.updateImages(for: url, store: emoteStore)
+
+        XCTAssertEqual(textView.invalidatedFrames.count, placements.count)
+        for placement in placements {
+            XCTAssertTrue(textView.invalidatedFrames.contains(placement.frame))
+        }
+        textView.invalidatedFrames.removeAll()
+        textView.updateImages(for: url, store: emoteStore)
+        XCTAssertTrue(textView.invalidatedFrames.isEmpty)
+    }
+
+    private final class RecordingCommentTextView: NativeCommentTextView {
+        var invalidatedFrames: [CGRect] = []
+
+        override func setNeedsDisplay(_ rect: CGRect) {
+            super.setNeedsDisplay(rect)
+            invalidatedFrames.append(rect)
+        }
+    }
+
     func testCollectionAttributesStayInBoundsWhenSnapshotShrinksBeforeMetrics() {
         let layout = CommentCollectionLayout()
         let list = UICollectionView(frame: CGRect(x: 0, y: 0, width: 390, height: 600), collectionViewLayout: layout)

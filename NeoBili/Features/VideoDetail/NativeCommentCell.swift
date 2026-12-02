@@ -399,7 +399,7 @@ private final class CommentImageButton: UIControl {
     }
 }
 
-private final class NativeCommentTextView: UIView {
+class NativeCommentTextView: UIView {
     private var text: CommentTextLayout?
     private var images: [CommentTextLayout.Emote: UIImage] = [:]
     private var theme = UIColor.tintColor
@@ -424,9 +424,10 @@ private final class NativeCommentTextView: UIView {
         self.commands = commands
         self.open = open
         images.removeAll(keepingCapacity: true)
-        for placement in item.text.emotes {
-            let emote = placement.emote
-            images[emote] = store.image(for: emote.url, height: emote.size.height, scale: emote.size.scale, observesChanges: false)
+        for (url, variants) in item.text.emoteFramesByURL {
+            for emote in variants.keys {
+                images[emote] = store.image(for: url, height: emote.size.height, scale: emote.size.scale, observesChanges: false)
+            }
         }
         contentScaleFactor = scale
         isHidden = false
@@ -441,12 +442,11 @@ private final class NativeCommentTextView: UIView {
     }
 
     func updateImages(for url: URL, store: CommentEmoteStore) {
-        guard let text else { return }
-        for placement in text.emotes where placement.emote.url == url {
-            let emote = placement.emote
+        guard let variants = text?.emoteFramesByURL[url] else { return }
+        for (emote, frames) in variants {
             if let image = store.image(for: url, height: emote.size.height, scale: emote.size.scale, observesChanges: false), images[emote] !== image {
                 images[emote] = image
-                setNeedsDisplay(placement.frame)
+                for frame in frames { setNeedsDisplay(frame) }
             }
         }
     }
