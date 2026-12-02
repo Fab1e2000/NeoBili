@@ -159,6 +159,47 @@ final class LibraryListModelTests: XCTestCase {
         await deletion.value
         XCTAssertEqual(model.items.map(\.title), ["A", "B"])
     }
+
+    func testOverlappingFailedRemovalsRestoreOriginalOrder() async throws {
+        struct Row: Identifiable { let id: Int }
+        let list = LibraryListState<Row, Int>(firstCursor: 1)
+        await list.loadFirstPage(staged: false) { _ in
+            .init(items: [Row(id: 1), Row(id: 2), Row(id: 3)], nextCursor: 2, hasMore: false)
+        }
+        let firstRequest = PendingModelResult<Void>()
+        let secondRequest = PendingModelResult<Void>()
+        defer { firstRequest.resolve(()); secondRequest.resolve(()) }
+
+        let first = try XCTUnwrap(list.items.first)
+        let firstRemoval = Task {
+            await list.remove(first, isCurrent: { true }, confirm: { true }) { _ in
+                await firstRequest.value()
+                throw URLError(.timedOut)
+            }
+        }
+        try await waitFor("first removal request") { firstRequest.isWaiting }
+
+        let second = try XCTUnwrap(list.items.first)
+        let secondRemoval = Task {
+            await list.remove(second, isCurrent: { true }, confirm: { true }) { _ in
+                await secondRequest.value()
+                throw URLError(.timedOut)
+            }
+        }
+        try await waitFor("second removal request") { secondRequest.isWaiting }
+        XCTAssertEqual(list.items.map(\.id), [3])
+
+        firstRequest.resolve(())
+        let firstError = await firstRemoval.value
+        XCTAssertNotNil(firstError)
+        XCTAssertEqual(list.items.map(\.id), [1, 3])
+
+        secondRequest.resolve(())
+        let secondError = await secondRemoval.value
+        XCTAssertNotNil(secondError)
+        XCTAssertEqual(list.items.map(\.id), [1, 2, 3])
+    }
+
     func testHistoryWindowRefreshesAndRemovesSelectedRowFromItsMenu() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
