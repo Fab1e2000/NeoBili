@@ -76,8 +76,9 @@ final class NativeCommentCell: UICollectionViewCell {
         accessibilityElements = []
     }
 
-    func configure(row: CommentRowModel, layout: CommentRowGeometry, resources: CommentResources,
-                   actions: NativeCommentActions, store: CommentEmoteStore, pipeline: BiliImagePipeline) {
+    func configure(row: CommentRowModel, layout: CommentRowGeometry, actions: NativeCommentActions,
+                   store: CommentEmoteStore, pipeline: BiliImagePipeline) {
+        let resources = layout.resources
         let retainsImages = imageCache === pipeline.cache && self.resources?.images == resources.images
             && commentID == row.comment.id
         let retainsLoads = retainsImages && emoteStore === store && self.resources?.emotes == resources.emotes

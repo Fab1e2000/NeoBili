@@ -533,8 +533,8 @@ struct CommentCollectionView: UIViewRepresentable {
                 thread: { [weak self] in self?.environment.openCommentThread($0) },
                 picture: { [weak self] in self?.environment.openImageViewer($0) },
                 menu: environment.commentMenuRegistry)
-            cell.configure(row: row, layout: geometry, resources: CommentResources(comment: row.comment, layout: geometry),
-                           actions: actions, store: environment.commentEmoteStore, pipeline: environment.imagePipeline)
+            cell.configure(row: row, layout: geometry, actions: actions,
+                           store: environment.commentEmoteStore, pipeline: environment.imagePipeline)
         }
 
         private func updateChrome(_ spec: CommentGeometryEnvironment) -> Bool {

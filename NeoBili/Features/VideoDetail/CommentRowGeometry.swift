@@ -287,6 +287,7 @@ struct CommentRowGeometry: Sendable {
     let allReplies: Label?
     let totalHeight: CGFloat
     let environment: CommentGeometryEnvironment
+    let resources: CommentResources
 
     private struct Key: Hashable, Sendable {
         let comment: Comment
@@ -499,5 +500,7 @@ struct CommentRowGeometry: Sendable {
             allReplies = nil
         }
         totalHeight = max(y, avatar.maxY) + CommentLayout.rowVerticalPadding
+        resources = CommentResources(comment: comment, avatarSize: avatar.size, pictures: pictures,
+                                     message: body, previews: previews, scale: e.scale)
     }
 }

@@ -12,14 +12,15 @@ struct CommentResources: Sendable {
     let images: [Image]
     let emotes: [URL: Set<CommentEmoteStore.RenderSize>]
 
-    init(comment: Comment, layout: CommentRowGeometry) {
+    init(comment: Comment, avatarSize: CGSize, pictures: [CommentRowGeometry.Picture],
+         message: CommentTextLayout, previews: [CommentRowGeometry.TextFrame], scale: CGFloat) {
         var images: [Image] = []
         if let url = comment.member.secureAvatarURL,
-           let pixels = ImagePixelSize(points: layout.avatar.size, scale: layout.environment.scale) {
+           let pixels = ImagePixelSize(points: avatarSize, scale: scale) {
             let side = max(160, pixels.width)
             images.append(Image(slot: .avatar, url: Self.thumbnail(url, suffix: "@\(side)w_\(side)h_1e_1c.webp"), pixels: pixels))
         }
-        for (index, picture) in layout.pictures.enumerated() {
+        for (index, picture) in pictures.enumerated() {
             guard let url = comment.pictures[index].secureURL, let pixels = picture.pixelSize else { continue }
             let side = pixels.width
             let thumbnail = comment.pictures.count == 1
@@ -29,10 +30,10 @@ struct CommentResources: Sendable {
         }
         self.images = images
         var sizes: [URL: Set<CommentEmoteStore.RenderSize>] = [:]
-        for placement in layout.message.text.emotes {
+        for placement in message.emotes {
             sizes[placement.emote.url, default: []].insert(placement.emote.size)
         }
-        for preview in layout.previews {
+        for preview in previews {
             for placement in preview.text.emotes {
                 sizes[placement.emote.url, default: []].insert(placement.emote.size)
             }
@@ -64,8 +65,7 @@ final class CommentPrefetchController {
             let prepared: CommentRowGeometry? = if let geometry { geometry } else {
                 try? await CommentRowGeometry.prepare([row], environment: environment).first
             }
-            guard let layout = prepared, !Task.isCancelled else { return }
-            let resources = CommentResources(comment: row.comment, layout: layout)
+            guard let resources = prepared?.resources, !Task.isCancelled else { return }
             await withTaskGroup(of: Void.self) { group in
                 if !resources.emotes.isEmpty {
                     group.addTask { await store.preload(renderSizes: resources.emotes) }

@@ -125,14 +125,19 @@ final class CommentPerformanceTests: XCTestCase {
             XCTAssertEqual(CommentTimeLinks.seconds(from: link.url), 83)
             XCTAssertFalse(link.frames.contains { $0.contains(CGPoint(x: 0, y: 0)) })
             XCTAssertEqual(layout.pictures.first?.frame.maxX ?? 0, 390 - 2 * CommentLayout.pageHorizontalInset, accuracy: 0.5)
-            let resources = CommentResources(comment: comment, layout: layout)
+            let resources = layout.resources
             XCTAssertEqual(resources.images.first?.url.path, "/bfs/face/test.jpg@160w_160h_1e_1c.webp")
             XCTAssertEqual(resources.images.last?.url, comment.pictures.first?.secureURL)
+            let expectedEmotes = Dictionary(grouping: emotes.map(\.emote), by: \.url)
+                .mapValues { Set($0.map(\.size)) }
+            XCTAssertEqual(resources.emotes, expectedEmotes)
             XCTAssertTrue(CommentRowGeometry.cached(row, environment: environment)?.message.text === layout.message.text)
             let liked = CommentRowGeometry.prepared(likedRow, environment: environment)
             XCTAssertTrue(liked.message.text === layout.message.text)
             XCTAssertTrue(liked.previews.first?.text === preview.text)
             XCTAssertEqual(liked.totalHeight, layout.totalHeight)
+            XCTAssertEqual(liked.resources.images, resources.images)
+            XCTAssertEqual(liked.resources.emotes, resources.emotes)
         }
     }
 
@@ -152,7 +157,7 @@ final class CommentPerformanceTests: XCTestCase {
             let comment = try JSONDecoder().decode(Comment.self, from: data)
             let row = model.rowModel(for: comment)
             let layout = CommentRowGeometry.prepared(row, environment: environment)
-            return CommentResources(comment: comment, layout: layout).images
+            return layout.resources.images
         }
         let single = try XCTUnwrap(resources([publicImage]).first)
         XCTAssertEqual(single.url, ViewerImage(url: URL(string: publicImage)).previewURL)
