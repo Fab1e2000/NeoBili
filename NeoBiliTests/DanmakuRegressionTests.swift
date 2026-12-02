@@ -417,6 +417,51 @@ final class DanmakuRegressionTests: XCTestCase {
             XCTAssertEqual(engine.bitmapRequestCount, 2)
         }
     }
+
+    func testSaturatedTimelineSkipsDueItemsWithoutBlockingOtherTracksOrReplay() {
+        let engine = DanmakuEngine(frame: CGRect(x: 0, y: 0, width: 400, height: 24))
+        engine.renderingTime = { 0 }
+        engine.isResourceConstrained = { false }
+        let scrolling = (0..<1_000).map { DanmakuItem(time: 10, text: "滚动 \($0)", mode: 1, color: 0xFFFFFF) }
+        let fixed = [DanmakuItem(time: 10, text: "顶部", mode: 5, color: 0xFFFFFF),
+                     DanmakuItem(time: 10, text: "底部", mode: 4, color: 0xFFFFFF)]
+        let saturated = (0..<4_000).map { DanmakuItem(time: 10, text: "过载", mode: $0.isMultiple(of: 2) ? 1 : 5, color: 0xFFFFFF) }
+        let later = DanmakuItem(time: 11, text: "下一秒", mode: 1, color: 0xFFFFFF)
+        engine.prepare(items: scrolling + fixed + saturated + [later])
+
+        engine.update(currentTime: 10)
+        XCTAssertEqual(engine.timelineAdmissionCount, 4, "两类轨道各尝试一次成功和一次满载")
+        XCTAssertEqual(engine.bitmapRequestCount, 2)
+        XCTAssertEqual(engine.layer.sublayers?.count, 2)
+        engine.advance(by: 8)
+        engine.update(currentTime: 10)
+        XCTAssertEqual(engine.timelineAdmissionCount, 4, "相同时间内已丢弃的弹幕不补发")
+        XCTAssertTrue(engine.layer.sublayers?.isEmpty ?? true)
+        engine.update(currentTime: 11)
+        XCTAssertEqual(engine.timelineAdmissionCount, 5)
+        XCTAssertEqual(engine.layer.sublayers?.count, 1)
+
+        engine.presentImmediately(DanmakuItem(time: 11, text: "第四张位图", mode: 5, color: 0xFFFFFF))
+        XCTAssertEqual(engine.rasterizationCount, 4)
+        engine.seek(to: 10)
+        engine.update(currentTime: 10)
+        XCTAssertEqual(engine.timelineAdmissionCount, 9)
+        XCTAssertEqual(engine.layer.sublayers?.count, 2, "seek 保留等时戳，缓存命中无需剩余位图预算")
+        XCTAssertEqual(engine.rasterizationCount, 4)
+    }
+
+    func testTimelineSkipsRemainingAdmissionAtHardLayerLimit() {
+        let engine = DanmakuEngine(frame: CGRect(x: 0, y: 0, width: 400, height: 2_400))
+        engine.renderingTime = { 0 }
+        engine.isResourceConstrained = { false }
+        let fixed = DanmakuItem(time: 1, text: "复用位图", mode: 5, color: 0xFFFFFF)
+        engine.prepare(items: Array(repeating: fixed, count: 1_000))
+
+        engine.update(currentTime: 1)
+        XCTAssertEqual(engine.timelineAdmissionCount, 91)
+        XCTAssertEqual(engine.layer.sublayers?.count, 90)
+        XCTAssertEqual(engine.rasterizationCount, 1)
+    }
 #endif
 
     func testPauseFreezesFixedCommentLifetime() throws {

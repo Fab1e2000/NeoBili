@@ -89,6 +89,7 @@ final class DanmakuEngine: UIView {
 #if NEOBILI_REGRESSION
     /// Deterministic workload evidence for burst admission, without timing noise.
     private(set) var bitmapRequestCount = 0
+    private(set) var timelineAdmissionCount = 0
     var isTicking: Bool { displayLink != nil }
 #endif
 
@@ -185,10 +186,29 @@ final class DanmakuEngine: UIView {
             return
         }
         guard currentTime >= injectedThrough else { return }
+        var scrollTracksFull = false
+        var staticTracksFull = blockTop && blockBottom
         while cursorIndex < items.count, items[cursorIndex].time <= currentTime {
+            if scrollTracksFull && staticTracksFull {
+                cursorIndex = timelinePartition(startingAt: cursorIndex) { $0 <= currentTime }
+                break
+            }
             let item = items[cursorIndex]
             cursorIndex += 1
-            present(item)
+            if item.isScroll ? scrollTracksFull : staticTracksFull { continue }
+#if NEOBILI_REGRESSION
+            timelineAdmissionCount += 1
+#endif
+            // A synchronous batch doesn't move or expire any layers. Once a
+            // class of track fills, further items of that class cannot enter.
+            switch present(item) {
+            case .all:
+                scrollTracksFull = true
+                staticTracksFull = true
+            case .scroll: scrollTracksFull = true
+            case .fixed: staticTracksFull = true
+            case nil: break
+            }
         }
         injectedThrough = currentTime
     }
@@ -208,14 +228,18 @@ final class DanmakuEngine: UIView {
         stopTicking()
         injectedThrough = time
         // 时间轴已排序，长视频 seek 不必从开头扫描全部弹幕。
-        var lower = 0
+        cursorIndex = timelinePartition(startingAt: 0) { $0 < time }
+    }
+
+    private func timelinePartition(startingAt start: Int, while isBeforeBoundary: (TimeInterval) -> Bool) -> Int {
+        var lower = start
         var upper = items.count
         while lower < upper {
             let middle = lower + (upper - lower) / 2
-            if items[middle].time < time { lower = middle + 1 }
+            if isBeforeBoundary(items[middle].time) { lower = middle + 1 }
             else { upper = middle }
         }
-        cursorIndex = lower
+        return lower
     }
 
     func setTimelinePaused(_ paused: Bool) {
@@ -284,10 +308,13 @@ final class DanmakuEngine: UIView {
         array.removeLast(array.count - count)
     }
 
-    private func present(_ item: DanmakuItem) {
-        guard !isInBackground else { return }
-        if !item.isScroll && (item.isTop ? blockTop : blockBottom) { return }
-        guard bounds.width > 10, activeCount < (isResourceConstrained() ? 30 : Self.maximumActiveLayers) else { return }
+    private enum UnavailableTracks { case all, scroll, fixed }
+
+    @discardableResult
+    private func present(_ item: DanmakuItem) -> UnavailableTracks? {
+        guard !isInBackground, bounds.width > 10, activeCount < Self.maximumActiveLayers else { return .all }
+        if !item.isScroll && (item.isTop ? blockTop : blockBottom) { return nil }
+        guard activeCount < 30 || !isResourceConstrained() else { return nil }
         rebuildTracks()
         let viewportWidth = bounds.width
         let isScroll = item.isScroll
@@ -297,13 +324,13 @@ final class DanmakuEngine: UIView {
             guard let index = scrollTracks.firstIndex(where: { track in
                 guard let previous = track.last else { return true }
                 return previous.x + previous.width <= viewportWidth
-            }) else { return }
+            }) else { return .scroll }
             firstTrackIndex = index
         } else {
             // Top and bottom comments fill the same lanes from opposite ends.
             let index = item.isTop ? staticTracks.firstIndex(where: { $0 == nil })
                                    : staticTracks.lastIndex(where: { $0 == nil })
-            guard let index else { return }
+            guard let index else { return .fixed }
             firstTrackIndex = index
         }
 #if NEOBILI_REGRESSION
@@ -326,7 +353,7 @@ final class DanmakuEngine: UIView {
                                           return true
                                       },
                                       hasBudget: { [self] in hasRasterizationBudget() },
-                                      canRasterize: { [self] in admitRasterization() }) else { return }
+                                      canRasterize: { [self] in admitRasterization() }) else { return nil }
         let width = layer.bounds.width
         let y = rowHeight / 2 + rowHeight * CGFloat(trackIndex)
         if isScroll {
@@ -337,6 +364,7 @@ final class DanmakuEngine: UIView {
             layer.position = CGPoint(x: (viewportWidth - width) / 2 + width / 2, y: y)
         }
         install(layer)
+        return nil
     }
 
     /// In an open lane the previous comment must still exit before the new
