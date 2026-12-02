@@ -8,6 +8,33 @@ import XCTest
 /// Avatars and actions use local fixtures; no playback or networking is involved.
 @MainActor
 final class VideoIntroductionStyleTests: XCTestCase {
+    func testReusedIntroductionReflectsWidthAndChangedDescription() {
+        let view = NativeVideoIntroductionCard.IntroductionView()
+        let description = String(repeating: "这里是播放时可以展开阅读的简介。", count: 8)
+        func configure(_ body: String, expanded: Bool, typeSize: DynamicTypeSize = .large) {
+            view.configure(title: "简介标题", metadata: "播放 · 发布时间", description: body,
+                           expanded: expanded, typeSize: typeSize)
+        }
+
+        configure(description, expanded: false)
+        let collapsed = view.height(for: 360)
+        configure(description, expanded: true)
+        let expanded = view.height(for: 360)
+        XCTAssertGreaterThan(expanded, collapsed)
+        XCTAssertGreaterThan(view.height(for: 180), expanded)
+        XCTAssertEqual(view.height(for: 360), expanded)
+
+        let shortBody = "简短说明"
+        configure(shortBody, expanded: false)
+        XCTAssertEqual(view.height(for: 360), collapsed)
+        configure(shortBody, expanded: true)
+        let shortExpanded = view.height(for: 360)
+        XCTAssertGreaterThan(shortExpanded, collapsed)
+        XCTAssertLessThan(shortExpanded, expanded)
+        configure(shortBody, expanded: true, typeSize: .accessibility3)
+        XCTAssertGreaterThan(view.height(for: 360), shortExpanded)
+    }
+
     func testOwnerAndIntroductionInBothAppearancesAndExpandedStates() async throws {
         let host = try IntroductionSnapshotHost()
         defer { host.close() }
