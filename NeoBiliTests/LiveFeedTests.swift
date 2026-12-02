@@ -189,6 +189,42 @@ final class LiveFeedTests: XCTestCase {
         XCTAssertEqual(model.entranceGeneration, previousGeneration, "自动越过下播页不重播已有卡片")
     }
 
+    func testPaginationRetriesAfterTheLastConfirmedDuplicatePage() async throws {
+        let probe = LiveFeedRequestProbe()
+        defer { Task { await probe.cancelAll() } }
+        let model = LiveFeedModel { try await probe.load(source: $0, page: $1) }
+        let initial = Task { await model.loadInitial() }
+        try await waitUntil { await probe.isPending(.recommended, page: 1) }
+        await probe.resolve(.recommended, page: 1, rooms: [room(1), room(2)], hasMore: true)
+        await initial.value
+
+        let next = Task { await model.loadMore() }
+        try await waitUntil { await probe.isPending(.recommended, page: 2) }
+        await probe.resolve(.recommended, page: 2, rooms: [room(2)], hasMore: true)
+        try await waitUntil { await probe.isPending(.recommended, page: 3) }
+        await probe.fail(.recommended, page: 3)
+        await next.value
+        XCTAssertEqual(model.rooms.map(\.roomID), [1, 2])
+        XCTAssertEqual(model.loadedPage, 2)
+        XCTAssertNotNil(model.paginationError)
+        XCTAssertTrue(model.hasMore)
+
+        let retry = Task { await model.loadMore() }
+        try await waitUntil { await probe.isPending(.recommended, page: 3) }
+        await probe.resolve(.recommended, page: 3, rooms: [room(4)], hasMore: true)
+        await retry.value
+        XCTAssertEqual(model.rooms.map(\.roomID), [1, 2, 4])
+        XCTAssertNil(model.paginationError)
+
+        let repeated = Task { await model.loadMore() }
+        try await waitUntil { await probe.isPending(.recommended, page: 4) }
+        await probe.resolve(.recommended, page: 4, rooms: [room(2)], hasMore: true)
+        await repeated.value
+        XCTAssertFalse(model.hasMore, "重试后仍识别之前成功跳过的重复页")
+        let requestCount = await probe.requestCount
+        XCTAssertEqual(requestCount, 5)
+    }
+
     func testRepeatedRawOfflinePageEndsPaginationEvenWhenServerClaimsMore() async throws {
         let probe = LiveFeedRequestProbe()
         defer { Task { await probe.cancelAll() } }
