@@ -24,6 +24,28 @@ final class VideoStoryboardTests: XCTestCase {
                                       image: ["file:///private/test.jpg"], index: [0, 0, 10])
         XCTAssertNil(invalid.tile(at: 10))
     }
+
+    func testUnsortedMarkersRetainTheirDecodedOrderAndCountDuplicatesAtBoundaries() throws {
+        let json = #"{"img_x_len":2,"img_y_len":2,"img_x_size":160,"img_y_size":90,"image":["//example.com/first.jpg","http://example.com/second.jpg"],"index":[30,0,10,0,10,20,70,40,50]}"#
+        let board = try JSONDecoder().decode(VideoStoryboard.self, from: Data(json.utf8))
+        XCTAssertEqual(board.index, [30, 0, 10, 0, 10, 20, 70, 40, 50])
+        XCTAssertEqual(board.tile(at: 9.9)?.rect.origin, .zero)
+        XCTAssertEqual(board.tile(at: 10)?.rect.origin, CGPoint(x: 0, y: 90))
+        XCTAssertEqual(board.tile(at: 20)?.rect.origin, CGPoint(x: 160, y: 90))
+        XCTAssertEqual(board.tile(at: 30)?.url.absoluteString, "https://example.com/second.jpg")
+        XCTAssertEqual(board.tile(at: 30)?.rect.origin, .zero)
+    }
+
+    func testNonFiniteMarkersKeepInclusiveComparisonForFinitePlaybackPositions() {
+        let board = VideoStoryboard(imgXLen: 2, imgYLen: 2, imgXSize: 160, imgYSize: 90,
+                                    image: ["https://example.com/only.jpg"],
+                                    index: [.nan, .infinity, 10, -.infinity, 0, 0])
+        XCTAssertEqual(board.tile(at: -100)?.rect.origin, .zero)
+        XCTAssertEqual(board.tile(at: 0)?.rect.origin, CGPoint(x: 160, y: 0))
+        XCTAssertEqual(board.tile(at: 10)?.rect.origin, CGPoint(x: 0, y: 90))
+        XCTAssertNil(board.tile(at: .infinity))
+    }
+
     @MainActor func testWarmFramesAreSynchronousAndReuseMetadataAcrossControlSessions() async throws {
         let board = VideoStoryboard(imgXLen: 2, imgYLen: 2, imgXSize: 16, imgYSize: 9,
                                     image: ["https://example.com/1", "https://example.com/2"],
