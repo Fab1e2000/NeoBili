@@ -46,6 +46,61 @@ final class SearchViewModelTests: XCTestCase {
         XCTAssertEqual(model.pageNumber, 1)
     }
 
+    func testInitialSearchContinuesPastPageWithoutUsableVideos() async throws {
+        var requestedPages: [Int] = []
+        let model = SearchViewModel(searchVideos: { _, page in
+            requestedPages.append(page)
+            return SearchResultPage(result: [self.item(page == 1 ? "" : "A")], numPages: 3)
+        }, recordHistory: { _ in })
+        model.submit(keyword: "first")
+        try await waitUntil { !model.isLoading }
+
+        XCTAssertEqual(requestedPages, [1, 2])
+        XCTAssertEqual(model.results.map(\.bvid), ["A"])
+        XCTAssertEqual(model.pageNumber, 2)
+        XCTAssertEqual(model.resultsGeneration, 1)
+        XCTAssertTrue(model.hasMore)
+    }
+
+    func testInitialSearchRetryResumesAfterAnEmptyPage() async throws {
+        var requestedPages: [Int] = []
+        var recordedKeywords: [String] = []
+        let model = SearchViewModel(searchVideos: { _, page in
+            requestedPages.append(page)
+            if page == 1 { return SearchResultPage(result: [], numPages: 2) }
+            if requestedPages == [1, 2] { throw URLError(.timedOut) }
+            return SearchResultPage(result: [self.item("A")], numPages: 2)
+        }, recordHistory: { recordedKeywords.append($0) })
+        model.submit(keyword: "first")
+        try await waitUntil { !model.isLoading }
+        XCTAssertEqual(model.errorMessage, URLError(.timedOut).loadFailureDescription)
+        XCTAssertEqual(model.pageNumber, 1)
+        XCTAssertEqual(model.resultsGeneration, 0)
+
+        model.retryInitialSearch()
+        try await waitUntil { !model.isLoading }
+        XCTAssertEqual(requestedPages, [1, 2, 2])
+        XCTAssertEqual(recordedKeywords, ["first"])
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(model.results.map(\.bvid), ["A"])
+        XCTAssertEqual(model.resultsGeneration, 1)
+        XCTAssertFalse(model.hasMore)
+    }
+
+    func testInitialEmptyPageScanStopsAtFirstAdvertisedLimit() async throws {
+        var requestedPages: [Int] = []
+        let model = SearchViewModel(searchVideos: { _, page in
+            requestedPages.append(page)
+            return SearchResultPage(result: [], numPages: page == 2 ? 3 : 2)
+        }, recordHistory: { _ in })
+        model.submit(keyword: "first")
+        try await waitUntil { !model.isLoading }
+
+        XCTAssertEqual(requestedPages, [1, 2])
+        XCTAssertTrue(model.results.isEmpty)
+        XCTAssertFalse(model.hasMore)
+    }
+
     func testSearchPresentationReadsPersistedMinimumDurationWithoutWritingItBack() async throws {
         let suite = "SearchViewModelTests.duration.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -114,8 +169,9 @@ final class SearchViewModelTests: XCTestCase {
 
     func testSupersededSearchCannotReplaceNewerResults() async throws {
         var oldResponse: CheckedContinuation<SearchResultPage, Error>?
-        let model = SearchViewModel(searchVideos: { keyword, _ in
+        let model = SearchViewModel(searchVideos: { keyword, page in
             if keyword == "old" {
+                if page == 1 { return SearchResultPage(result: [], numPages: 2) }
                 return try await withCheckedThrowingContinuation { oldResponse = $0 }
             }
             return SearchResultPage(result: [self.item("new")], vVoucher: nil)

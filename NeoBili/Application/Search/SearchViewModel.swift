@@ -44,6 +44,7 @@ final class SearchViewModel {
     @ObservationIgnored private var suggestionRequest = UUID()
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var initialPageLimit: Int?
     private(set) var pageNumber = 0
     private(set) var isLoadingMore = false
     private(set) var hasMore = false
@@ -80,6 +81,7 @@ final class SearchViewModel {
         generation = UUID()
         suggestionRequest = UUID()
         knownResultIDs.removeAll(keepingCapacity: true)
+        initialPageLimit = nil
         pageNumber = 0
         isLoadingMore = false
         hasMore = false
@@ -102,14 +104,39 @@ final class SearchViewModel {
         guard !trimmed.isEmpty else { return }
         recordHistory(trimmed)
         submittedKeyword = trimmed
+        loadInitialResults(keyword: trimmed)
+    }
+
+    func retryInitialSearch() {
+        guard !isLoading, errorMessage != nil, !submittedKeyword.isEmpty else { return }
+        loadInitialResults(keyword: submittedKeyword)
+    }
+
+    private func loadInitialResults(keyword: String) {
         isLoading = true
+        errorMessage = nil
         let request = generation
         searchTask = Task {
-            defer { if generation == request { isLoading = false } }
+            defer {
+                if generation == request {
+                    isLoading = false
+                    searchTask = nil
+                }
+            }
             do {
-                let page = try await searchVideos(trimmed, 1)
-                guard !Task.isCancelled, generation == request else { return }
-                append(page, number: 1)
+                repeat {
+                    try Task.checkCancellation()
+                    let next = pageNumber + 1
+                    let page = try await searchVideos(keyword, next)
+                    guard !Task.isCancelled, generation == request else { return }
+                    append(page, number: next)
+                    guard results.isEmpty else { break }
+                    // Without a visible row the footer cannot trigger pagination.
+                    // Use the first advertised limit to bound this scan of empty pages.
+                    if next == 1 { initialPageLimit = page.numPages }
+                    if let initialPageLimit, next >= initialPageLimit { hasMore = false }
+                } while hasMore
+                resultsGeneration += 1
             } catch {
                 guard !Task.isCancelled, generation == request else { return }
                 errorMessage = error.loadFailureDescription
@@ -118,7 +145,7 @@ final class SearchViewModel {
     }
 
     func loadMore() async {
-        guard !isLoading, !isLoadingMore, hasMore, !submittedKeyword.isEmpty else { return }
+        guard !isLoading, !isLoadingMore, errorMessage == nil, hasMore, !submittedKeyword.isEmpty else { return }
         let request = generation
         let keyword = submittedKeyword
         let next = pageNumber + 1
@@ -138,9 +165,10 @@ final class SearchViewModel {
     private func append(_ page: SearchResultPage, number: Int) {
         // Keep the index across pages instead of rescanning the accumulated list.
         let incoming = (page.result ?? []).filter { !$0.bvid.isEmpty && knownResultIDs.insert($0.bvid).inserted }
-        results.append(contentsOf: incoming)
-        resultsRevision += 1
-        if number == 1 { resultsGeneration += 1 }
+        if !incoming.isEmpty {
+            results.append(contentsOf: incoming)
+            resultsRevision += 1
+        }
         pageNumber = number
         // 有总页数时以接口为准；缺失时在空页或整页重复时停止。
         hasMore = page.numPages.map { number < $0 } ?? !incoming.isEmpty

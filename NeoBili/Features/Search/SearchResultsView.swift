@@ -85,7 +85,7 @@ struct SearchResultsView: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("重试加载") { viewModel.submit(keyword: viewModel.submittedKeyword) }
+                    Button("重试加载", action: viewModel.retryInitialSearch)
                         .buttonStyle(.bordered)
                 }
             } else if visibleResults.isEmpty {
