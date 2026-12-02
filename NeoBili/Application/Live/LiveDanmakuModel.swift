@@ -77,6 +77,7 @@ final class LiveDanmakuModel {
 
     static let messageLimit = 200
     private static let messageTrimmedCount = 150
+    private static let superChatLimit = 5
 
     init(stream: any LiveDanmakuStreaming = ApplicationServices.makeLiveDanmakuStream(), superChatLoader: @escaping SuperChatLoader = { try await ApplicationServices.live.streaming.superChatList(roomID: $0) }) {
         self.stream = stream
@@ -201,7 +202,17 @@ final class LiveDanmakuModel {
     }
 
     private func append(superChat payload: LiveDanmakuSuperChatPayload) {
-        let superChat = SuperChat(
+        let superChat = Self.makeSuperChat(payload)
+        deletedSuperChatIDs.remove(superChat.id)
+        hiddenSuperChatIDs.remove(superChat.id)
+        // 新 SC 置顶，重复推送只保留最新一条。
+        superChats.removeAll { $0.id == superChat.id }
+        superChats.insert(superChat, at: 0)
+        pruneSuperChats()
+    }
+
+    private static func makeSuperChat(_ payload: LiveDanmakuSuperChatPayload) -> SuperChat {
+        SuperChat(
             id: payload.id,
             price: payload.price,
             message: payload.message,
@@ -214,12 +225,6 @@ final class LiveDanmakuModel {
             priceColor: Color(hex: payload.priceColor) ?? Color(hex: "#7497CD")!,
             fontColor: Color(hex: payload.fontColor) ?? Color(hex: "#FFFFFF")!
         )
-        deletedSuperChatIDs.remove(superChat.id)
-        hiddenSuperChatIDs.remove(superChat.id)
-        // 新 SC 置顶，历史保持服务端顺序（PiliPlus insert(0) 的等价行为）。
-        superChats.removeAll { $0.id == superChat.id }
-        superChats.insert(superChat, at: 0)
-        pruneSuperChats()
     }
 
     /// SC 一次开播可能很多：只保留有效期内且未被删除/关闭的最新几条。
@@ -227,7 +232,9 @@ final class LiveDanmakuModel {
         superChats = superChats.filter { item in
             item.isValid && !deletedSuperChatIDs.contains(item.id) && !hiddenSuperChatIDs.contains(item.id)
         }
-        if superChats.count > 5 { superChats.removeLast(superChats.count - 5) }
+        if superChats.count > Self.superChatLimit {
+            superChats.removeLast(superChats.count - Self.superChatLimit)
+        }
     }
 
     private func loadSuperChats(roomID: Int, generation: Int) async {
@@ -235,14 +242,20 @@ final class LiveDanmakuModel {
         let list = (try? await superChatLoader(roomID)) ?? []
         // stop()/重连之后返回的结果不能再进已清空的列表。
         guard generation == connectGeneration, !Task.isCancelled, !list.isEmpty else { return }
-        // 服务端按时间正序；append 是「新条目插到最前」，所以正序迭代后
-        // 最新的排在最前，prune 的 removeLast 丢的也是最旧的。
-        for entry in list {
+        // 在线推送已经更新了列表时，历史从最新一条开始补齐余下的位置。
+        let currentIDs = superChats.map(\.id)
+        var seen = Set(currentIDs)
+        var merged = superChats.filter(\.isValid)
+        for entry in list.reversed() {
+            guard merged.count < Self.superChatLimit else { break }
             guard let payload = LiveDanmakuMessageParser.superChat(from: entry),
                   !deletedSuperChatIDs.contains(payload.id),
-                  !hiddenSuperChatIDs.contains(payload.id) else { continue }
-            append(superChat: payload)
+                  !hiddenSuperChatIDs.contains(payload.id),
+                  seen.insert(payload.id).inserted,
+                  payload.end > Date().timeIntervalSince1970 else { continue }
+            merged.append(Self.makeSuperChat(payload))
         }
+        if merged.map(\.id) != currentIDs { superChats = merged }
     }
 
 }

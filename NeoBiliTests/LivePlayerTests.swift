@@ -656,6 +656,28 @@ final class LiveDanmakuLifecycleTests: XCTestCase {
         }
     }
 
+    func testLateSuperChatHistoryFillsBehindRealtimeWithoutReplacingIt() async throws {
+        let gate = LiveSuperChatGate()
+        let model = LiveDanmakuModel(stream: RecordingDanmakuStream(), superChatLoader: { room in await gate.load(room) })
+        defer { model.stop(); gate.cancelAll() }
+        model.start(roomID: 1)
+        try await waitForHistory { gate.pending[1] != nil }
+
+        let now = Date().timeIntervalSince1970
+        for id in [15, 16] {
+            model.receive(.parsed(.superChat(.init(
+                id: id, price: 30, message: "Live \(id)", userName: "fixture",
+                faceURL: nil, start: now, end: now + 300, backgroundColor: nil,
+                bottomColor: nil, priceColor: nil, fontColor: nil
+            ))))
+        }
+        gate.resolve(room: 1, ids: [10, 11, 12, 13, 14, 15])
+
+        try await waitForHistory { model.superChats.contains { $0.id == 14 } }
+        XCTAssertEqual(model.superChats.map(\.id), [16, 15, 14, 13, 12])
+        XCTAssertEqual(model.superChats.prefix(2).map(\.message), ["Live 16", "Live 15"])
+    }
+
     func testStoppingRejectsPendingSuperChatHistory() async throws {
         let gate = LiveSuperChatGate()
         let model = LiveDanmakuModel(superChatLoader: { room in await gate.load(room) })
@@ -716,13 +738,15 @@ private final class LiveSuperChatGate {
         return await withCheckedContinuation { pending[room] = $0 }
     }
     func resolve(room: Int, id: Int) {
-        let entry: [String: Any] = ["id": id, "price": 30, "message": "room \(room)",
-                                    "start_time": Date().timeIntervalSince1970,
-                                    "end_time": Date().timeIntervalSince1970 + 300,
-                                    "user_info": ["uname": "fixture"]]
-        var witness = entry
-        witness["id"] = id + 1
-        pending.removeValue(forKey: room)?.resume(returning: id == 11 && includeWitness ? [entry, witness] : [entry])
+        resolve(room: room, ids: id == 11 && includeWitness ? [id, id + 1] : [id])
+    }
+    func resolve(room: Int, ids: [Int]) {
+        let now = Date().timeIntervalSince1970
+        let entries: [[String: Any]] = ids.map { id in
+            ["id": id, "price": 30, "message": "room \(room)", "start_time": now, "end_time": now + 300,
+             "user_info": ["uname": "fixture"]]
+        }
+        pending.removeValue(forKey: room)?.resume(returning: entries)
     }
     func cancelAll() {
         let remaining = pending.values
