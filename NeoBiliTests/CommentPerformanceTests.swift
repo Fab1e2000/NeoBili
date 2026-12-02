@@ -155,6 +155,57 @@ final class CommentPerformanceTests: XCTestCase {
         await fulfillment(of: [cancelled], timeout: 2)
     }
 
+#if NEOBILI_REGRESSION
+    func testNativeCellStartsEmoteLoadOnlyForMissingRenderSizes() async throws {
+        let comment = try JSONDecoder().decode(Comment.self, from: Data("""
+        {"rpid":86,"ctime":1,"like":0,"rcount":1,"member":{"uname":"测试","avatar":""},
+         "content":{"message":"[doge]","emote":{"[doge]":{"url":"https://example.invalid/visibility.png","meta":{"size":2}}}},
+         "replies":[{"rpid":87,"ctime":1,"like":0,"rcount":0,"member":{"uname":"回复","avatar":""},
+          "content":{"message":"[doge]","emote":{"[doge]":{"url":"https://example.invalid/visibility.png","meta":{"size":1}}}}}]}
+        """.utf8))
+        let row = CommentsViewModel(aid: 1).rowModel(for: comment)
+        let environment = CommentGeometryEnvironment(width: 390, size: .large, scale: 3, bold: false,
+            scheme: .light, theme: .pink, includesTimes: false, allowsReply: true)
+        let layout = CommentRowGeometry.prepared(row, environment: environment)
+        let bodyEmote = try XCTUnwrap(layout.message.text.emotes.first?.emote)
+        let previewEmote = try XCTUnwrap(layout.previews.first?.text.emotes.first?.emote)
+        XCTAssertEqual(bodyEmote.url, previewEmote.url)
+        XCTAssertNotEqual(bodyEmote.size, previewEmote.size)
+        let notifications = NotificationCenter()
+        let bitmap = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+            UIColor.systemPink.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let store = CommentEmoteStore(notifications: notifications) { _ in bitmap }
+        let cell = NativeCommentCell()
+        let actions = NativeCommentActions(author: { _ in }, link: { _ in }, like: { _ in }, reply: { _ in },
+            expand: { _ in }, thread: { _ in }, picture: { _ in }, menu: nil)
+        cell.configure(row: row, layout: layout, actions: actions, store: store, pipeline: .live)
+        defer { cell.endDisplaying() }
+        let textViews = cell.contentView.subviews.compactMap { $0 as? NativeCommentTextView }
+        XCTAssertEqual(textViews.map(\.renderedEmotes), [[], []])
+
+        // The body is prefetched after UIKit configured the cell. Only the reply remains cold.
+        await store.preload(renderSizes: [bodyEmote.url: [bodyEmote.size]])
+        cell.willDisplay(pipeline: .live)
+        XCTAssertEqual(textViews.map(\.renderedEmotes), [[bodyEmote], []])
+        await (try XCTUnwrap(cell.scheduledEmoteLoad)).value
+        XCTAssertEqual(textViews.map(\.renderedEmotes), [[bodyEmote], [previewEmote]])
+
+        cell.endDisplaying()
+        cell.willDisplay(pipeline: .live)
+        XCTAssertNil(cell.scheduledEmoteLoad, "A warm cell does not need to schedule a preload")
+        XCTAssertEqual(textViews.map(\.renderedEmotes), [[bodyEmote], [previewEmote]])
+
+        cell.endDisplaying()
+        notifications.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        cell.willDisplay(pipeline: .live)
+        XCTAssertEqual(textViews.map(\.renderedEmotes), [[bodyEmote], [previewEmote]])
+        await (try XCTUnwrap(cell.scheduledEmoteLoad)).value
+        XCTAssertFalse(store.needsRender(for: bodyEmote.url, sizes: [bodyEmote.size, previewEmote.size]))
+    }
+#endif
+
     func testPreparedNativeGeometryKeepsEmotesLinksAndPreviewSpacing() async throws {
         let comment = try JSONDecoder().decode(Comment.self, from: Data("""
         {"rpid":42,"ctime":1,"like":0,"rcount":1,
@@ -278,14 +329,17 @@ final class CommentPerformanceTests: XCTestCase {
             context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
         }
         emoteStore.insertOriginalForTesting(bitmap, for: url)
-        textView.updateImages(for: url, store: emoteStore)
+        let bitmaps = try Set(placements.map(\.emote)).map { emote in
+            (emote, try XCTUnwrap(emoteStore.image(for: url, height: emote.size.height, scale: emote.size.scale)))
+        }
+        for (emote, bitmap) in bitmaps { textView.updateImage(bitmap, for: emote) }
 
         XCTAssertEqual(textView.invalidatedFrames.count, placements.count)
         for placement in placements {
             XCTAssertTrue(textView.invalidatedFrames.contains(placement.frame))
         }
         textView.invalidatedFrames.removeAll()
-        textView.updateImages(for: url, store: emoteStore)
+        for (emote, bitmap) in bitmaps { textView.updateImage(bitmap, for: emote) }
         XCTAssertTrue(textView.invalidatedFrames.isEmpty)
     }
 

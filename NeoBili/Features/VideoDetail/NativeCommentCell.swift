@@ -39,6 +39,10 @@ final class NativeCommentCell: UICollectionViewCell {
     private var emoteStore: CommentEmoteStore?
     private weak var imageCache: BiliImageCache?
 
+#if NEOBILI_REGRESSION
+    var scheduledEmoteLoad: Task<Void, Never>? { emoteTask }
+#endif
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         avatar.layer.cornerRadius = CommentLayout.avatarSize / 2
@@ -283,18 +287,35 @@ final class NativeCommentCell: UICollectionViewCell {
         }
         if !resources.emotes.isEmpty {
             store.observeRenders(Set(resources.emotes.keys), observer: emoteObserver) { [weak self, weak store] url in
-                guard let self, let store else { return }
-                self.message.updateImages(for: url, store: store)
-                for view in self.previews where !view.isHidden { view.updateImages(for: url, store: store) }
+                guard let self, let store, let sizes = self.resources?.emotes[url] else { return }
+                self.refreshEmotes(for: url, sizes: sizes, store: store)
             }
-            for url in resources.emotes.keys {
-                message.updateImages(for: url, store: store)
-                for view in previews where !view.isHidden { view.updateImages(for: url, store: store) }
+            var missing: [URL: Set<CommentEmoteStore.RenderSize>] = [:]
+            for (url, sizes) in resources.emotes {
+                let absent = refreshEmotes(for: url, sizes: sizes, store: store)
+                if !absent.isEmpty { missing[url] = absent }
             }
-            emoteTask = Task { await store.preload(renderSizes: resources.emotes) }
+            if !missing.isEmpty {
+                emoteTask = Task { [missing] in await store.preload(renderSizes: missing) }
+            }
         }
     }
 
+    @discardableResult
+    private func refreshEmotes(for url: URL, sizes: Set<CommentEmoteStore.RenderSize>,
+                               store: CommentEmoteStore) -> Set<CommentEmoteStore.RenderSize> {
+        var missing: Set<CommentEmoteStore.RenderSize> = []
+        for size in sizes {
+            guard let image = store.image(for: url, height: size.height, scale: size.scale, observesChanges: false) else {
+                missing.insert(size)
+                continue
+            }
+            let emote = CommentTextLayout.Emote(url: url, size: size)
+            message.updateImage(image, for: emote)
+            for view in previews where !view.isHidden { view.updateImage(image, for: emote) }
+        }
+        return missing
+    }
 }
 
 private final class CommentLabelButton: UIControl {
@@ -407,6 +428,10 @@ class NativeCommentTextView: UIView {
     private var open: ((URL) -> Void)?
     private var commands: (() -> [CommentMenuCommand])?
 
+#if NEOBILI_REGRESSION
+    var renderedEmotes: Set<CommentTextLayout.Emote> { Set(images.keys) }
+#endif
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = true
@@ -442,14 +467,10 @@ class NativeCommentTextView: UIView {
         open = nil
     }
 
-    func updateImages(for url: URL, store: CommentEmoteStore) {
-        guard let variants = text?.emoteFramesByURL[url] else { return }
-        for (emote, frames) in variants {
-            if let image = store.image(for: url, height: emote.size.height, scale: emote.size.scale, observesChanges: false), images[emote] !== image {
-                images[emote] = image
-                for frame in frames { setNeedsDisplay(frame) }
-            }
-        }
+    func updateImage(_ image: UIImage, for emote: CommentTextLayout.Emote) {
+        guard let frames = text?.emoteFramesByURL[emote.url]?[emote], images[emote] !== image else { return }
+        images[emote] = image
+        for frame in frames { setNeedsDisplay(frame) }
     }
 
     override func draw(_ rect: CGRect) {
