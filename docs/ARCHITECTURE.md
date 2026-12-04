@@ -2,7 +2,7 @@
 
 NeoBili 是使用 SwiftUI、UIKit 和 MPVKit 的 iOS 客户端，没有单独部署的服务器。“前后端解耦”在本项目中指：页面和业务状态依赖服务契约，网络、签名及存储实现通过适配器提供。值与服务契约由静态框架 `NeoBiliDomain` 编译，通用缓存、共享请求池与日期格式化由 `NeoBiliCore` 编译；两个模块均没有项目内依赖。网络、身份、签名、上报和媒体缓存由 `NeoBiliData` 编译，依赖 Domain 与 Core。其余层由 `NeoBili` App target 编译；App 组装 Data 适配器，Application / Features 只使用领域契约，其目录边界继续由检查脚本维护。
 
-构建、测试和设备使用统一见[开发与测试](DEVELOPMENT.md)。
+[功能设计矩阵](FUNCTIONAL_DESIGN.md)列出用户需求、对应的设计参数和跨功能验收场景。构建、测试和设备使用统一见[开发与测试](DEVELOPMENT.md)。
 
 ## 目录与依赖方向
 
@@ -24,6 +24,8 @@ NeoBili 是使用 SwiftUI、UIKit 和 MPVKit 的 iOS 客户端，没有单独部
 通常的请求路径是：`View → Application model → Domain service → Data adapter → APIClient`。简单的一次性操作可以由 View 使用环境中的服务完成；分页、重试和长任务由状态模型持有。
 
 Domain 服务操作全部是 `@Sendable` 闭包（架构检查禁止 `*Operation` 标注 `@MainActor`）。网络会话、签名、JSON/Protobuf 解码，以及直播二进制帧的 zlib 解压、粘包拆分和消息 JSON 解析都在主线程之外执行；Application 只把结果写回页面状态。首页推荐等大列表的过滤与分组结果按列表、设置和元数据修订号记忆化，刷新淡入等无关状态变化不会重复全量扫描。
+
+首页推荐随列表维护已加载的 BV 号索引，分页只检查新批次。全为重复项的响应仍推进有效游标，列表不发布内容变更。
 
 编译模块依赖如下；Domain 与 Core 没有项目内依赖：
 
@@ -56,6 +58,8 @@ App target 包含 App、Application、Features、Platform 和共享 UI。Applica
 
 本机播放和投屏分别校验结束事件的来源并处理睡眠与循环，需要切集时复用同一组导航动作。
 
+`CastSessionModel` 按请求顺序提交起播、切换媒体、接收设备控制和退出清理。已过期且尚未发送的起播与控制请求会跳过，回包只更新所属会话的状态。
+
 历史记录、收藏夹详情和稍后再看的列表模型分别定义分页规则，由 `LibraryListState` 协调刷新暂存与提交、旧请求失效、移除与回滚。页面在刷新动画完成后提交新列表。稍后再看的会话归属和刷新失败重试由其模型管理。播放器首次打开与切换画质共用轨道选择逻辑，播放会话仍由播放器模型持有。
 
 离线缓存的入队、暂停、取消及删除先写入清单，再执行对应的传输操作。旧文件通过清单记录清理，正在播放的版本保留至播放租约释放。
@@ -63,6 +67,7 @@ App target 包含 App、Application、Features、Platform 和共享 UI。Applica
 缓存准备与在线播放共用 `x/player/v2` 的正式章节解析。缓存项随资源保存章节，离线播放器直接读取清单，旧清单缺少章节字段时按空列表处理。
 
 页面模型持有自己的加载任务。共享缓存持有共享下载任务，单张卡片退出只取消自己的等待。直播实时连接拥有认证、心跳和重连任务，`stop()` 统一终止；展示模型拥有列表合并和 SC 历史任务。
+醒目留言列表最多保留五条，实时推送置顶。历史返回后按服务端顺序从最新一条开始补齐剩余位置，跳过重复、关闭、删除或过期的留言。
 
 离线封面、锁屏封面和列表图片共用 `BiliImageLoader` 的下采样与缓存。相关视频预取沿用可见卡片的图片管线，并受共用预取并发限制约束。
 
@@ -81,13 +86,14 @@ App target 包含 App、Application、Features、Platform 和共享 UI。Applica
 2. 在 `Data` 实现接口适配，复用现有身份校验、错误处理和取消机制。
 3. 在 `App` 组装生产依赖，在 `Application` 管理操作状态，在 `Features` 呈现结果。
 4. 测试业务状态时注入受控服务；测试端点时使用受控传输。不要为了运行单元测试读写真实账号。
-5. 移动源码后同步离线测试的输入路径，并运行 `python3 scripts/check-architecture.py` 和开发指南中的相关检查。
+5. 按开发指南运行相关测试。
 
-`project.yml` 是工程配置来源；各层分别采用 synchronized folder。Domain 文件只属于 `NeoBiliDomain`，Core/Caching 与 Core/Formatting 属于 `NeoBiliCore`，Data 属于 `NeoBiliData`，其余层属于 App；同一层新增或移动 Swift 文件无需手工登记。跨模块移动需同步配置并重新生成工程。App、测试和离线 harness 都直接导入项目模块。离线 harness 从同一批源码构建三个同名静态库，再链接所需的 App 层源码和场景入口。
+`project.yml` 是工程配置来源；各层分别采用 synchronized folder。Domain 文件只属于 `NeoBiliDomain`，Core/Caching 与 Core/Formatting 属于 `NeoBiliCore`，Data 属于 `NeoBiliData`，其余层属于 App；同一层新增或移动 Swift 文件无需手工登记。跨模块移动需同步配置并重新生成工程。App 和测试都直接导入项目模块。
 
 播放器事件、画质与手势设置值属于 Domain；mpv 加载和渲染宿主、窗口方向属于 Platform。观看上报、列表删除/入场状态以及设置持久化属于 Application。Domain 不持有 UserDefaults；设备偏好的读取适配位于 Data，纯 URL 归一化位于 Domain。
 
 UP 主空间按「投稿 / 合集 / 动态」组织三栏，各栏独立滚动和刷新，共享资料头部的折叠位置。
+投稿刷新暂存后暂停分页，首批换入后按新游标判断可见卡片是否触发分页。
 `SpaceViewModel` 组合 `SpaceCollectionsModel` 和 `DynamicFeedModel`，首次进入「合集」时加载合集和系列。
 `SpaceCollectionDetailModel` 随导航继承服务与视频过滤依赖，根据合集或系列类型调用 `CommunityService` 的分集操作，
 与目录共用分页和暂存刷新，排序切换使前一排序的请求失效。目录和分集均复用 `VideoListCard`。

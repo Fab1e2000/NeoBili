@@ -14,6 +14,8 @@ struct VideoDetailRoute: Hashable {
     /// 列表已知的标题和作者先交给系统媒体中心；详情返回后会再用完整信息更新。
     var title: String?
     var artist: String?
+    /// 入口视频的编码尺寸（含旋转），仅用于对应分 P。
+    var dimension: VideoDimension?
 
     init(
         bvid: String,
@@ -21,15 +23,31 @@ struct VideoDetailRoute: Hashable {
         cover: String? = nil,
         title: String? = nil,
         artist: String? = nil,
-        aid: Int? = nil, playbackEntry: PlaybackEntry = .other
+        aid: Int? = nil, playbackEntry: PlaybackEntry = .other, dimension: VideoDimension? = nil
     ) {
         self.bvid = bvid
         self.aid = aid
         self.playbackEntry = playbackEntry
-        self.cid = cid
+        self.cid = cid.flatMap { $0 > 0 ? $0 : nil }
         self.cover = cover
         self.title = title
         self.artist = artist
+        self.dimension = dimension
+    }
+
+    /// A list seed without a CID refers to the default part. Other parts have
+    /// their own dimensions, which may differ even within the same video.
+    func dimension(for activeCid: Int?, detail: VideoDetail?) -> VideoDimension? {
+        let defaultCid = detail?.cid
+        let partCid = activeCid ?? cid ?? defaultCid
+        if let part = detail?.pages.first(where: { $0.cid == partCid })?.dimension, part.isValid {
+            return part
+        }
+        if partCid == defaultCid, let video = detail?.dimension, video.isValid {
+            return video
+        }
+        guard partCid == (cid ?? defaultCid) else { return nil }
+        return dimension
     }
 
     var secureCoverURL: URL? {

@@ -73,7 +73,7 @@ public enum DanmakuLoader {
             let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !content.isEmpty, items.count < limit else { return }
             let fields = attributes["p"]?.split(separator: ",", omittingEmptySubsequences: false)
-            guard let timeField = fields?.first, let time = Double(timeField) else { return }
+            guard let timeField = fields?.first, let time = Double(timeField), time.isFinite else { return }
             let mode = fields?.count ?? 0 > 1 ? Int(fields![1]) ?? 1 : 1
             // 6/7/8/9（逆向、高级、代码、BAS）不渲染，与 PiliPlus 的映射一致。
             guard [1, 2, 3, 4, 5].contains(mode) else { return }

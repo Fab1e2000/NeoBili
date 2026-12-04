@@ -6,6 +6,7 @@ struct BiliImage: View {
     enum Placeholder {
         case standard
         case symbol(String)
+        case bitmap(UIImage)
         case hidden
     }
 
@@ -40,6 +41,7 @@ struct BiliImage: View {
     }
 
     var body: some View {
+        let request = Request(url: url, pixelSize: pixelSize)
         Group {
             if let image = displayedImage {
                 image.resizable()
@@ -48,8 +50,8 @@ struct BiliImage: View {
             }
         }
         .modifier(MeasuredPixelSize(enabled: targetSize == nil, scale: displayScale, size: $measuredSize))
-        .task(id: Request(url: url, pixelSize: pixelSize)) {
-            await load()
+        .task(id: request) {
+            await load(request)
         }
     }
 
@@ -60,6 +62,8 @@ struct BiliImage: View {
                 .overlay(LoadingTaskAnchor().controlSize(.small))
         case .standard:
             symbolPlaceholder("photo")
+        case .bitmap(let image):
+            Image(uiImage: image).resizable()
         case .symbol(let name):
             symbolPlaceholder(name)
         case .hidden:
@@ -72,17 +76,18 @@ struct BiliImage: View {
             .overlay { Image(systemName: name).foregroundStyle(.tertiary) }
     }
 
-    private func load() async {
-        if loadedURL != url {
+    private func load(_ request: Request) async {
+        guard !Task.isCancelled else { return }
+        if loadedURL != request.url {
             image = nil
-            loadedURL = url
+            loadedURL = request.url
         }
         failed = false
-        guard let url else {
+        guard let url = request.url else {
             failed = true
             return
         }
-        guard let pixelSize else { return }
+        guard let pixelSize = request.pixelSize else { return }
         if let cached = BiliImageMemoryCache.image(for: url, pixelSize: pixelSize, pipeline: pipeline) {
             image = Image(uiImage: cached)
             return
@@ -101,6 +106,25 @@ struct BiliImage: View {
                 }
                 do { try await Task.sleep(for: .seconds(attempt == 0 ? 1 : 3)) } catch { return }
             }
+        }
+    }
+}
+
+/// Reuse the entry card's poster until video pixels arrive. A miss follows the
+/// normal measured-size pipeline, including request coalescing and cancellation.
+struct VideoPlaybackPoster: View {
+    let url: URL
+    var upgradeURL: URL? = nil
+    @Environment(\.imagePipeline) private var pipeline
+
+    var body: some View {
+        let seed = pipeline.cache.cachedPoster(for: url)
+        if let upgradeURL {
+            BiliImage(url: upgradeURL, placeholder: seed.map(BiliImage.Placeholder.bitmap) ?? .standard)
+        } else if let seed {
+            Image(uiImage: seed).resizable()
+        } else {
+            BiliImage(url: url)
         }
     }
 }

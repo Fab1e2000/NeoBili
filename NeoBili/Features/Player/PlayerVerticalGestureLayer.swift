@@ -8,8 +8,7 @@ import AVFAudio
 /// 参考 PiliPlus 3e6ac82 的 _onPanUpdate；控件仍位于此层上方。
 struct PlayerVerticalGestureLayer: View {
     let isFullScreen: Bool
-    let currentTime: Double
-    let duration: Double
+    var seekProgress: @MainActor () -> (position: Double, duration: Double) = { (0, 0) }
     var canSeek = true
     var canLongPress = false
     var feedbackTopInset: CGFloat = 0
@@ -21,8 +20,6 @@ struct PlayerVerticalGestureLayer: View {
     var onSeekChanged: (Double) -> Void = { _ in }
     var onSeekEnded: (Double) -> Void = { _ in }
     var onSeekCancelled: () -> Void = {}
-    @AppStorage(PlayerGestureSettings.leftKey) private var left = 0.33
-    @AppStorage(PlayerGestureSettings.rightKey) private var right = 0.67
     @AppStorage(PlayerGestureSettings.reverseKey) private var reversed = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var output = PlayerGestureOutput()
@@ -60,13 +57,7 @@ struct PlayerVerticalGestureLayer: View {
                 onCancel: { finish(cancelled: true) }
             )
                 .overlay(alignment: .top) {
-                    feedback
-                        .environment(\.colorScheme, .dark)
-                        .padding(.top, max(feedbackTopInset, geometry.safeAreaInsets.top)
-                                 + min(max(geometry.size.height * 0.06, 8), 24))
-                        .padding(.horizontal, 12)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    feedback(in: geometry)
                 }
                 .background {
                     PlayerGestureOutputView(output: output)
@@ -87,12 +78,15 @@ struct PlayerVerticalGestureLayer: View {
     }
 
     @ViewBuilder
-    private var feedback: some View {
+    private func feedback(in geometry: GeometryProxy) -> some View {
+        // A gesture with no HUD must not ask SwiftUI to resolve the player's safe area.
+        let placement = FeedbackPlacement(geometry: geometry, minimumTopInset: feedbackTopInset)
         if isLongPressActive {
             Label("2×", systemImage: "forward.fill")
                 .font(.app(.callout)).monospacedDigit()
                 .padding(12)
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12))
+                .modifier(placement)
         } else if let seek, zone == .seek {
             VStack(spacing: 6) {
                 Label(seek.isCancelled ? "松开取消跳转" : (seek.delta >= 0 ? "快进" : "后退"),
@@ -109,11 +103,35 @@ struct PlayerVerticalGestureLayer: View {
             .font(.app(.subheadline))
             .padding(12)
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12))
+            .modifier(placement)
         } else if zone == .brightness || zone == .volume {
             Label("\(Int((value * 100).rounded()))%", systemImage: zone == .brightness ? "sun.max.fill" : "speaker.wave.2.fill")
                 .font(.app(.callout)).monospacedDigit()
                 .padding(12)
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12))
+                .modifier(placement)
+        }
+    }
+
+#if NEOBILI_REGRESSION
+    static var onFeedbackGeometryRead: (() -> Void)?
+#endif
+
+    private struct FeedbackPlacement: ViewModifier {
+        let geometry: GeometryProxy
+        let minimumTopInset: CGFloat
+
+        func body(content: Content) -> some View {
+#if NEOBILI_REGRESSION
+            let _ = PlayerVerticalGestureLayer.onFeedbackGeometryRead?()
+#endif
+            content
+                .environment(\.colorScheme, .dark)
+                .padding(.top, max(minimumTopInset, geometry.safeAreaInsets.top)
+                         + min(max(geometry.size.height * 0.06, 8), 24))
+                .padding(.horizontal, 12)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -123,17 +141,18 @@ struct PlayerVerticalGestureLayer: View {
             let dy = abs(drag.translation.height)
             guard max(dx, dy) >= 18 else { return }
             if dx > 2 * dy {
-                guard canSeek, let state = PlayerSeekGestureState(
-                    position: currentTime, duration: duration, width: size.width,
+                guard canSeek else { return }
+                let progress = seekProgress()
+                guard let state = PlayerSeekGestureState(
+                    position: progress.position, duration: progress.duration, width: size.width,
                     translation: drag.translation.width
                 ) else { return }
                 seek = state
                 zone = .seek
                 onSeekChanged(state.target)
             } else if dy > 2 * dx {
-                let bounds = PlayerGestureSettings.boundaries(left: left, right: right)
                 let x = drag.startLocation.x / max(size.width, 1)
-                zone = x < bounds.0 ? .brightness : (x > bounds.1 ? .volume : .fullscreen)
+                zone = x < PlayerGestureSettings.defaultLeft ? .brightness : (x > PlayerGestureSettings.defaultRight ? .volume : .fullscreen)
                 value = zone == .brightness ? output.brightness : output.volume
                 if zone == .volume { output.beginVolumeGesture() }
             } else {

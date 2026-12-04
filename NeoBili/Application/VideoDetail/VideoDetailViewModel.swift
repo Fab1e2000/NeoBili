@@ -8,7 +8,14 @@ final class VideoDetailViewModel {
     let appPlaybackSession = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     private let sourceEntry: PlaybackEntry
     private let entryAid: Int
+    @ObservationIgnored private var relatedIDs: Set<String> = []
+    @ObservationIgnored private let relatedFilter = FilteredVideosMemo<VideoSummary>()
+    @ObservationIgnored private var relatedMissingDuration = false
+    @ObservationIgnored private var relatedMissingDimension = false
+    @ObservationIgnored private var seenRelatedCursors: Set<Data> = []
     private var relatedPagination: Data?
+    private(set) var needsManualRelatedContinuation = false
+    static let relatedPageLimit = 3
     private var relatedLoaded = false
     private let relatedPageLoader: (@MainActor (Data?) async throws -> AppRelatedPage)?
     private(set) var canLoadMoreRelated = false
@@ -20,7 +27,8 @@ final class VideoDetailViewModel {
     private let fetchDetail: @MainActor (String) async throws -> VideoDetail
     private let fetchRelation: @MainActor (Int, String) async throws -> VideoRelation
     private let sendLike: @MainActor (Int, Bool) async throws -> Void
-    private var relationTask: Task<Void, Never>?
+    @ObservationIgnored private var aidExtrasStarted: Int?
+    @ObservationIgnored private var relationTask: Task<Void, Never>?
     private(set) var detail: VideoDetail?
     private(set) var isLoading = false
     private(set) var errorMessage: String?
@@ -31,6 +39,9 @@ final class VideoDetailViewModel {
     private(set) var isLoadingRelated = false
     private(set) var relatedErrorMessage: String?
     var isWaitingForFirstRelated: Bool { !relatedLoaded && relatedErrorMessage == nil }
+#if NEOBILI_REGRESSION
+    var relatedFilterRecomputationCount: Int { relatedFilter.recomputationCount }
+#endif
 
     /// 稿件标签。加载失败只是少一行 chip，不影响页面其它部分。
     private(set) var tags: [VideoTag] = []
@@ -104,99 +115,140 @@ final class VideoDetailViewModel {
     }
 
     func load() async {
-        guard detail == nil else { return }
+        guard detail == nil, acceptsLoadResult else { return }
         isLoading = true
         defer { isLoading = false }
         errorMessage = nil
         do {
             // 搜索卡片如果已经预取过详情，这里会直接读取缓存，不再重复请求。
             let loaded = try await fetchDetail(bvid)
-            guard !Task.isCancelled else { return }
+            guard acceptsLoadResult else { return }
+            if entryAid > 0, loaded.aid != entryAid {
+                relationTask?.cancel()
+                relationTask = nil
+                relation = nil
+                tags = []
+            }
             detail = loaded
             likeCount = loaded.stat.like
             coinCount = loaded.stat.coin
             favoriteCount = loaded.stat.favorite
         } catch {
-            if !error.isCancellation { errorMessage = error.loadFailureDescription }
+            if !error.isCancellation, acceptsLoadResult { errorMessage = error.loadFailureDescription }
         }
     }
 
     func loadRelated() async { await fetchRelatedPage(loadMore: false) }
 
-    func loadMoreRelated() async {
-        guard relatedErrorMessage == nil else { return }
-        await fetchRelatedPage(loadMore: true)
+    func filteredRelated(hidesPortraitVideos: Bool, filtering: VideoFilterDependencies)
+        -> (videos: [VideoSummary], hasPendingMetadata: Bool) {
+        let videos = related
+        let filtersByDuration = filtering.duration.minimumSeconds > 0
+        guard hidesPortraitVideos || filtersByDuration else { return (videos, false) }
+        // Metadata lookups can expire without publishing a new revision.
+        // Memoize only projections that the summaries can resolve themselves.
+        if (filtersByDuration && relatedMissingDuration) || (hidesPortraitVideos && relatedMissingDimension) {
+            let visible = videos.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: filtering)
+            return (visible, visible.isEmpty && videos.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering))
+        }
+        return (relatedFilter.videos(videos, revision: videos.count, hidesPortraitVideos: hidesPortraitVideos,
+                                    filtering: filtering), false)
     }
 
-    func retryRelated() async { await fetchRelatedPage(loadMore: relatedLoaded) }
+    func loadMoreRelated(hasVisibleRows: @MainActor ([VideoSummary]) async -> Bool = { !$0.isEmpty }) async {
+        guard relatedErrorMessage == nil, !needsManualRelatedContinuation else { return }
+        await fetchRelatedPage(loadMore: true, hasVisibleRows: hasVisibleRows)
+    }
 
-    private func fetchRelatedPage(loadMore: Bool) async {
-        guard !isLoadingRelated, likeStore.sessionID == sessionID,
+    func retryRelated(hasVisibleRows: @MainActor ([VideoSummary]) async -> Bool = { !$0.isEmpty }) async {
+        await fetchRelatedPage(loadMore: relatedLoaded, hasVisibleRows: hasVisibleRows)
+    }
+
+    private func fetchRelatedPage(loadMore: Bool, hasVisibleRows: @MainActor ([VideoSummary]) async -> Bool = { !$0.isEmpty }) async {
+        guard !isLoadingRelated, acceptsLoadResult,
               loadMore ? canLoadMoreRelated : !relatedLoaded else { return }
         isLoadingRelated = true
         relatedErrorMessage = nil
+        needsManualRelatedContinuation = false
         defer { isLoadingRelated = false }
-        let previous = loadMore ? relatedPagination : nil
         do {
-            let page: AppRelatedPage
-            if let relatedPageLoader { page = try await relatedPageLoader(previous) }
-            else { page = try await services.video.appRelatedPage(bvid: bvid, aid: detail?.aid ?? entryAid,
-                entry: sourceEntry, playbackSession: appPlaybackSession,
-                expectedSessionID: appAccountSessionID, pagination: previous) }
-            guard !Task.isCancelled, likeStore.sessionID == sessionID else { return }
-            var seen = Set(loadMore ? related.map(\.bvid) : [])
-            let unique = page.videos.filter { seen.insert($0.bvid).inserted }
-            related = loadMore ? related + unique : unique
-            relatedLoaded = true
-            relatedPagination = page.pagination
-            canLoadMoreRelated = page.canLoadMore && page.pagination != nil && page.pagination != previous
+            for _ in 0..<Self.relatedPageLimit {
+                let page: AppRelatedPage
+                if let relatedPageLoader { page = try await relatedPageLoader(relatedPagination) }
+                else { page = try await services.video.appRelatedPage(bvid: bvid, aid: detail?.aid ?? entryAid,
+                    entry: sourceEntry, playbackSession: appPlaybackSession,
+                    expectedSessionID: appAccountSessionID, pagination: relatedPagination) }
+                guard acceptsLoadResult else { return }
+                let unique = page.videos.filter { relatedIDs.insert($0.bvid).inserted }
+                if !unique.isEmpty {
+                    relatedMissingDuration = relatedMissingDuration || unique.contains { !$0.skipsVideoFilters && $0.duration <= 0 }
+                    relatedMissingDimension = relatedMissingDimension || unique.contains { !$0.skipsVideoFilters && $0.dimension?.isValid != true }
+                    related.append(contentsOf: unique)
+                }
+                relatedLoaded = true
+                relatedPagination = page.pagination
+                canLoadMoreRelated = page.canLoadMore && page.pagination.map { seenRelatedCursors.insert($0).inserted } == true
+                guard loadMore, canLoadMoreRelated else { return }
+                let visible = await hasVisibleRows(unique)
+                guard acceptsLoadResult, !visible else { return }
+            }
+            needsManualRelatedContinuation = true
         } catch {
-            // Preserve App tracking and existing cards; a failed request is not an empty result.
-            guard !error.isCancellation, likeStore.sessionID == sessionID else { return }
+            guard !error.isCancellation, acceptsLoadResult else { return }
             relatedErrorMessage = error.loadFailureDescription
         }
     }
 
-    /// 标签、互动状态、UP 主名片。
-    ///
-    /// 三者都要等详情拿到 aid / mid 才能发，但彼此之间没有依赖，所以并行发出，
-    /// 各自失败只少一块内容——和 `loadRelated` 一样，不会把页面变成错误页。
-    func loadExtras() async {
-        guard let detail else { return }
-        async let tags = try? services.video.videoTags(aid: detail.aid)
-        async let relation: Void = loadRelationIfNeeded()
-        async let card = try? services.video.memberCard(mid: detail.owner.mid)
+    private var acceptsLoadResult: Bool {
+        !Task.isCancelled && likeStore.sessionID == sessionID && session.currentID() == appAccountSessionID
+    }
 
-        let loadedTags = await tags ?? []
-        guard !Task.isCancelled, likeStore.sessionID == sessionID,
-              session.currentID() == appAccountSessionID else { return }
-        self.tags = loadedTags
+    /// 已知 av 号的入口直接请求标签和互动状态，无需等待详情。
+    func loadEntryExtras() async {
+        if entryAid > 0 { await loadAidExtras(aid: entryAid) }
+    }
+
+    func loadExtras() async {
+        guard let detail, acceptsLoadResult else { return }
+        async let aidExtras: Void = loadAidExtras(aid: detail.aid)
+        if let card = try? await services.video.memberCard(mid: detail.owner.mid), acceptsLoadResult {
+            ownerCard = card
+        }
+        await aidExtras
+    }
+
+    private func loadAidExtras(aid: Int) async {
+        guard acceptsLoadResult, aid == (detail?.aid ?? entryAid), aidExtrasStarted != aid else { return }
+        aidExtrasStarted = aid
+        async let relation: Void = loadRelationIfNeeded()
+        if let loaded = try? await services.video.videoTags(aid: aid),
+           acceptsLoadResult, aid == (detail?.aid ?? entryAid) {
+            tags = loaded
+        }
         await relation
-        let loadedCard = await card
-        guard !Task.isCancelled, likeStore.sessionID == sessionID,
-              session.currentID() == appAccountSessionID else { return }
-        self.ownerCard = loadedCard
+        if Task.isCancelled, aidExtrasStarted == aid { aidExtrasStarted = nil }
     }
 
     /// 操作前和初次进入页面共用同一请求，避免迟到的快照覆盖已完成的互动。
     private func loadRelationIfNeeded() async {
-        guard relation == nil, let detail, likeStore.sessionID == sessionID else { return }
+        let aid = detail?.aid ?? entryAid
+        guard aid > 0, relation == nil, acceptsLoadResult else { return }
         if let relationTask { await relationTask.value; return }
         let task = Task { [weak self] in
-            guard let self else { return }
+            guard let self, acceptsLoadResult else { return }
             do {
-                let loaded = try await fetchRelation(detail.aid, bvid)
-                guard likeStore.sessionID == sessionID, !Task.isCancelled else { return }
+                let loaded = try await fetchRelation(aid, bvid)
+                guard acceptsLoadResult, aid == (detail?.aid ?? entryAid) else { return }
                 relation = loaded
             } catch {
-                if !error.isCancellation, likeStore.sessionID == sessionID {
+                if !error.isCancellation, acceptsLoadResult, aid == (detail?.aid ?? entryAid) {
                     actionMessage = String(localized: "互动状态加载失败，请重试")
                 }
             }
         }
         relationTask = task
-        await task.value
-        relationTask = nil
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        if relationTask == task { relationTask = nil }
     }
 
     // 写入成功后保留本地互动状态，避免服务端延迟回读覆盖它；重新进入详情时再读取快照。

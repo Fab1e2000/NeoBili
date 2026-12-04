@@ -12,6 +12,7 @@ extension Sequence where Element: VideoDimensionProviding {
     func hasPendingVideoDimensions(_ enabled: Bool, filtering: VideoFilterDependencies? = nil) -> Bool {
         let filtering = filtering ?? .live
         let minimum = filtering.duration.minimumSeconds
+        guard enabled || minimum > 0 else { return false }
         return contains { $0.metadataRequest(hidingPortrait: enabled, minimumSeconds: minimum, filtering: filtering) != nil }
     }
 
@@ -19,7 +20,26 @@ extension Sequence where Element: VideoDimensionProviding {
     @MainActor
     func hidingKnownPortraitVideos(_ enabled: Bool, filtering: VideoFilterDependencies? = nil) -> [Element] {
         let filtering = filtering ?? .live
+        guard enabled || filtering.duration.minimumSeconds > 0 else { return Array(self) }
         return filter { $0.canDisplayVideo(hidingPortrait: enabled, filtering: filtering) }
+    }
+}
+
+extension BidirectionalCollection where Element: VideoDimensionProviding {
+    /// A row's pagination check only needs the last few videos that pass the filters.
+    @MainActor
+    func containsInVisibleVideoSuffix(
+        _ count: Int, hidingPortrait: Bool, filtering: VideoFilterDependencies,
+        where matches: (Element) -> Bool
+    ) -> Bool {
+        guard count > 0 else { return false }
+        var remaining = count
+        for video in reversed() where video.canDisplayVideo(hidingPortrait: hidingPortrait, filtering: filtering) {
+            if matches(video) { return true }
+            remaining -= 1
+            if remaining == 0 { break }
+        }
+        return false
     }
 }
 

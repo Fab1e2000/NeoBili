@@ -23,15 +23,7 @@
         "identifier": "A3CF3B66D543AA90E0660785",
         "name": "NeoBiliTests"
       },
-      "parallelizable": false,
-      "skippedTests": [
-        "AppRecommendationTests/testAppEndpointReturnsPlayableCardsOverNetwork()",
-        "DanmakuNetworkSmokeTests",
-        "LiveDeviceSmokeTests",
-        "VideoQualityDeviceSmokeTests",
-        "OfflinePlaybackIntegrationTests",
-        "OfflineCacheNetworkTests"
-      ]
+      "parallelizable": false
     }
   ],
   "version": 1

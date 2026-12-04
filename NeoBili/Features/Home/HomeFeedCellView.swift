@@ -66,7 +66,8 @@ struct HomeFeedCellView: View {
                 services.telemetry.click(video)
                 nowPlaying.open(
                     VideoDetailRoute(bvid: video.bvid, cid: video.cid > 0 ? video.cid : nil, cover: video.pic,
-                                     title: video.title, artist: video.owner.name, aid: video.aid, playbackEntry: video.playbackEntry),
+                                     title: video.title, artist: video.owner.name, aid: video.aid, playbackEntry: video.playbackEntry,
+                                     dimension: video.dimension),
                     from: video.bvid
                 )
             }

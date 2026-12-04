@@ -66,9 +66,7 @@ actor VideoPreparationCache {
         playbackLoader: @escaping @Sendable (String, Int) async throws -> PlayURLData = {
             try await ApplicationServices.live.video.playURL(bvid: $0, cid: $1)
         },
-        scrollPrefetchEnabled: @escaping @Sendable () -> Bool = {
-            UserDefaults.standard.bool(forKey: VideoPreparationCache.scrollPrefetchKey)
-        },
+        scrollPrefetchEnabled: @escaping @Sendable () -> Bool = { false },
         sessionProvider: @escaping @Sendable () -> UUID = { ApplicationServices.live.session.currentID() }
     ) {
         self.detailLoader = detailLoader
@@ -163,10 +161,6 @@ actor VideoPreparationCache {
         playbackURLs[PlaybackKey(sessionID: sessionID, bvid: bvid, cid: cid)] = nil
     }
 
-    /// 「滑过时预取」开关，默认关闭：和 PiliPlus 一样只在点开视频时请求播放地址，
-    /// B 站服务端就不会看到一串没点开的视频请求。打开后点开更快。
-    static let scrollPrefetchKey = "neobili.prefetchOnScroll"
-
     /// 卡片出现在屏幕上时调用。推荐卡已经有 cid；搜索卡没有，所以先取一次详情。
     /// Reuse the recommendation feed's dwell policy across all scrolling lists.
     /// Cancellation before the delay expires never enters the network queue.
@@ -178,11 +172,12 @@ actor VideoPreparationCache {
         await prefetch(bvid: bvid, cid: cid, expectedSessionID: sessionID)
     }
 
-    func prefetch(bvid: String, cid: Int? = nil, expectedSessionID: UUID? = nil) async {
+    func prefetch(bvid: String, cid entryCID: Int? = nil, expectedSessionID: UUID? = nil) async {
         guard !Task.isCancelled else { return }
         let sessionID = synchronizeSession()
         guard expectedSessionID == nil || expectedSessionID == sessionID else { return }
         removeExpiredValues()
+        let cid = entryCID.flatMap { $0 > 0 ? $0 : nil }
         if let cid, playbackURLs[PlaybackKey(sessionID: sessionID, bvid: bvid, cid: cid)] != nil { return }
         if cid == nil, let detail = details[DetailKey(sessionID: sessionID, bvid: bvid)]?.value,
            playbackURLs[PlaybackKey(sessionID: sessionID, bvid: bvid, cid: detail.cid)] != nil { return }
@@ -199,7 +194,13 @@ actor VideoPreparationCache {
                 resolvedCid = try await detail(for: bvid).cid
             }
             try Task.checkCancellation()
-            _ = try await playbackURL(bvid: bvid, cid: resolvedCid, expectedSessionID: sessionID)
+            let owner = UUID()
+            try await withTaskCancellationHandler {
+                _ = try await playbackURL(bvid: bvid, cid: resolvedCid, ownerID: owner,
+                                          expectedSessionID: sessionID)
+            } onCancel: {
+                Task { await self.cancelPlaybackURL(bvid: bvid, cid: resolvedCid, ownerID: owner, sessionID: sessionID) }
+            }
         } catch {
             // 预取失败不能影响列表使用；用户真正点开时仍会正常重试并显示错误。
         }

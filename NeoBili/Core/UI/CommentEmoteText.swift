@@ -77,14 +77,18 @@ final class CommentEmoteStore {
         let size: RenderSize
     }
 
+    func needsRender(for url: URL, sizes: Set<RenderSize>) -> Bool {
+        sizes.contains { scaledCache.value(for: RenderRequest(url: url, size: $0)) == nil }
+    }
+
     /// 返回已按目标高度缩放的表情。未就绪时调用方使用同尺寸占位图。
-    func image(for url: URL, height: CGFloat, scale: CGFloat = 1) -> UIImage? {
+    func image(for url: URL, height: CGFloat, scale: CGFloat = 1, observesChanges: Bool = true) -> UIImage? {
         let request = RenderRequest(url: url, size: RenderSize(height: height, scale: scale))
         if let cached = scaledCache.value(for: request) { return cached }
-        let entry = state(for: url)
-        _ = entry.renderRevision
+        let entry = observesChanges ? state(for: url) : emoteStates[url]
+        if observesChanges { _ = entry?.renderRevision }
         // Layout fixtures can supply bitmaps without a view lifecycle.
-        guard let fixture = entry.fixture else { return nil }
+        guard let fixture = entry?.fixture else { return nil }
         let rendered = Self.scaled(fixture, toHeight: height, scale: scale)
         scaledCache.insert(rendered, for: request, cost: Self.pixelCost(rendered))
         return rendered
@@ -105,9 +109,7 @@ final class CommentEmoteStore {
                 if sizes.isEmpty {
                     guard originalsCache.value(for: url) == nil else { continue }
                 } else {
-                    guard sizes.contains(where: {
-                        scaledCache.value(for: RenderRequest(url: url, size: $0)) == nil
-                    }) else { continue }
+                    guard needsRender(for: url, sizes: sizes) else { continue }
                 }
                 group.addTask { [weak self] in await self?.load(url: url, sizes: sizes) }
             }
@@ -124,18 +126,42 @@ final class CommentEmoteStore {
         entry.renderRevision &+= 1
     }
 
+    func preload(renderSizes: [URL: Set<RenderSize>]) async {
+        await withTaskGroup(of: Void.self) { group in
+            for (url, sizes) in renderSizes where needsRender(for: url, sizes: sizes) {
+                guard !Task.isCancelled else { break }
+                group.addTask { [weak self] in await self?.load(url: url, sizes: sizes) }
+            }
+        }
+    }
+
+    @ObservationIgnored private var renderObservers: [
+        UUID: (sizes: [URL: Set<RenderSize>], callback: (URL, RenderSize, UIImage) -> Void)
+    ] = [:]
+
+    func observeRenders(_ sizes: [URL: Set<RenderSize>], observer: UUID,
+                        onChange: @escaping (URL, RenderSize, UIImage) -> Void) {
+        renderObservers[observer] = (sizes, onChange)
+    }
+
+    func stopObservingRenders(_ observer: UUID) {
+        renderObservers.removeValue(forKey: observer)
+    }
+
     private func load(url: URL, sizes: Set<RenderSize>) async {
         do {
             let prepared: UIImage
             if let cached = originalsCache.value(for: url) {
                 prepared = cached
             } else {
-                prepared = try await requests.value(for: url) { [loader, maximumPixelDimension] in
+                prepared = try await requests.value(for: url) { [originalsCache, loader, maximumPixelDimension] in
+                    if let cached = originalsCache.value(for: url) { return cached }
                     let image = try await loader(url)
-                    return try await Self.prepareOriginal(image, maximumDimension: maximumPixelDimension)
+                    let prepared = try await Self.prepareOriginal(image, maximumDimension: maximumPixelDimension)
+                    try Task.checkCancellation()
+                    originalsCache.insert(prepared, for: url, cost: Self.pixelCost(prepared))
+                    return prepared
                 }
-                try Task.checkCancellation()
-                originalsCache.insert(prepared, for: url, cost: Self.pixelCost(prepared))
             }
             for size in sizes { try await prepareRender(RenderRequest(url: url, size: size), from: prepared) }
         } catch { /* Keep the fixed placeholder until a later appearance can retry. */ }
@@ -143,11 +169,18 @@ final class CommentEmoteStore {
 
     private func prepareRender(_ request: RenderRequest, from image: UIImage) async throws {
         guard scaledCache.value(for: request) == nil else { return }
-        defer {
-            if scaledCache.value(for: request) != nil { state(for: request.url).renderRevision &+= 1 }
+        try await renderRequests.value(for: request) { [weak self, scaledCache] in
+            if try await Self.render(image, request: request, cache: scaledCache) {
+                await self?.publishRender(request)
+            }
         }
-        try await renderRequests.value(for: request) { [scaledCache] in
-            try await Self.render(image, request: request, cache: scaledCache)
+    }
+
+    private func publishRender(_ request: RenderRequest) {
+        guard let bitmap = scaledCache.value(for: request) else { return }
+        emoteStates[request.url]?.renderRevision &+= 1
+        for entry in renderObservers.values where entry.sizes[request.url]?.contains(request.size) == true {
+            entry.callback(request.url, request.size, bitmap)
         }
     }
 
@@ -159,12 +192,13 @@ final class CommentEmoteStore {
 
     @concurrent
     private static func render(_ image: UIImage, request: RenderRequest,
-                               cache: ImageMemoryCache<RenderRequest, UIImage>) async throws {
+                               cache: ImageMemoryCache<RenderRequest, UIImage>) async throws -> Bool {
         try Task.checkCancellation()
-        guard cache.value(for: request) == nil else { return }
+        guard cache.value(for: request) == nil else { return false }
         let bitmap = scaled(image, toHeight: request.size.height, scale: request.size.scale)
         try Task.checkCancellation()
         cache.insert(bitmap, for: request, cost: pixelCost(bitmap))
+        return true
     }
 
     private nonisolated static func prepared(_ image: UIImage, maximumDimension: CGFloat) -> UIImage {
@@ -429,7 +463,7 @@ struct CommentEmoteText: View {
     }
 
     /// 把 SwiftUI 的档位枚举翻成 UIKit 的内容大小分类。
-    nonisolated private static func contentCategory(_ size: DynamicTypeSize) -> UIContentSizeCategory {
+    nonisolated static func contentCategory(_ size: DynamicTypeSize) -> UIContentSizeCategory {
         switch size {
         case .xSmall: .extraSmall
         case .small: .small

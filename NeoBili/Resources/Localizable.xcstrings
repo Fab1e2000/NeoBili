@@ -1,6 +1,56 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "卡顿诊断": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stall Diagnostics"
+          }
+        }
+      }
+    },
+    "监测前台卡顿": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monitor foreground stalls"
+          }
+        }
+      }
+    },
+    "导出卡顿报告": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export stall report"
+          }
+        }
+      }
+    },
+    "尚无卡顿记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No stalls recorded yet"
+          }
+        }
+      }
+    },
+    "卡顿报告导出失败，请重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not export the stall report. Please try again."
+          }
+        }
+      }
+    },
     "缓存": {
       "localizations": {
         "en": {
@@ -603,7 +653,7 @@
       }
     },
     "(根)": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -744,7 +794,7 @@
       }
     },
     "%@ 内容异常": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1378,42 +1428,12 @@
         }
       }
     },
-    "上边距": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Top Margin"
-          }
-        }
-      }
-    },
-    "下拉刷新距离": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pull-to-Refresh Distance"
-          }
-        }
-      }
-    },
     "下次打开 App 时生效。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Takes effect the next time you open the app."
-          }
-        }
-      }
-    },
-    "下边距": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bottom Margin"
           }
         }
       }
@@ -1528,36 +1548,6 @@
         }
       }
     },
-    "亮度": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brightness"
-          }
-        }
-      }
-    },
-    "仅进入": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter Only"
-          }
-        }
-      }
-    },
-    "仅退出": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exit Only"
-          }
-        }
-      }
-    },
     "低于所选值的推荐会被隐藏。已关注 UP 发布的内容可以不受这些条件和标题关键词影响。": {
       "localizations": {
         "en": {
@@ -1599,16 +1589,6 @@
         }
       }
     },
-    "全屏比例预览": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Full-Screen Preview"
-          }
-        }
-      }
-    },
     "全部关注": {
       "localizations": {
         "en": {
@@ -1645,16 +1625,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "All Replies %lld"
-          }
-        }
-      }
-    },
-    "兰花紫": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Orchid"
           }
         }
       }
@@ -1809,17 +1779,6 @@
         }
       }
     },
-    "其他图片仍可左右滑动查看。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You can still swipe to view the other images."
-          }
-        }
-      }
-    },
     "内容": {
       "localizations": {
         "en": {
@@ -1856,16 +1815,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose up to %lld"
-          }
-        }
-      }
-    },
-    "最大": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Largest"
           }
         }
       }
@@ -2056,28 +2005,6 @@
         }
       }
     },
-    "刷新后保留上次数据": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep previous recommendations after refresh"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "刷新后保留上次数据"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重新整理後保留上次資料"
-          }
-        }
-      }
-    },
     "刷新推荐": {
       "localizations": {
         "en": {
@@ -2154,17 +2081,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Animations"
-          }
-        }
-      }
-    },
-    "动画开关、手势分区、控件位置和防误触的细调，一般保持默认即可。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fine-tuning for animation toggles, gesture zones, control positions and accidental-tap protection. The defaults suit most people."
           }
         }
       }
@@ -2365,48 +2281,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dislike removed"
-          }
-        }
-      }
-    },
-    "可可棕": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cocoa"
-          }
-        }
-      }
-    },
-    "右侧分界": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Right Boundary"
-          }
-        }
-      }
-    },
-    "各页面的标题和头像固定在顶部，内容从下方滑过。关注页的头像条、直播页的推荐/关注切换器与标题一起固定。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page titles and your avatar stay pinned at the top while content scrolls underneath. The Following avatar strip and the Live Recommended/Following switcher stay pinned with the title."
-          }
-        }
-      }
-    },
-    "各页面的标题和头像随内容一起滚走。关注页的头像条、直播页的推荐/关注切换器也随标题一起滚走；搜索页上滑时只收起标题，搜索框留在顶部。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page titles and your avatar scroll away with the content, along with the Following avatar strip and the Live Recommended/Following switcher. On Search, only the title collapses; the search bar stays at the top."
           }
         }
       }
@@ -2623,17 +2497,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reply to Comment"
-          }
-        }
-      }
-    },
-    "固定在顶部": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pinned to Top"
           }
         }
       }
@@ -2959,16 +2822,6 @@
         }
       }
     },
-    "岩石蓝": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Slate"
-          }
-        }
-      }
-    },
     "左侧亮度、中部全屏、右侧音量。分界为宽度的%lld%%与%lld%%": {
       "localizations": {
         "en": {
@@ -2981,16 +2834,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "左侧亮度、中部全屏、右侧音量。分界为宽度的%1$lld%%与%2$lld%%"
-          }
-        }
-      }
-    },
-    "左侧分界": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Left Boundary"
           }
         }
       }
@@ -3011,16 +2854,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Left-Edge Dead Zone"
-          }
-        }
-      }
-    },
-    "左缘触控死区宽度": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Left-Edge Dead Zone Width"
           }
         }
       }
@@ -3151,17 +2984,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Submitted"
-          }
-        }
-      }
-    },
-    "已提交不感兴趣": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Marked as not interested"
           }
         }
       }
@@ -3518,17 +3340,6 @@
         }
       }
     },
-    "当前生效": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Currently Active"
-          }
-        }
-      }
-    },
     "当前用户": {
       "localizations": {
         "en": {
@@ -3565,17 +3376,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This system doesn't support changing the app icon."
-          }
-        }
-      }
-    },
-    "当前账号还没有 App 登录凭据，App 端推荐会暂停并提示授权，不会静默切换为访客。点「获取」会用当前登录状态向 B 站确认一次 App 端登录，账号的登录设备里会多一条记录。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This account has no App credential. App recommendations pause until authorization succeeds. Get confirms an App login with your current session and adds a login record to your account."
           }
         }
       }
@@ -3630,32 +3430,12 @@
         }
       }
     },
-    "恢复标准": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reset to Default"
-          }
-        }
-      }
-    },
     "恢复默认": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Reset to Default"
-          }
-        }
-      }
-    },
-    "恢复默认分区": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reset Zones"
           }
         }
       }
@@ -3890,16 +3670,6 @@
         }
       }
     },
-    "控件间距": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Control Spacing"
-          }
-        }
-      }
-    },
     "推荐": {
       "localizations": {
         "en": {
@@ -4096,46 +3866,6 @@
         }
       }
     },
-    "播放器手势": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Player Gestures"
-          }
-        }
-      }
-    },
-    "播放器控件位置": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Player Control Layout"
-          }
-        }
-      }
-    },
-    "播放器控件位置预览": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Player Control Layout Preview"
-          }
-        }
-      }
-    },
-    "播放器滑动手势": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Player Swipe Gestures"
-          }
-        }
-      }
-    },
     "播放方式": {
       "localizations": {
         "en": {
@@ -4266,18 +3996,8 @@
         }
       }
     },
-    "收起键盘": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dismiss Keyboard"
-          }
-        }
-      }
-    },
     "数据解析失败": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4288,22 +4008,12 @@
       }
     },
     "数据解析失败：%@": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Couldn't parse the response: %@"
-          }
-        }
-      }
-    },
-    "文字大小": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Text Size"
           }
         }
       }
@@ -4418,18 +4128,8 @@
         }
       }
     },
-    "显示上次看到位置提示": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Where You Left Off"
-          }
-        }
-      }
-    },
     "显示可撤销的提示": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4440,7 +4140,7 @@
       }
     },
     "显示提示": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4466,16 +4166,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Visible tabs are full. Hide one before adding another."
-          }
-        }
-      }
-    },
-    "晴空蓝": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sky Blue"
           }
         }
       }
@@ -4556,17 +4246,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "No chat messages yet"
-          }
-        }
-      }
-    },
-    "暂时没有新的推荐，请稍后重试": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No new recommendations right now. Please try again later"
           }
         }
       }
@@ -4721,17 +4400,6 @@
         }
       }
     },
-    "查看 UP 主主页": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View UP's Space"
-          }
-        }
-      }
-    },
     "查看全部 %lld 条回复": {
       "localizations": {
         "en": {
@@ -4802,32 +4470,12 @@
         }
       }
     },
-    "森林绿": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Forest"
-          }
-        }
-      }
-    },
     "樱花粉": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Sakura Pink"
-          }
-        }
-      }
-    },
-    "橄榄绿": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Olive"
           }
         }
       }
@@ -4958,16 +4606,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Connecting to the stream"
-          }
-        }
-      }
-    },
-    "正文预览：这段文字会随档位一起变化": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview: this text changes with the size"
           }
         }
       }
@@ -5152,26 +4790,6 @@
         }
       }
     },
-    "湖水蓝": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lake Blue"
-          }
-        }
-      }
-    },
-    "滑过视频时预取播放地址": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prefetch Playback URLs While Scrolling"
-          }
-        }
-      }
-    },
     "滚动": {
       "localizations": {
         "en": {
@@ -5182,33 +4800,12 @@
         }
       }
     },
-    "滚动与防误触": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scrolling & Mis-tap Guard"
-          }
-        }
-      }
-    },
     "滚动弹幕，看看这个字号": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Scrolling danmaku at this size"
-          }
-        }
-      }
-    },
-    "点击重试换一条": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap to try another"
           }
         }
       }
@@ -5309,26 +4906,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Status"
-          }
-        }
-      }
-    },
-    "玫瑰红": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rose"
-          }
-        }
-      }
-    },
-    "珊瑚橙": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Coral"
           }
         }
       }
@@ -5555,16 +5132,6 @@
         }
       }
     },
-    "直播卡片": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live Cards"
-          }
-        }
-      }
-    },
     "直播响应缺少数据": {
       "localizations": {
         "en": {
@@ -5731,23 +5298,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Graphite"
-          }
-        }
-      }
-    },
-    "确定拉黑 %@（%@）？\n拉黑后不会再收到他的推荐。可以在 B 站 App 或网页的黑名单管理中解除。": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Block %1$@ (%2$@)?\nYou won't get recommendations from this UP anymore. You can unblock them from the blacklist in the Bilibili app or website."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "new",
-            "value": "确定拉黑 %1$@（%2$@）？\n拉黑后不会再收到他的推荐。可以在 B 站 App 或网页的黑名单管理中解除。"
           }
         }
       }
@@ -6141,17 +5691,6 @@
         }
       }
     },
-    "编号生成方式": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Identity Generation"
-          }
-        }
-      }
-    },
     "缩略播放器": {
       "localizations": {
         "en": {
@@ -6163,7 +5702,7 @@
       }
     },
     "缺字段 %@.%@": {
-      "extractionState": "stale",
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6253,16 +5792,6 @@
         }
       }
     },
-    "莓果色": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Berry"
-          }
-        }
-      }
-    },
     "获取失败：%@": {
       "localizations": {
         "en": {
@@ -6299,16 +5828,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Blu-ray"
-          }
-        }
-      }
-    },
-    "薰衣草": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lavender"
           }
         }
       }
@@ -6657,26 +6176,6 @@
         }
       }
     },
-    "较大": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Larger"
-          }
-        }
-      }
-    },
-    "较小": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Smaller"
-          }
-        }
-      }
-    },
     "输入 BUVID，留空使用随机编号": {
       "localizations": {
         "en": {
@@ -6813,17 +6312,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This UP hasn't posted recently."
-          }
-        }
-      }
-    },
-    "这位 UP 主已结束直播": {
-      "extractionState": "stale",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This UP has ended the stream"
           }
         }
       }
@@ -7100,26 +6588,6 @@
         }
       }
     },
-    "钴蓝色": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cobalt"
-          }
-        }
-      }
-    },
-    "防误触": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mis-tap Guard"
-          }
-        }
-      }
-    },
     "隐藏%@": {
       "localizations": {
         "en": {
@@ -7160,52 +6628,12 @@
         }
       }
     },
-    "青柠绿": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lime"
-          }
-        }
-      }
-    },
-    "青瓷色": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Celadon"
-          }
-        }
-      }
-    },
-    "青草绿": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leaf Green"
-          }
-        }
-      }
-    },
     "静音预览": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Muted Preview"
-          }
-        }
-      }
-    },
-    "靛青色": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Indigo"
           }
         }
       }
@@ -7256,16 +6684,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Page Transitions"
-          }
-        }
-      }
-    },
-    "页面淡入": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page Fade-In"
           }
         }
       }
@@ -7716,6 +7134,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mirror"
+          }
+        }
+      }
+    },
+    "手势": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gestures"
           }
         }
       }

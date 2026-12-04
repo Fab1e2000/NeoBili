@@ -6,7 +6,8 @@ import UIKit
 
 /// UIKit 和播放回调留在 MainActor。句柄、命令、事件读取和销毁都归串行队列。
 final class MPVEngine: @unchecked Sendable {
-    @MainActor private var isStopped = false
+    private let stopRequested = Atomic(false)
+    private var isStopped: Bool { stopRequested.load(ordering: .acquiring) }
     @MainActor private var sourceRevision = 0
     @MainActor private var hasReportedFirstFrame = false
     @MainActor private var lastKnownPosition: TimeInterval = 0
@@ -41,10 +42,15 @@ final class MPVEngine: @unchecked Sendable {
         self.configuration = configuration
     }
 
-    @MainActor func start(renderingInto layer: MPVMetalLayer) {
-        guard !isStopped else { return }
+    @discardableResult
+    @MainActor func start(renderingInto layer: MPVMetalLayer) -> Bool {
+        guard !RuntimePolicy.isRegression, !isStopped else { return false }
         let target = RenderTarget(layer: layer)
-        eventQueue.async { [self] in initialize(renderingInto: target) }
+        eventQueue.async { [self] in
+            guard !isStopped else { return }
+            initialize(renderingInto: target)
+        }
+        return true
     }
 
     private func initialize(renderingInto target: RenderTarget) {
@@ -150,8 +156,7 @@ final class MPVEngine: @unchecked Sendable {
     }
 
     @MainActor func stop(afterStopped: (@MainActor @Sendable () -> Void)? = nil) {
-        if !isStopped {
-            isStopped = true
+        if !stopRequested.exchange(true, ordering: .acquiringAndReleasing) {
             eventQueue.async { [self] in
                 if let mpv {
                     mpv_set_wakeup_callback(mpv, nil, nil)
@@ -175,7 +180,7 @@ final class MPVEngine: @unchecked Sendable {
     @MainActor private func enqueue(_ command: @escaping @Sendable (MPVEngine, OpaquePointer) -> Void) {
         guard !isStopped else { return }
         eventQueue.async { [weak self] in
-            guard let self, let mpv else { return }
+            guard let self, !isStopped, let mpv else { return }
             command(self, mpv)
         }
     }

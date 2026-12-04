@@ -8,17 +8,17 @@ import UIKit
     var reservation: CGFloat
     var enabled = true
     let distance: @MainActor () -> CGFloat
-    private let selected: @MainActor (VideoPageSection) -> Bool
+    let isSelected: @MainActor (VideoPageSection) -> Bool
 
     init(minimumContentHeight: CGFloat, reservation: CGFloat, distance: @escaping @MainActor () -> CGFloat,
          isActive: @escaping @MainActor (VideoPageSection) -> Bool) {
         self.minimumContentHeight = minimumContentHeight
         self.reservation = reservation
         self.distance = distance
-        self.selected = isActive
+        self.isSelected = isActive
     }
 
-    @MainActor func isActive(_ page: VideoPageSection) -> Bool { enabled && selected(page) }
+    @MainActor func isActive(_ page: VideoPageSection) -> Bool { enabled && isSelected(page) }
 
     @MainActor var indicatorTopInset: CGFloat { max(0, reservation - distance()) }
 }
@@ -171,7 +171,9 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
         /// The fixed canvas extends behind the player. Keep the thumb in its
         /// visible viewport, including when SwiftUI refreshes native insets.
         private func synchronizeIndicator() {
-            guard let scroll, let geometry else { return }
+            // updateProperties tracks this read. Only the selected page follows
+            // the player's per-frame distance; selection resynchronizes the other.
+            guard let scroll, let geometry, geometry.isSelected(page) else { return }
             let top = originalIndicatorTop + geometry.indicatorTopInset
             if scroll.verticalScrollIndicatorInsets.top != top {
                 scroll.verticalScrollIndicatorInsets.top = top

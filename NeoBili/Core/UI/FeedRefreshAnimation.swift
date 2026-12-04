@@ -15,19 +15,13 @@ enum FeedRefreshTuning {
     static let fadeIn = fadeInDuration / AnimationSpeedSettings.enterSpeed
 }
 
-/// Only opacity changes; card geometry and hit-testing bounds stay fixed.
-struct FeedFadeInEffect: ViewModifier {
-    var progress: Double
-    func body(content: Content) -> some View { content.opacity(progress) }
-}
-
 /// 列表卡片按保存的起点淡入；新建视图从相应进度开始，复用视图沿用原起点。
 struct FeedFadeInRow<Content: View>: View {
     let reduceMotion: Bool
     let category: CardAnimationCategory
     @ViewBuilder var content: Content
 
-    private var animations = CardAnimationPreferences()
+    @Environment(\.videoCardAnimationSource) private var source
     @Environment(\.videoEntranceID) private var videoID
     @Environment(\.videoEntranceClocks) private var entranceClocks
     @State private var legacyStart: TimeInterval?
@@ -43,7 +37,7 @@ struct FeedFadeInRow<Content: View>: View {
     }
 
     private var animatable: Bool {
-        !reduceMotion && animations.isEnabled(category: category, phase: .enter)
+        !reduceMotion && CardAnimationSettings.supports(category: category, phase: .enter, source: source)
     }
 
     var body: some View {
@@ -134,7 +128,7 @@ struct TimedFeedEntrance<Content: View>: View {
     let reduceMotion: Bool
     let category: CardAnimationCategory
     @ViewBuilder var content: Content
-    private var animations = CardAnimationPreferences()
+    @Environment(\.videoCardAnimationSource) private var source
 
     init(start: TimeInterval?, reduceMotion: Bool,
          category: CardAnimationCategory = .video, @ViewBuilder content: () -> Content) {
@@ -146,7 +140,7 @@ struct TimedFeedEntrance<Content: View>: View {
 
     var body: some View {
         TimedVideoEntrance(start: start,
-                           enabled: !reduceMotion && animations.isEnabled(category: category, phase: .enter)) {
+                           enabled: !reduceMotion && CardAnimationSettings.supports(category: category, phase: .enter, source: source)) {
             content
         }
         .environment(\.videoEntranceProvided, true)
@@ -170,8 +164,7 @@ private struct TimedVideoEntrance<Content: View>: View {
         // Native opacity interpolation avoids one TimelineView/body update per
         // visible card per frame. Recycled, completed cards are visible immediately.
         content
-            .modifier(FeedFadeInEffect(progress: !enabled || (start != nil && elapsed >= duration)
-                                      ? 1 : presentationProgress))
+            .opacity(!enabled || (start != nil && elapsed >= duration) ? 1 : presentationProgress)
             .allowsHitTesting(!enabled || start != nil)
             .task(id: EntranceTaskID(start: start, enabled: enabled)) {
                 var transaction = Transaction(animation: nil)

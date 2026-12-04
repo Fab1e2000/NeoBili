@@ -11,7 +11,6 @@ struct RecommendationFilterSettingsView: View {
     @AppStorage(RecommendationFilter.exemptFollowedKey) private var exemptsFollowed = true
     @State private var blockedMids: [Int] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(CardAnimationSettings.masterKey) private var cardAnimations = CardAnimationSettings.defaultValue
 
     var body: some View {
         Form {
@@ -45,7 +44,7 @@ struct RecommendationFilterSettingsView: View {
                             Button("解除本地屏蔽") {
                                 RecommendationFilter.unblock(mid)
                                 let next = RecommendationFilter.current().blockedMids.sorted()
-                                if cardAnimations && !reduceMotion {
+                                if !reduceMotion {
                                     withAnimation(RemovalFill.animation) { blockedMids = next }
                                 } else {
                                     blockedMids = next

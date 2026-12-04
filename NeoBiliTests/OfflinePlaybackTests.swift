@@ -73,13 +73,61 @@ final class OfflinePlaybackTests: XCTestCase {
         XCTAssertNotNil(store.detailViewModel)
     }
 
+    func testMiniPlayerCastExitResumesMatchingOfflineMediaWithoutClosingIt() async throws {
+        let defaults = defaults()
+        defaults.set(true, forKey: PlaybackWindowSettings.storageKey)
+        let store = NowPlayingStore(defaults: defaults, dependencies: .isolated(defaults: defaults))
+        defer { store.close() }
+        let descriptor = Self.descriptor()
+        try await store.openOffline(descriptor.entry.id, service: OfflineCacheService(playback: { _ in descriptor }), from: "test")
+        let player = try XCTUnwrap(store.player)
+        store.miniPlayerSourceDidLayout(request: try XCTUnwrap(store.pendingPresentationID))
+        store.dismissVideoPage()
+        store.finishDismissal()
+        XCTAssertTrue(store.isMiniPlayerPresented)
+        XCTAssertFalse(store.isExpanded)
+        let endpoint = URL(string: "http://192.168.1.9/av")!
+        let device = CastDevice(id: "receiver", name: "TV", location: endpoint, avTransportControlURL: endpoint)
+        let castSession = CastSessionModel(service: CastService(
+            startCastingOperation: { _, _ in },
+            stopOperation: { _ in },
+            stopServerOperation: {}
+        ), pollInterval: .seconds(60), recentDefaults: nil)
+        let media = CastMediaRequest(
+            id: player.castMediaID, title: descriptor.entry.video.title, kind: .offlineVideo,
+            startPosition: 3, duration: 6,
+            source: .localFile(url: descriptor.videoURLs[0], mimeType: "video/mp4")
+        )
+
+        let started = await castSession.startCasting(device: device, media: media)
+        XCTAssertTrue(started)
+        await store.exitCasting(in: castSession)
+
+        XCTAssertFalse(castSession.isCastModeActive)
+        XCTAssertTrue(store.isMiniPlayerPresented)
+        XCTAssertTrue(store.player === player)
+        XCTAssertEqual(player.currentTime, 3)
+    }
+
     func testSubtitleLanguageAndSeekBoundaries() {
-        let track = OfflineSubtitleTrack(id: "en", language: "en", title: "English", cues: [
-            .init(from: 0, to: 1, content: "First"), .init(from: 2, to: 4, content: "Second")])
+        var track = OfflineSubtitleTrack(id: "en", language: "en", title: "English", cues: [
+            .init(from: 0, to: 1, content: "First"),
+            .init(from: 2, to: 4, content: "Second"),
+            .init(from: 2, to: 3, content: "Overlap"),
+            .init(from: 5, to: 5, content: "Instant")
+        ])
         XCTAssertEqual(track.text(at: 0), "First")
         XCTAssertEqual(track.text(at: 1), "")
+        XCTAssertEqual(track.text(at: 2), "Second\nOverlap")
         XCTAssertEqual(track.text(at: 3), "Second")
+        XCTAssertEqual(track.text(at: 5), "")
         XCTAssertEqual(track.text(at: 0.5), "First")
+
+        track.cues.append(.init(from: 0.25, to: 2.75, content: "Appended"))
+        XCTAssertEqual(track.text(at: 2.5), "Second\nOverlap\nAppended")
+        track.cues = [.init(from: 1, to: 6, content: "Replacement")]
+        XCTAssertEqual(track.text(at: 0.5), "")
+        XCTAssertEqual(track.text(at: 5), "Replacement")
     }
 
     func testSharedImageLoaderReadsCachedCoversWithoutNetwork() async throws {
@@ -99,64 +147,6 @@ final class OfflinePlaybackTests: XCTestCase {
 }
 
 @MainActor
-final class OfflineCacheUITests: XCTestCase {
-    func testCacheLayoutsInLightDarkLargeTextAndLandscape() async throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.keyWindow
-        let window = UIWindow(windowScene: scene)
-        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-        let name = "offline-ui-\(UUID())", defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
-        let dependencies = PlaybackDependencies.isolated(defaults: defaults)
-        let nowPlaying = NowPlayingStore(defaults: defaults, dependencies: dependencies)
-        let cache = OfflineCacheStore(service: OfflineCacheService())
-        cache.snapshot.completed = [OfflinePlaybackTests.descriptor().entry]
-        var task = OfflinePlaybackTests.descriptor().entry
-        task.state = .waitingForNetwork; task.quality = 64
-        cache.snapshot.tasks = [task]
-        cache.snapshot.availableBytes = 12_345_678_900
-        for (name, style, size, bounds) in [
-            ("light", ColorScheme.light, DynamicTypeSize.large, CGRect(x: 0, y: 0, width: 393, height: 852)),
-            ("dark", .dark, .large, CGRect(x: 0, y: 0, width: 393, height: 852)),
-            ("large-text", .light, .accessibility3, CGRect(x: 0, y: 0, width: 393, height: 852)),
-            ("landscape", .dark, .large, CGRect(x: 0, y: 0, width: 852, height: 393))
-        ] {
-            window.frame = bounds
-            let root = NavigationStack { OfflineCacheView(cache: cache) }
-                .environment(nowPlaying).environment(\.colorScheme, style).environment(\.dynamicTypeSize, size)
-            let host = UIHostingController(rootView: root)
-            window.rootViewController = host; window.makeKeyAndVisible(); host.view.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(150))
-            XCTAssertFalse(host.view.bounds.isEmpty)
-            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
-            let attachment = XCTAttachment(image: image); attachment.name = "offline-library-\(name)"
-            attachment.lifetime = .keepAlways; add(attachment)
-        }
-    }
-
-    func testDownloadSelectionSheetLayouts() async throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.keyWindow, window = UIWindow(windowScene: scene)
-        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-        var services = ApplicationServices(session: .init(currentID: { UUID() }, homeAccount: { .init(accountID: nil, hasAppCredential: false) }))
-        let detail = OfflineSelectionTests.detail()
-        let payload = try JSONDecoder().decode(PlayURLData.self, from: Data(#"{"quality":80,"durl":[{"url":"https://example.invalid/video"}]}"#.utf8))
-        services.video.videoDetailOperation = { _ in detail }
-        services.video.playURLOperation = { _, _, _ in payload }
-        let cache = OfflineCacheStore(service: services.offlineCache)
-        for (name, style, size) in [("light", ColorScheme.light, DynamicTypeSize.large), ("dark-large", .dark, .accessibility2)] {
-            let host = UIHostingController(rootView: OfflineDownloadSheet(bvid: detail.bvid, cid: 12, services: services, cache: cache)
-                .environment(\.colorScheme, style).environment(\.dynamicTypeSize, size))
-            window.rootViewController = host; window.makeKeyAndVisible(); host.view.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(300))
-            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
-            let attachment = XCTAttachment(image: image); attachment.name = "offline-selection-\(name)"
-            attachment.lifetime = .keepAlways; add(attachment)
-        }
-    }
-}
-
-@MainActor
 final class OfflineSelectionTests: XCTestCase {
     static func detail(_ bvid: String = "BV-one", collection: UgcSeason? = nil) -> VideoDetail {
         VideoDetail(bvid: bvid, aid: 1, cid: 11, title: "课程视频", desc: "", pic: "", duration: 60, pubdate: 0,
@@ -167,7 +157,7 @@ final class OfflineSelectionTests: XCTestCase {
     }
 
     func testCurrentPartCollectionExpansionQualityChoiceAndPreference() async throws {
-        let collection = try JSONDecoder().decode(UgcSeason.self, from: Data(#"{"id":7,"title":"课程合集","sections":[{"episodes":[{"bvid":"BV-one"},{"bvid":"BV-two"}]}]}"#.utf8))
+        let collection = try collectionWithMissingEpisode()
         let detail = Self.detail(collection: collection), second = Self.detail("BV-two")
         let payload = try JSONDecoder().decode(PlayURLData.self, from: Data(#"{"quality":80,"durl":[{"url":"https://example.invalid/video"}]}"#.utf8))
         var services = ApplicationServices(session: .init(currentID: { UUID() }, homeAccount: { .init(accountID: nil, hasAppCredential: false) }))
@@ -194,10 +184,12 @@ final class OfflineSelectionTests: XCTestCase {
         XCTAssertNil(model.duplicateMessage(in: existing))
         XCTAssertTrue(model.needsReplacement(in: existing))
         model.quality = 80
-        model.collectionSelected = true
-        await model.changeScope()
-        XCTAssertEqual(model.videos.map(\.id), ["BV-one:11", "BV-one:12", "BV-two:11", "BV-two:12"])
+        model.selectScope(true)
         XCTAssertEqual(model.selected, ["BV-one:12"])
+        model.selected.insert("BV-one:11")
+        await model.loadMissingEpisodes(for: model.scopeRequest)
+        XCTAssertEqual(model.videos.map(\.id), ["BV-one:11", "BV-one:12", "BV-two:11", "BV-two:12"])
+        XCTAssertEqual(model.selected, ["BV-one:11", "BV-one:12"])
         model.selected = Set(model.videos.map(\.id))
         let submitted = await model.submit(replace: false)
         XCTAssertTrue(submitted)
@@ -206,5 +198,99 @@ final class OfflineSelectionTests: XCTestCase {
         let unavailable = OfflineSelectionModel(bvid: detail.bvid, cid: 12, services: services, defaults: defaults)
         await unavailable.load()
         XCTAssertNil(unavailable.quality)
+    }
+
+    func testLateCollectionFailureDoesNotAffectCurrentVideo() async throws {
+        let gate = SelectionEpisodeGate()
+        defer { Task { await gate.cancelAll() } }
+        let model = try await selectionModel(gate: gate)
+
+        model.selectScope(true)
+        let request = model.scopeRequest
+        let loading = Task { await model.loadMissingEpisodes(for: request) }
+        try await waitForEpisodeRequest(1, gate: gate)
+        model.selectScope(false)
+        await gate.resolve(1, .failure(URLError(.cannotConnectToHost)))
+        await loading.value
+
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.videos.map(\.id), ["BV-one:11", "BV-one:12"])
+        XCTAssertEqual(model.selected, ["BV-one:12"])
+    }
+
+    func testReturningToCollectionRejectsEarlierEpisodeResponse() async throws {
+        let gate = SelectionEpisodeGate()
+        defer { Task { await gate.cancelAll() } }
+        let model = try await selectionModel(gate: gate)
+
+        model.selectScope(true)
+        let oldRequest = model.scopeRequest
+        let oldLoad = Task { await model.loadMissingEpisodes(for: oldRequest) }
+        try await waitForEpisodeRequest(1, gate: gate)
+        model.selectScope(false)
+        model.selectScope(true)
+        let currentRequest = model.scopeRequest
+        let currentLoad = Task { await model.loadMissingEpisodes(for: currentRequest) }
+        try await waitForEpisodeRequest(2, gate: gate)
+
+        let episode = Self.detail("BV-two")
+        await gate.resolve(1, .success(episode))
+        await oldLoad.value
+        XCTAssertEqual(model.videos.map(\.id), ["BV-one:11", "BV-one:12"])
+
+        await gate.resolve(2, .success(episode))
+        await currentLoad.value
+        XCTAssertEqual(model.videos.map(\.id), ["BV-one:11", "BV-one:12", "BV-two:11", "BV-two:12"])
+        XCTAssertNil(model.error)
+    }
+
+    private func collectionWithMissingEpisode() throws -> UgcSeason {
+        try JSONDecoder().decode(UgcSeason.self, from: Data(#"{"id":7,"title":"课程合集","sections":[{"episodes":[{"bvid":"BV-one"},{"bvid":"BV-two"}]}]}"#.utf8))
+    }
+
+    private func selectionModel(gate: SelectionEpisodeGate) async throws -> OfflineSelectionModel {
+        let detail = Self.detail(collection: try collectionWithMissingEpisode())
+        let payload = try JSONDecoder().decode(PlayURLData.self, from: Data(#"{"quality":80,"durl":[{"url":"https://example.invalid/video"}]}"#.utf8))
+        var services = ApplicationServices(session: .init(currentID: { UUID() }, homeAccount: { .init(accountID: nil, hasAppCredential: false) }))
+        services.video.videoDetailOperation = { bvid in
+            if bvid == detail.bvid { return detail }
+            return try await gate.load()
+        }
+        services.video.playURLOperation = { _, _, _ in payload }
+        let name = "offline-selection-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        let model = OfflineSelectionModel(bvid: detail.bvid, cid: 12, services: services, defaults: defaults)
+        await model.load()
+        return model
+    }
+
+    private func waitForEpisodeRequest(_ count: Int, gate: SelectionEpisodeGate) async throws {
+        for _ in 0..<200 {
+            if await gate.requestCount >= count { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTFail("Injected collection request did not start")
+        throw CancellationError()
+    }
+}
+
+private actor SelectionEpisodeGate {
+    private(set) var requestCount = 0
+    private var pending: [Int: CheckedContinuation<VideoDetail, Error>] = [:]
+
+    func load() async throws -> VideoDetail {
+        requestCount += 1
+        let id = requestCount
+        return try await withCheckedThrowingContinuation { pending[id] = $0 }
+    }
+
+    func resolve(_ id: Int, _ result: Result<VideoDetail, Error>) {
+        pending.removeValue(forKey: id)?.resume(with: result)
+    }
+
+    func cancelAll() {
+        for continuation in pending.values { continuation.resume(throwing: CancellationError()) }
+        pending.removeAll()
     }
 }

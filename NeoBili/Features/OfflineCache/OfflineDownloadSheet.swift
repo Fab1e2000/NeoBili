@@ -23,11 +23,7 @@ struct OfflineDownloadSheet: View {
     private var scopeSelection: Binding<Bool> {
         Binding(
             get: { model.collectionSelected },
-            set: { value in
-                model.collectionSelected = value
-                model.applyScope()
-                Task { await model.changeScope() }
-            }
+            set: { model.selectScope($0) }
         )
     }
 
@@ -61,7 +57,8 @@ struct OfflineDownloadSheet: View {
                             Text(error).font(.app(.footnote)).foregroundStyle(.secondary)
                             Spacer()
                             Button("重新加载") {
-                                Task { if model.collectionSelected { await model.changeScope() } else { await model.load() } }
+                                if model.shouldRetryScope { model.retryScope() }
+                                else { Task { await model.load() } }
                             }
                             .font(.app(.footnote))
                         }
@@ -109,13 +106,16 @@ struct OfflineDownloadSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.foregroundStyle(accent) }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { confirmationBar }
+            .safeAreaBar(edge: .bottom, spacing: 0) { confirmationBar }
             .confirmationDialog("替换已有缓存画质？", isPresented: $confirmsReplacement, titleVisibility: .visible) {
                 Button("下载并替换") { submit(replace: true) }
                 Button("取消", role: .cancel) {}
             }
         }
         .task { cache.connect(); await model.load() }
+        .task(id: model.scopeRequest) { [request = model.scopeRequest] in
+            await model.loadMissingEpisodes(for: request)
+        }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .videoCardAnimationSource(.collection)
@@ -159,11 +159,14 @@ struct OfflineDownloadSheet: View {
                 else { submit(replace: false) }
             } label: {
                 Label(model.isSubmitting ? "正在添加" : "开始缓存", systemImage: "arrow.down.to.line")
-                    .font(.app(.subheadline, weight: .semibold)).frame(maxWidth: .infinity).padding(.vertical, 15)
-                    .foregroundStyle(.white).background(accent.opacity(cannotSubmit ? 0.45 : 1), in: RoundedRectangle(cornerRadius: 12))
-            }.buttonStyle(.plain).disabled(cannotSubmit)
+                    .font(.app(.subheadline, weight: .semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(accent)
+            .disabled(cannotSubmit)
         }
-        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 10).background(OfflineCacheStyle.card)
+        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 10)
     }
 
     private var selectedDuration: some View {

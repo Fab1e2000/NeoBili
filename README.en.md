@@ -48,7 +48,7 @@ Built with SwiftUI · Liquid Glass on iOS 26 · Powered by MPVKit
 ### Discover
 
 - **Mixed feed** with two-column cards and full-width cards that support muted previews. Refresh keeps previous cards by default; this can be changed in Settings. Tap *Recommended* again to scroll to the top, or refresh when already there.
-- **Search** built into the tab bar. Focusing the field hides history and trending searches; typing shows suggestions.
+- The **Search** tab opens with your history and trending searches. Type to see suggestions or submit a query to see matching videos.
 - **Content filters** that can hide vertical videos or ones shorter than a set length. Lists are filtered before they appear, so nothing pops in and then disappears.
 
 ### Following & Live
@@ -62,19 +62,19 @@ Built with SwiftUI · Liquid Glass on iOS 26 · Powered by MPVKit
 
 - **Keep watching.** Turn on the mini player in Settings, and leaving a video or stream shrinks it into a mini player that collapses with the tab bar. Tap the title to bring it back.
 - **Send danmaku** (Bilibili's scrolling comments) from the video page or in full screen. Your own messages get a green outline. Colored danmaku can be turned off.
-- **Native glass controls.** Full-screen controls stay clear of rounded corners and the Dynamic Island, and you can reposition them. Resolution and audio quality each have their own menu.
+- **Native glass controls.** Full-screen controls stay clear of rounded corners and the Dynamic Island. Resolution and audio quality each have their own menu.
 - **Fits every aspect ratio.** The player follows each video's real shape, vertical videos shrink as you swipe up, and playback position is remembered per video and per part.
-- **Gestures** for brightness, full screen and volume, with adjustable zone boundaries. Swipe horizontally to seek.
+- **Gestures** for brightness, full screen and volume, in three equal zones, with an option to reverse vertical swipes. Swipe horizontally to seek.
 
 - **Playback speed and library tools.** Adjustable playback speed, paginated Watch Later, and multi-selection for Watch Later, history, and favorites.
 
 ### Make it yours
 
-- **24 theme colors**, each with a matching home-screen icon.
+- **8 theme colors**, each with a matching home-screen icon.
 - **Native title bars** across main pages, with scroll minimization on iOS 27 and later.
 - **Tab bar** you can reorder, hide tabs in, or pick a launch tab for. Watch Later, Favorites and History can be tabs too.
 - **English and Chinese UI**, following the system language by default. English uses Bilibili's own terms (UP, Danmaku, Coin).
-- **Fine-tuning**: 7 text sizes, default or serif typography, per-page card animations, pull-to-refresh distance, and a left-edge guard against accidental taps.
+- Choose the default font or a serif style. Text follows Dynamic Type up to xxxLarge, and page and card transitions respect Reduce Motion.
 
 The [user guide](docs/USAGE.md) describes every setting in detail (currently in Chinese).
 
@@ -116,12 +116,11 @@ Run (`⌘R`) uses Debug; Test (`⌘U`) uses the isolated Regression configuratio
 ```sh
 bash scripts/simulator.sh list
 bash scripts/simulator.sh run
-bash scripts/verify.sh quick
-bash scripts/verify.sh full
+bash scripts/simulator.sh test
 ```
 
 The [development and testing guide](docs/DEVELOPMENT.md) defines simulator selection,
-data isolation, CI, profiling, and explicit network/device validation (Chinese).
+testing, deployment, and releases (Chinese).
 Agent entry point: [AGENTS.md](AGENTS.md). Change `project.yml` and run `xcodegen generate`
 when editing project configuration.
 
@@ -136,8 +135,7 @@ NeoBili/
   Data/             # Network, identity and media adapters
   Platform/         # Player and system integration
   Core/             # Shared UI, formatting and diagnostics
-NeoBiliTests/       # Simulator regression tests
-offline-harness/   # Host-side deterministic checks
+NeoBiliTests/       # Core logic tests
 docs/              # Development guides and topic-based research
 scripts/           # Build, validation and deployment commands
 ```
@@ -148,7 +146,7 @@ See [Architecture](docs/ARCHITECTURE.md) for ownership, dependency injection, an
 
 | Document | Contents |
 | --- | --- |
-| [User guide](docs/USAGE.md) | Detailed behavior of playback, live, following, animation and gesture settings (Chinese) |
+| [User guide](docs/USAGE.md) | Detailed behavior of playback, live, following, animations and gestures (Chinese) |
 | [Architecture](docs/ARCHITECTURE.md) | Module map and where new features belong (Chinese) |
 | [Settings notes](docs/SETTINGS.md) | Settings keys, compatibility and wiring (Chinese) |
 | [Release notes](docs/releases) | What changed in each version (Chinese) |

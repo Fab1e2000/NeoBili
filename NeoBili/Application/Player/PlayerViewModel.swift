@@ -197,9 +197,17 @@ final class PlayerViewModel {
     private let sourceOpener: PlaybackSourceOpener
     @ObservationIgnored private let reporting: PlaybackReportingCoordinator
     private let progressStore: PlaybackProgressStore
-    var isPlaybackCompleted: Bool { resumeState.isCompleted }
+    private(set) var isPlaybackCompleted = false
 
-    private var resumeState: PlaybackResumeState
+    // Publish the replay affordance only at EOF and when playback leaves EOF.
+    // Updating the cursor on every mpv position event is internal bookkeeping.
+    @ObservationIgnored private var resumeState: PlaybackResumeState {
+        didSet {
+            if oldValue.isCompleted != resumeState.isCompleted {
+                isPlaybackCompleted = resumeState.isCompleted
+            }
+        }
+    }
     private var hasPreparedInitialSource = false
     private var lastSavedPosition: TimeInterval
     private let systemMediaSessionID = UUID()
@@ -211,10 +219,9 @@ final class PlayerViewModel {
     private let sleepTimer: PlaybackSleepTimer
     @ObservationIgnored private let danmakuLoader: @Sendable (Int) async throws -> [DanmakuItem]
 
-    var sleepDeadline: Date? { sleepTimer.deadline }
-    var sleepsAfterVideoEnd: Bool { sleepTimer.afterVideoEnd }
+    var sleepsAfterVideoEnd: Bool { selectedSleepOption == .afterVideoEnd }
     var selectedSleepOption: SleepOption? { sleepTimer.selectedOption }
-    var isSleepTimerActive: Bool { sleepTimer.isActive }
+    var isSleepTimerActive: Bool { selectedSleepOption != nil }
 
     func setSleepTimer(_ option: SleepOption) {
         sleepTimer.set(option) { [weak self] in self?.enterSleep() }
@@ -318,17 +325,15 @@ final class PlayerViewModel {
         bindEvents()
     }
 
-    deinit {
-        MainActor.assumeIsolated {
-            chaptersTask?.cancel()
-            savePlaybackProgress()
-            reporting.enqueueLegacyCheckpoint()
-            reporting.finishWatchReport(context: reportingContext)
-            dependencies.systemMedia.deactivate(sessionID: systemMediaSessionID)
-            danmaku?.shutdown()
-            sleepTimer.cancel()
-            session.stop()
-        }
+    isolated deinit {
+        chaptersTask?.cancel()
+        savePlaybackProgress()
+        reporting.enqueueLegacyCheckpoint()
+        reporting.finishWatchReport(context: reportingContext)
+        dependencies.systemMedia.deactivate(sessionID: systemMediaSessionID)
+        danmaku?.shutdown()
+        sleepTimer.cancel()
+        session.stop()
     }
 
     func updateSystemMediaMetadata(title: String, artist: String, artworkURL: URL?) {

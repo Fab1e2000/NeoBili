@@ -2,181 +2,44 @@
 
 ## 迭代与审查
 
-### 日常快速路径
+1. 从用户要完成的操作或报告的故障出发，明确怎样判断改动生效。
+2. 沿用现有结构完成改动，只整理当前需求涉及的代码。
+3. 检查本次差异，按[测试](#测试)验证受影响行为；行为或使用方式变化时同步文档。代码改动验证完成后按[真机与签名](#真机与签名)部署。
 
-1. 从用户要完成的操作或报告的故障出发，明确怎样判断改动生效。定位对应入口、实现和已有测试；修复缺陷时，先用复现步骤或现有用例确认触发条件。
-2. 沿用现有结构完成改动，只整理实现当前需求所涉及的代码。已有测试能覆盖预期行为时直接复用；缺少覆盖时，优先给最接近的用例补输入或断言。
-3. 检查本次差异，按[修改后的检查](#修改后的检查)验证受影响行为；失败就定位、修正并重跑相关检查。行为或使用方式变化时同步对应文档。代码改动验证完成后按[真机与签名](#真机与签名)部署，交付时简述改动、验证结果与限制。
-
-### 集中审查与按需重构
-
-同一功能经过多轮小迭代，在这批需求收尾时回看累计改动。新增完整业务流程、改变多个模块共用的接口或状态时，在功能完成后、合入前审查。重大版本在发布 PR 前审查本版累计变化。审查按这些节点触发，无需为每个小修复单独安排一轮。
-
-1. 确定范围。功能审查从本轮涉及的用户操作追到相关调用方与测试；版本审查从上一发布版本以来的功能变化入手，重点检查多个改动交汇的路径。
-2. 对照预期行为核查正常与失败路径、旧数据兼容和模块边界。关注多轮迭代是否让同一规则在多处实现、同一状态由多方维护，或让已有测试漏掉实际故障。
-3. 修复能说明触发条件和影响的缺陷。重复逻辑已导致行为分歧、状态归属妨碍修复时，围绕该问题做局部重构，保留调用方依赖的行为。审查没有发现具体问题即可结束。
-4. 用相关回归验证修复和重构，按下文标准在跨模块改动、测试基础设施变更或发布前运行 `full`。交付时说明实际修复和仍待处理的问题；审查完成后，后续小改动回到快速路径。
+大功能完成或重大版本发布前，回看累计改动，修复能说明触发条件和影响的问题。
 
 ## 分支与合并
 
-- `develop` 用于日常开发和集成，普通功能、修复、文档和翻译 PR 的目标分支均为 `develop`。
-- 外部贡献者从最新的 `develop` 创建自己的工作分支，完成相关改动后向 `develop` 提 PR。
-- `main` 保留稳定发布版本；维护者准备发版时，确认相关测试与 CI 通过后，将 `develop`
-  合入 `main`，再创建版本标签和发布产物。
-- 紧急修复等需要直接向 `main` 提 PR 的情况，先与维护者确认；修复合入后同步回 `develop`。
+- `develop` 用于日常开发和集成，普通 PR 的目标分支为 `develop`。
+- `main` 保留稳定发布版本；发版时将测试通过的 `develop` 合入 `main`，再创建版本标签。
+- 紧急修复等需要直接向 `main` 提 PR 的情况，先与维护者确认；合入后同步回 `develop`。
 
 提交问题和 PR 的说明要求见根目录 [CONTRIBUTING.md](../CONTRIBUTING.md)。
 
-## 环境与入口
+## 环境
 
-使用 Xcode 27.1 或更新版本（应用用到 iOS 27 SDK 的 API；部署目标仍是 iOS 26），安装 iOS Simulator runtime，并让 Command Line Tools
-指向完整 Xcode。打开 `NeoBili.xcodeproj`，等待 Swift Package Manager 解析 MPVKit。
-修改工程配置时编辑 `project.yml`，运行 `xcodegen generate` 并提交生成工程。
+使用 Xcode 27.1 或更新版本（部署目标 iOS 26），安装 iOS Simulator runtime。打开 `NeoBili.xcodeproj`，
+等待 Swift Package Manager 解析 MPVKit。修改工程配置时编辑 `project.yml`，运行 `xcodegen generate`
+并提交生成工程。模拟器不需要个人签名配置。
 
-日常使用 `NeoBili` scheme：Run 为 Debug + LLDB，Test 为 Regression，Profile 为 Release。
-选择 iPhone Simulator 后，`⌘R` 运行、`⌘U` 回归、`⌘I` 分析。模拟器不需要个人签名配置。
+## 测试
 
 ```sh
 bash scripts/simulator.sh list
 bash scripts/simulator.sh run
-bash scripts/verify.sh quick
-bash scripts/verify.sh targeted AccountSessionTests
-bash scripts/verify.sh full
+bash scripts/simulator.sh test
+bash scripts/simulator.sh test AccountSessionTests
 ```
 
-验证统一使用 `scripts/verify.sh`，底层离线与 Simulator 脚本继续可单独调用：
+脚本默认选择名为 `iPhone 18 Pro` 的模拟器，可用 `NEOBILI_SIMULATOR_ID`（UDID）或
+`NEOBILI_SIMULATOR_NAME` 指定。日志与结果保存在 `DerivedData/Validation/`。
 
-| 模式 | 执行内容 | 使用时机 |
-| --- | --- | --- |
-| `quick` | 源码依赖边界、本地文档链接、已暂存与未暂存差异格式、工作流脚本回归 | 开发中快速检查、每次推送；不编译 Swift、不启动 Simulator |
-| `offline` | 宿主机离线回归（含源码边界与文档检查） | 纯逻辑修改后的验证 |
-| `targeted TestClass[/testMethod] ...` | 指定 Simulator 测试，可传多个选择器 | 开发中验证受影响行为；必须指定测试 |
-| `full` | `quick` 与完整确定性 Simulator 回归 | 跨模块改动、测试基础设施变更、发布前；PR 由 Xcode Cloud 执行同等检查 |
-| `network` | 显式联网 Simulator 验收 | 需要验证真实接口时 |
-| `performance` | 宿主机确定性性能检查 | 性能改动的相关验证 |
+测试只覆盖容易出错且难以手点发现的核心逻辑：账号与登录续期、网络协议与签名、播放进度、
+离线缓存、推荐过滤和设置兼容。界面、手势与性能在模拟器或真机上直接验证。
+改到核心逻辑时运行相关测试，发版前运行全部。不为小改动强制新增用例。
 
-`full` 中某一步失败仍继续收集其余步骤的结果，任一步失败则整体失败。
-业务回归统一由 Regression 计划执行；宿主机 `offline` 是按需定位工具，不在 `full` 或 CI 中重复编译。每次调用生成独立的
-`DerivedData/Validation/*-verify-模式/`，包含环境、逐步日志和 `summary.tsv`；
-Simulator 的环境、`.xcresult` 与测试数量摘要由底层脚本保存在另一个独立运行目录，路径见
-验证入口的 Simulator 日志。联网、性能和真机专项使用独立入口。
-底层日志中的跳过项仍需在交付时说明。
-
-本地推送检查使用仓库中的 `.githooks/pre-push`，每个克隆启用一次：
-
-```sh
-git config --local core.hooksPath .githooks
-```
-
-启用后，每次 `git push` 只执行 `bash scripts/verify.sh quick`；任一步失败都会阻止推送，
-日志保存在 `DerivedData/Validation/`。hook 不启动 Simulator，不重复任务完成阶段的完整回归。
-检查使用当前工作区，推送前应先提交修改并检出要推送的版本；它不验证其他待推送 ref，
-也不替代相关功能测试或 CI。本地完成受影响的 `targeted` 测试即可提交普通 PR，
-完整回归交给 Xcode Cloud。跨模块重构、测试入口或计划变更、准备发布时，本地运行一次 `full`。
-同一代码和环境下复用已通过的结果；后续只重跑受改动影响的检查。
-
-脚本默认选择唯一可用的 `iPhone 18 Pro`。用 `NEOBILI_SIMULATOR_ID` 指定 UDID，或用
-`NEOBILI_SIMULATOR_NAME` 与 `NEOBILI_SIMULATOR_RUNTIME`（例如 `iOS-27-0`）指定机型和系统。
-找不到或存在多个匹配时停止，不猜测其他设备。`NEOBILI_DERIVED_DATA` 可覆盖编译缓存路径。
-
-### Sanitizer 与严格并发检查
-
-底层 Simulator 入口接受 `--` 后逐个传递的 xcodebuild 参数，仍使用同一设备选择、
-Regression 数据隔离和 UDID 锁。参数不经过 shell 求值。诊断运行与普通回归分开记录：
-
-```sh
-NEOBILI_FAIL_RUNTIME_ISSUES=1 bash scripts/simulator.sh test -- -enableThreadSanitizer YES
-NEOBILI_FAIL_RUNTIME_ISSUES=1 bash scripts/simulator.sh test -- -enableAddressSanitizer YES -enableUndefinedBehaviorSanitizer YES
-```
-
-诊断命令将 Main Thread Checker 和 sanitizer 的运行时报告视为失败；XCTest 默认加载 Main Thread Checker。
-不要同时开启 Thread Sanitizer 和 Address Sanitizer。额外参数记录在该次运行的
-`environment.txt`，不要通过参数传入凭据。临时编译检查可传
-`SWIFT_STRICT_CONCURRENCY=complete`。诊断采集阻塞时可显式设置
-`NEOBILI_TEST_DIAGNOSTICS=never`，只跳过额外系统诊断，仍保留日志及结果包；默认值为 `on-failure`。Swift 6 本身已启用完整并发安全检查。
-
-## 验证分层
-
-| 层级 | 入口 | 数据与用途 |
-| --- | --- | --- |
-| 宿主机离线 | `bash scripts/verify.sh offline` | 生产纯逻辑、受控请求响应，无需启动模拟器 |
-| 确定性回归 | `bash scripts/verify.sh full`（含快速检查） / `⌘U`（仅 Simulator） | 隔离存储、假身份、注入数据；包括 UIKit/SwiftUI 窗口测试 |
-| 联网验收 | `bash scripts/verify.sh network` / `NeoBili-Network` scheme | 显式开启推荐接口与直播弹幕检查，可在 Simulator 运行 |
-| 真机专项 | `NeoBili-Device` scheme | 显式开启直播播放和授权 4K 解码验收 |
-
-`Config/*.xctestplan` 是测试选择的共同来源。默认回归排除联网与硬件专项，不把它们计为已通过。
-Regression 固定使用简体中文与中国区域，保证文案断言不受宿主机语言影响。
-网络故障应报告失败，缺少账号权限可以说明原因后跳过；跳过不等于验收成功。
-不要为修复环境问题扩大跳过列表。布局测试使用本地数据和前台窗口，不因玻璃外观就限定真机。
-
-## 数据与前台隔离
-
-离线缓存的状态机、资源验证、独立进度和布局回归纳入默认 Regression。后台下载传输
-在此配置下不创建系统会话，测试使用受控传输与临时目录。实际 mpv 本地双轨播放通过
-显式 Debug 测试方案运行，使用测试包中的合成音视频，不读取账号或下载线上媒体：
-
-```sh
-bash scripts/simulator.sh test OfflinePlaybackIntegrationTests -- -configuration Debug -testPlan OfflinePlayback
-```
-
-该方案检查首帧、拖动、字幕同步及播放结束，并保存画面附件。手机锁屏后台下载、蜂窝
-切换及飞行模式冷启动属于真机验收，按本节设备授权约定单独安排。
-
-Network 方案还包含公开短视频的真实后台会话下载：验证视频、声音、封面、弹幕和可用字幕
-全部完成后能生成本地播放源，使用临时目录并在结束时清理测试任务；单次下载上限 30 MB。
-
-Regression 安装为 `com.elsterlee.NeoBili.regression`，与日常应用共用模拟器、使用不同沙盒。
-它不包含本地签名覆盖；账号使用内存 `CredentialStorage`，测试可注入独立身份和 UserDefaults。
-应用测试宿主保留窗口但不加载业务根页面或预热真实接口。
-
-App 持有的默认网络入口 `AppNetwork.session` 由 Data 工厂创建，在 Regression 中拦截请求并返回离线错误，不带 Cookie
-或磁盘缓存；测试需要响应时注入专用 session 或 loader。原生 mpv 加载与直播 WebSocket
-在此配置下禁用，播放器状态机使用注入会话验证。新增网络通道必须遵守同样的隔离边界。
-
-联网/真机方案使用 Debug 和正常应用数据，可能读取已登录账号，必须显式选择；不能混入默认回归。
-账号单元测试必须创建独立内存凭据，禁止写入生产 Keychain 后再“恢复”。
-
-自动界面测试独占前台，期间不要手动操作或在另一个任务运行同一模拟器。
-脚本以模拟器 UDID 加锁；直接从 Xcode 运行时由操作者协调。残留锁报错会给出位置，
-核实记录的 PID 已退出后才移除。不要抹掉整个模拟器、卸载日常应用或清除正常账号来让测试通过。
-
-## 结构与文档检查
-
-`quick`、`full` 和云端编译前检查均验证源码依赖边界与本地文档链接。也可以单独执行：
-
-```sh
-python3 scripts/check-architecture.py
-python3 scripts/check-doc-links.py
-```
-
-`NeoBiliDomain`、`NeoBiliCore` 和 `NeoBiliData` 是独立静态框架，Debug / Regression / Release 与 App 使用相同配置，Regression 的隔离编译条件也传入模块。离线与性能验证通过 `offline-harness/modules.sh` 在临时目录构建同名静态库，链接场景所需的 App 层源码。宿主构建也启用 `NEOBILI_REGRESSION`，性能入口使用优化编译。App 和测试直接导入项目模块，测试夹具可用 `@testable import` 访问模块内部接口。
-
-边界检查禁止页面/业务模型引用网络实现，也禁止网络层引用页面状态。脚本检查模块导入方向、UI 层的传输引用、App target 内部目录边界，以及对项目模块的条件导入。边界检查也验证离线 harness 脚本中的 Swift 源码路径，源码移动后应同步更新这些路径。源码检查不代替行为测试。文档检查验证本地目标文件存在，不联网检查外部站点。
-
-## 修改后的检查
-
-- 文档和脚本修改运行 `quick`；功能修改运行受影响的 `targeted` 回归。纯逻辑定位可按需用
-  `offline`。跨模块、测试基础设施与发布前运行 `full`；普通 PR 的完整回归由 CI 负责。
-- 界面修改：验证受影响操作和实际布局断言，用代表性的深浅色、字号和方向组合覆盖不同
-  布局分支。截图用于明确要求的视觉验收或失败诊断，不为同一行为展开所有组合。
-- 性能修改：用可复现内容及相同配置比较耗时、内存、滚动或播放器生命周期；记录工具链、
-  系统、机型、配置、场景及指标。宿主机确定性性能检查入口为 `bash scripts/verify.sh performance`；
-  上报身份缓存、事件序号迁移与凭据读取次数可单独运行 `zsh offline-harness/behavior-performance.sh`，
-  使用隔离偏好域和内存凭据，不访问真实账号。宿主性能入口同时检查位图 LRU 的确定性
-  随机操作及日期格式化的语言/时区并发隔离，并输出日期列表格式化前后对照；这些是热点
-  操作的成本，不替代相同页面内容的帧率、内存或真机功耗验收。
-- Simulator 分析可使用 Instruments Time Profiler、Allocations 等；结果用于定位和回归。
-  手机功耗、热状态、硬件解码和实际后台行为必须单独实机验证，不从模拟器数值推断。
-
-脚本把日志、环境信息、`.xcresult` 和摘要写入 `DerivedData/Validation/` 的独立运行目录。
-交付说明必须区分失败、跳过、未执行及通过；未跑专项时不宣称专项通过。不要将运行流水写回规范文档。
-
-### 测试维护
-
-每个回归用例对应一个可观察的失败：请求或状态错误、数据丢失、交互失效、布局遮挡等。
-新增前先查现有用例，优先补充断言或输入样例；相同业务规则在一处维护。
-删除已被覆盖的重复测试、只检查测试夹具自身状态的断言，以及只生成截图却不判断产品行为的测试。
-截图、性能实验和联网验收按任务需要执行；计时实验应有比较目标，不放进默认功能回归。
+`⌘U` 使用 `Regression` 配置：独立应用标识、内存凭据、拦截默认网络请求。新增网络通道须遵守
+同样的隔离；账号测试使用独立内存凭据，不写生产 Keychain。
 
 ## 官方推荐请求对比
 
@@ -202,7 +65,6 @@ Regression 不自动启用实验，测试通过注入策略使用隔离存储。
 python3 scripts/analyze-feed-capture.py --group cold=/private/cold.flows \
   --group pull=/private/pull.flows --group page=/private/page.flows \
   --output DerivedData/Validation/feed-differences.json
-python3 -m unittest discover -s offline-harness/src -p 'test_feed_capture.py'
 ```
 
 工具需要现有 `mitmdump`，只重放 `/x/v2/feed/index`，不联网请求。输出协议白名单字段，
@@ -211,42 +73,11 @@ Cookie 或原始值的持久化哈希。原始重放错误输出不转发。相�
 按操作看差异后，再区分固定版本配置、设置状态、账号设备、会话、网络及服务端动态值。
 样本不变只是观察结果；只有明确协议/功能证据支持的固定配置才写死。
 
-## 本机协议校验
-
-研究契约的检查范围与边界见 [推荐实现核查](research/implementation/validation.md#本机校验范围与入口)。
-`zsh offline-harness/protocol-check.sh` 使用当前生产编码器跑独立签名样本及首页操作参数检查。
-显式加 `--network` 才执行少量真实 GET；可用 `NEOBILI_PROBE_CONTEXT` 指向仓库外的私有上下文JSON。
-无上下文时只验证公共公钥和时间接口，个性化推荐标为未执行。不要将真实上下文加入源码或终端输出。
-
 ## CI
 
-Xcode Cloud 使用 GitHub 仓库中的共享工程与 scheme，不在云端重新运行 XcodeGen。
-工作流由 Xcode 的 Report navigator → Cloud 或 App Store Connect 管理，
-仓库中的 `ci_scripts` 提供共同检查和发布动作。工作流名称固定为 `Build`、`Release`。
-
-| 工作流 | 环境与动作 | 结果 |
-| --- | --- | --- |
-| `Build` | Xcode 27.2；`NeoBili` scheme；Test 动作，指定 `Regression` 计划；iPhone 18 Pro / iOS 27.2 | 快速检查和完整确定性模拟器回归 |
-| `Release` | Xcode 27.2；`NeoBili-Release` scheme；Build 动作，Any iOS Device | ad-hoc 签名的侧载 IPA、SHA256SUMS.txt 与 GitHub Release 草稿 |
-
-`Build` 的编译测试阶段先执行 `bash scripts/verify.sh quick`，检查源码边界、文档和工作流
-脚本；随后由 Xcode Cloud 原生 Test 动作编译并运行 Regression。业务代码只编译这一轮。
-测试运行阶段使用云端保存的测试产物。Regression 必须通过。
-Build 只启用 Manual Start 的 Branch 与 Pull Request，自动启动由 GitHub 审批入口负责。
-Build 不配置账号或发布凭据。
-日志与 `.xcresult` 在 Xcode Cloud 的构建报告中下载；宿主检查输出在自定义脚本日志中。
-本地按上面的改动范围选择验证入口，普通 PR 不要求再跑一次本机全量回归。
-
-[GitHub Build](../.github/workflows/build.yml) 在 Ubuntu 上执行审批与结果回写，不进行 Xcode 编译。
-仓库所有者从本仓库提交的 PR 使用 `ci-trusted`；其他 PR 和手动运行使用 `ci-approval`，
-沿用该 Environment 的 required reviewers。审批后运行受信任目标分支上的
-[调用脚本](../scripts/xcode_cloud.py)，启动对应 PR 的 Xcode Cloud Build，等待结果并写入
-`Xcode Cloud / Build` 状态。脚本核对审批时的源提交和目标提交；提交变化时需重新运行。
-GitHub 取消等待后，可在 Xcode Cloud 报告中取消仍在运行的构建。
-
-GitHub Actions Secrets 配置 `ASC_ISSUER_ID`、`ASC_KEY_ID`、`ASC_PRIVATE_KEY`；
-仓库变量 `CLOUD_BUILD_WORKFLOW_ID` 指向 Build 工作流。Apple 团队 API 密钥使用 Developer
-权限，只供审批入口调用；不要传入云端 Build。PR 代码只在不含发布凭据的云端环境执行。
+没有 PR 自动回归，合入前在本机运行测试。Xcode Cloud 只保留 `Release` 工作流
+（Xcode 27.2；`NeoBili-Release` scheme；Build 动作，Any iOS Device），产出 ad-hoc 签名的侧载 IPA、
+SHA256SUMS.txt 与 GitHub Release 草稿。
 
 `Release` 使用 `v` 开头的 Tag Changes 和 Manual Start，关闭 Auto-cancel Builds。
 只在该工作流的 Environment 中配置 secret `NEOBILI_RELEASE_TOKEN`：GitHub fine-grained
@@ -263,13 +94,12 @@ personal access token，仅选择 NeoBili 仓库并授予 Contents 的读写权�
 
 ## 真机与签名
 
-日常回归默认使用 Simulator。用户已授权每次完成代码改动和相关验证后，使用 Apple Development
+日常测试默认使用 Simulator。用户已授权每次完成代码改动和相关验证后，使用 Apple Development
 证书构建 Debug、安装到其已配对的 iPhone 并启动，无需重复确认；部署前说明本次更新内容。
 设备未连接、锁定或存在多个候选时报告阻碍，不擅自卸载应用或清除数据。
-真机专项测试仍需明确授权，手机的硬件播放、功耗、热状态及系统集成可作为专项理由。
+真机专项测试仍需明确授权。
 
-授权后可选择 `NeoBili-Device` scheme 和指定手机执行专项。4K 需要账号具备相应权限，
-不要把无权限跳过当作成功。普通 Debug 部署使用 `bash scripts/deploy-device.sh Debug`，
+普通 Debug 部署使用 `bash scripts/deploy-device.sh Debug`，
 无参数也为 Debug；`Release --no-launch` 仅安装。多设备时指定 `NEOBILI_DEVICE`。
 
 本地配置写入被忽略的 `signing/Local.xcconfig`，覆盖键为 `NEOBILI_BUNDLE_IDENTIFIER`、
@@ -283,8 +113,8 @@ personal access token，仅选择 NeoBili 仓库并授予 Contents 的读写权�
 
 1. 在待合并分支更新 `project.yml` 的版本和递增的构建号，运行 `xcodegen generate`，
    同时提交生成的 `Info.plist` 与工程变化；编写 `docs/releases/vX.Y.Z.md`。
-2. 功能/修复 PR 经受影响的本机测试和 CI 验证后合入 `develop`，再通过发布 PR 合入 `main`。
-3. 在通过 CI 的 `main` 提交创建并推送 `vX.Y.Z` 标签。Xcode Cloud 的 Release 工作流校验标签和
+2. 功能/修复 PR 经本机测试验证后合入 `develop`，再通过发布 PR 合入 `main`。
+3. 在测试通过的 `main` 提交创建并推送 `vX.Y.Z` 标签。Xcode Cloud 的 Release 工作流校验标签和
    `CFBundleShortVersionString` 一致，构建 IPA、做 ad-hoc 签名、生成校验和与 **Release 草稿**。
    安装包没有 Apple 开发者证书；ad-hoc 签名是为了让 SideStore、Sideloadly 能用用户自己的 Apple ID 重签。
 4. 检查草稿的目标提交、版本说明及附件。发布草稿是独立动作，不能把创建草稿当作已发布。

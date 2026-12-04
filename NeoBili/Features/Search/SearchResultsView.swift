@@ -32,7 +32,8 @@ struct SearchResultsView: View {
                                     bvid: item.bvid,
                                     cover: item.pic,
                                     title: item.plainTitle,
-                                    artist: item.author, playbackEntry: .search
+                                    artist: item.author, playbackEntry: .search,
+                                    dimension: item.dimension
                                 ),
                                 from: item.bvid
                             )
@@ -84,7 +85,7 @@ struct SearchResultsView: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("重试加载") { viewModel.submit(keyword: viewModel.submittedKeyword) }
+                    Button("重试加载", action: viewModel.retryInitialSearch)
                         .buttonStyle(.bordered)
                 }
             } else if visibleResults.isEmpty {

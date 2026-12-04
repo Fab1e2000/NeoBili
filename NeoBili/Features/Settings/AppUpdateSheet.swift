@@ -39,7 +39,7 @@ struct AppUpdateSheet: View {
         .sheet(item: $sharePackageItem, onDismiss: {
             store.finishSharingPackage()
         }) { item in
-            PackageShareSheet(fileURL: item.url)
+            FileShareSheet(fileURL: item.url)
                 .ignoresSafeArea()
         }
     }
@@ -295,14 +295,4 @@ struct AppUpdateSheet: View {
 private struct ShareablePackage: Identifiable {
     let id = UUID()
     let url: URL
-}
-
-private struct PackageShareSheet: UIViewControllerRepresentable {
-    let fileURL: URL
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

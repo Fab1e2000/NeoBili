@@ -5,7 +5,6 @@ struct PlayerProgressSnapshot {
     let position: Double
     let duration: Double
     let buffered: Double
-    var previewStore: VideoStoryboardStore? = nil
     var previewVideo: VideoPreviewID? = nil
     var chapters: [VideoChapter] = []
 }
@@ -13,12 +12,14 @@ struct PlayerProgressSnapshot {
 /// Pass the read operation, not a periodically changing snapshot, through chrome.
 /// SwiftUI observes the model only in the leaf body that invokes this closure.
 struct PlayerProgressSource {
+    var previewStore: VideoStoryboardStore? = nil
     let read: @MainActor () -> PlayerProgressSnapshot
 }
 
 struct PlayerProgressGestureLayer: View {
     let progressSource: PlayerProgressSource
     let isFullScreen: Bool
+    var chapters: [VideoChapter] = []
     var canSeek = true
     var canLongPress = false
     var feedbackTopInset: CGFloat = 0
@@ -31,18 +32,33 @@ struct PlayerProgressGestureLayer: View {
     let onSeekCancelled: () -> Void
 
     var body: some View {
-        let progress = progressSource.read()
         PlayerVerticalGestureLayer(
-            isFullScreen: isFullScreen, currentTime: progress.position, duration: progress.duration, canSeek: canSeek, canLongPress: canLongPress,
-            feedbackTopInset: feedbackTopInset, chapters: progress.chapters,
+            isFullScreen: isFullScreen, seekProgress: {
+                let progress = progressSource.read()
+                return (progress.position, progress.duration)
+            }, canSeek: canSeek, canLongPress: canLongPress,
+            feedbackTopInset: feedbackTopInset, chapters: chapters,
             onDoubleTap: { if canSeek { onDoubleTap() } }, onLongPressChanged: onLongPressChanged,
             onTap: onTap, onToggleFullScreen: onToggleFullScreen,
             onSeekChanged: onSeekChanged, onSeekEnded: onSeekEnded, onSeekCancelled: onSeekCancelled
         )
-        .task(id: progress.previewStore?.storyboard?.tile(at: progress.position)?.url) {
-            // Warm the next sheet as normal playback moves between storyboards,
-            // even while playback controls are hidden.
-            await progress.previewStore?.prepare(at: progress.position)
+        .background { PlayerStoryboardPrewarm(progressSource: progressSource) }
+    }
+}
+
+/// Keep sheet warming active with the chrome hidden without updating gesture input on every tick.
+private struct PlayerStoryboardPrewarm: View {
+    let progressSource: PlayerProgressSource
+
+    var body: some View {
+        if let store = progressSource.previewStore, let storyboard = store.storyboard {
+            let position = progressSource.read().position
+            Color.clear.frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .task(id: storyboard.tile(at: position)?.url) {
+                    await store.prepare(at: position)
+                }
         }
     }
 }

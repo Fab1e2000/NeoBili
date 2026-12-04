@@ -1,7 +1,7 @@
 import NeoBiliDomain
 import SwiftUI
 
-/// 共用的短距离下拉刷新，阈值来自「浏览 → 滚动与防误触」。
+/// 共用的短距离下拉刷新，阈值固定为 40 pt。
 /// 松手后旧内容淡出与请求并行，均完成后提交新内容，不显示系统转圈。
 ///
 /// 页面只提供三件事：`fetch` 取回新数据但先不显示，`commit` 把它换进列表，`discard` 放弃它。
@@ -11,6 +11,7 @@ final class ListRefreshController {
     private(set) var isRefreshing = false
     private(set) var contentOpacity = 1.0
     @ObservationIgnored private var refreshID = UUID()
+    @ObservationIgnored private var shouldFadeIn = false
     @ObservationIgnored private var task: Task<Void, Never>?
 
     func start(
@@ -22,14 +23,20 @@ final class ListRefreshController {
         discard: @escaping @MainActor () -> Void
     ) {
         guard !isRefreshing else { return }
+        let requestID = UUID()
+        refreshID = requestID
+        isRefreshing = true
+        shouldFadeIn = fadeIn
+        let supportsExit = CardAnimationSettings.supports(category: category, phase: .exit, source: source)
         task = Task { [self] in
-            await run(hasContent: hasContent, animatesExit: animatesExit, source: source, category: category,
-                      fadeIn: fadeIn, fetch: fetch, commit: commit, discard: discard)
+            await run(requestID: requestID, hasContent: hasContent, animatesExit: animatesExit && supportsExit,
+                      fetch: fetch, commit: commit, discard: discard)
         }
     }
 
-    /// 动画设置或减弱动态效果中途关闭时恢复可见内容，请求与任务继续。
+    /// 系统在请求期间开启减弱动态效果时，立即恢复可见内容。
     func restoreContent() {
+        shouldFadeIn = false
         guard isRefreshing, contentOpacity < 1 else { return }
         withAnimation(nil) { contentOpacity = 1 }
     }
@@ -47,21 +54,19 @@ final class ListRefreshController {
     }
 
     private func run(
-        hasContent: Bool, animatesExit: Bool, source: VideoCardAnimationSource, category: CardAnimationCategory,
-        fadeIn: Bool,
+        requestID: UUID, hasContent: Bool, animatesExit: Bool,
         fetch: @MainActor () async -> Bool,
         commit: @MainActor () -> Void,
         discard: @MainActor () -> Void
     ) async {
-        let requestID = UUID()
-        refreshID = requestID
-        isRefreshing = true
-        let duration = animatesExit && hasContent ? FeedRefreshTuning.fadeExit : 0
-        let exitStart = ProcessInfo.processInfo.systemUptime
-        if duration > 0 { withAnimation(.easeOut(duration: duration)) { contentOpacity = 0 } }
+        guard refreshID == requestID, !Task.isCancelled else { return }
+        let exit = FeedRefreshExitTiming(start: ProcessInfo.processInfo.systemUptime,
+                                         duration: animatesExit && hasContent ? FeedRefreshTuning.fadeExit : 0)
+        if exit.duration > 0 { withAnimation(.easeOut(duration: exit.duration)) { contentOpacity = 0 } }
         var committed = false
         defer {
             if refreshID == requestID {
+                task = nil
                 discard()
                 withAnimation(nil) {
                     // 提交后正常结束时模型值已是 1，不再改写以保留正在进行的换入淡入；
@@ -73,42 +78,40 @@ final class ListRefreshController {
         }
         // 请求失败时 defer 直接恢复旧内容。
         guard await fetch(), !Task.isCancelled, refreshID == requestID else { return }
-        if duration > 0 {
-            let remaining = max(0, duration - (ProcessInfo.processInfo.systemUptime - exitStart))
+        if exit.duration > 0 {
+            let remaining = exit.remaining(at: ProcessInfo.processInfo.systemUptime)
             do {
-                try await CardAnimationSettings.waitWhileEnabled(
-                    for: remaining, category: category, phase: .exit, source: source)
+                try await Task.sleep(for: .seconds(remaining))
             } catch { return }
         }
         guard !Task.isCancelled, refreshID == requestID else { return }
         committed = true
         withAnimation(nil) {
             commit()
-            contentOpacity = fadeIn ? 0 : 1
+            contentOpacity = shouldFadeIn ? 0 : 1
         }
-        if fadeIn {
+        if shouldFadeIn {
             do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-            guard !Task.isCancelled, refreshID == requestID else { return }
+            guard !Task.isCancelled, refreshID == requestID, shouldFadeIn else { return }
             withAnimation(.easeIn(duration: FeedRefreshTuning.fadeIn)) { contentOpacity = 1 }
         }
     }
 }
 
-/// 观察现有滚动手势，达到「滚动与防误触」设置的距离后触发刷新。
+/// 观察现有滚动手势，达到刷新距离后触发刷新。
 struct ListPullRefresh: View {
-    @AppStorage(HomeRefreshSettings.storageKey) private var refreshDistance = HomeRefreshSettings.defaultDistance
     let enabled: Bool
     let onRefresh: () -> Void
 
     var body: some View {
-        ShortPullRefresh(threshold: refreshDistance, enabled: enabled, onProgress: { _, _ in }, onRefresh: onRefresh)
+        ShortPullRefresh(threshold: HomeRefreshSettings.defaultDistance, enabled: enabled, onProgress: { _, _ in }, onRefresh: onRefresh)
     }
 }
 
 private struct ListEntranceModifier: ViewModifier {
     let ids: [String]
     let generation: Int
-    private var animations: VideoCardAnimationPreferences
+    let source: VideoCardAnimationSource
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var clock = VideoEntranceClock()
     @State private var previousGeneration: Int?
@@ -118,13 +121,7 @@ private struct ListEntranceModifier: ViewModifier {
         let generation: Int
     }
 
-    init(ids: [String], generation: Int, source: VideoCardAnimationSource) {
-        self.ids = ids
-        self.generation = generation
-        animations = VideoCardAnimationPreferences(source: source)
-    }
-
-    private var animatesEnter: Bool { !reduceMotion && animations.isEnabled(phase: .enter) }
+    private var animatesEnter: Bool { !reduceMotion && source.supportedPhases.contains(.enter) }
 
     func body(content: Content) -> some View {
         content

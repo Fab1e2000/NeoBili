@@ -64,6 +64,9 @@ struct NeoBiliApp: App {
                 Color.clear
             } else {
                 RootView()
+                    #if PERFORMANCE_DEMO
+                    .modifier(StallMonitoringLifecycle())
+                    #endif
                     .onChange(of: scenePhase) { _, phase in
                         if phase == .background {
                             AppRecommendationSession.shared.didEnterBackground()
@@ -81,3 +84,22 @@ struct NeoBiliApp: App {
         }
     }
 }
+
+#if PERFORMANCE_DEMO
+// Keep defaults observation local to monitoring. Rebuilding the entire WindowGroup
+// for a preference notification also reinitializes the root's model arguments.
+private struct StallMonitoringLifecycle: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(StallMonitor.enabledKey) private var enabled = StallMonitor.defaultEnabled
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: enabled, initial: true) { _, enabled in
+                SystemHangSubscriber.shared.setEnabled(enabled)
+            }
+            .onChange(of: enabled && scenePhase == .active, initial: true) { _, active in
+                StallMonitor.shared.setActive(active)
+            }
+    }
+}
+#endif

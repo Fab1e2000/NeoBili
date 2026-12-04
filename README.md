@@ -42,7 +42,7 @@ SwiftUI 原生构建 · iOS 26 液态玻璃 · MPVKit 播放内核
 ### 发现
 
 - **混合推荐流**：双列卡片与服务端大卡片混排，大卡可静音预览；刷新默认保留旧内容，可在设置关闭
-- **搜索**：集成在底部标签栏；聚焦后隐藏历史和热搜，输入时显示建议
+- **搜索**位于底部标签栏。打开即可浏览历史和热搜，输入关键词时显示建议，提交后显示视频结果。
 - **内容过滤**：可隐藏竖屏视频、过滤短于指定时长的视频，列表先过滤再显示，不会先出现再消失
 
 ### 关注与直播
@@ -56,18 +56,18 @@ SwiftUI 原生构建 · iOS 26 液态玻璃 · MPVKit 播放内核
 
 - **持续播放**：在设置中打开缩略播放器后，退出视频或直播会缩为底部缩略播放器，随标签栏一起收起，点一下标题就展开回来
 - **发弹幕**：视频页和全屏播放器都能发，自己发的带绿色边框；支持彩色弹幕开关
-- **原生玻璃控件**：全屏控件避开屏幕圆角与灵动岛，位置可调；分辨率、音质各有独立菜单
+- **原生玻璃控件**：全屏控件避开屏幕圆角与灵动岛；分辨率、音质各有独立菜单
 - **按画幅适配**：播放区跟随视频实际比例，竖屏视频上滑即可收起；按视频和分 P 记忆播放进度
-- **手势**：亮度、全屏、音量三个竖向区域，分界可自定义，横向滑动调整进度
+- **手势**：亮度、全屏、音量三个竖向区域，三区等宽，可反转上下滑，横向滑动调整进度
 - **倍速与资料库**：播放倍速可调；稍后再看支持分页，稍后再看、历史和收藏可长按进入多选
 
 ### 个性化
 
-- **24 种主题色**：桌面图标同步切换
+- **8 种主题色**：桌面图标同步切换
 - **原生标题栏**：主页面统一使用系统大标题，iOS 27 起支持随滚动收起
 - **标签栏**：调整顺序、隐藏标签、选择启动页，稍后再看、收藏、历史也能放进来
 - **中文 / English 界面**：默认跟随系统语言，英文界面沿用 B 站说法（UP、Danmaku、Coin）
-- **细节可调**：7 档文字大小、默认字体或宋体、逐页开关卡片动画、下拉刷新距离、左缘防误触区域
+- **字体与动效**：可选默认字体或宋体，字号跟随系统，页面和卡片动效遵循系统的减弱动态效果设置
 
 更完整的行为说明见 [使用手册](docs/USAGE.md)。
 
@@ -109,11 +109,10 @@ https://n015.top/neobili/apps.json
 ```sh
 bash scripts/simulator.sh list
 bash scripts/simulator.sh run
-bash scripts/verify.sh quick
-bash scripts/verify.sh full
+bash scripts/simulator.sh test
 ```
 
-模拟器选择、数据隔离、CI、性能分析及显式联网/真机验收统一见
+模拟器选择、测试、部署与发布见
 [开发与测试指南](docs/DEVELOPMENT.md)。Agent 从 [AGENTS.md](AGENTS.md) 开始。
 修改工程配置时编辑 `project.yml`，再运行 `xcodegen generate`。
 
@@ -128,8 +127,7 @@ NeoBili/
   Data/             # Network, identity and media adapters
   Platform/         # Player and system integration
   Core/             # Shared UI, formatting and diagnostics
-NeoBiliTests/       # Simulator regression tests
-offline-harness/   # Host-side deterministic checks
+NeoBiliTests/       # Core logic tests
 docs/              # Development guides and topic-based research
 scripts/           # Build, validation and deployment commands
 ```
@@ -140,7 +138,7 @@ scripts/           # Build, validation and deployment commands
 
 | 文档 | 内容 |
 | --- | --- |
-| [使用手册](docs/USAGE.md) | 播放、直播、关注、动画、手势等设置的详细行为 |
+| [使用手册](docs/USAGE.md) | 播放、直播、关注、动效和手势的使用说明 |
 | [架构说明](docs/ARCHITECTURE.md) | 模块地图与新功能的落点 |
 | [设置开发说明](docs/SETTINGS.md) | 设置键的兼容与接线 |
 | [版本说明](docs/releases) | 每个版本的更新内容 |

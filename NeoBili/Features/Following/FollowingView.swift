@@ -37,11 +37,6 @@ private struct FollowingPage: View {
     private let dynamicTransitionPrefix = "following-dynamic-"
     @Namespace private var dynamicTransition
 
-    // 设置
-    @AppStorage(CardAnimationSettings.masterKey) private var cardAnimationsEnabled = CardAnimationSettings.defaultValue
-    @AppStorage(CardAnimationSettings.dynamicExitKey) private var dynamicExitEnabled = CardAnimationSettings.defaultValue
-    @AppStorage(CardAnimationSettings.dynamicRefreshEnterKey) private var dynamicEnterEnabled = CardAnimationSettings.defaultValue
-
     // 数据与导航
     @State private var viewModel: FollowingViewModel
     @State private var path: [FollowingRoute] = []
@@ -171,7 +166,6 @@ private struct FollowingPage: View {
 
     }
 
-    private var animatesCardExit: Bool { cardAnimationsEnabled && dynamicExitEnabled && !reduceMotion }
 
     private var list: some View {
         ScrollView {
@@ -180,7 +174,7 @@ private struct FollowingPage: View {
                     feedContent
                 }
                 // 切换 UP 主与刷新都只淡动态；列表本身保持不透明，顶部模糊立即出现。
-                .opacity(feedOpacity * refresh.contentOpacity * tabContentOpacity)
+                .opacity(reduceMotion ? tabContentOpacity : feedOpacity * refresh.contentOpacity * tabContentOpacity)
                 .overlay(alignment: .top) {
                     if isSelectionLoading {
                         LoadingTaskAnchor().controlSize(.small).padding(.top, 24)
@@ -236,8 +230,8 @@ private struct FollowingPage: View {
                 startRefresh()
             }
         }
-        .onChange(of: animatesCardExit) { _, enabled in
-            if !enabled {
+        .onChange(of: reduceMotion) { _, reduced in
+            if reduced {
                 refresh.restoreContent()
                 feedOpacity = 1
             }
@@ -275,10 +269,10 @@ private struct FollowingPage: View {
         // 与推荐页一致：松手即开始淡出，请求并行进行，两者都结束后再换上新内容。
         refresh.start(
             hasContent: !feed.entries.isEmpty,
-            animatesExit: animatesCardExit,
+            animatesExit: !reduceMotion,
             source: .recommendation,
             category: .dynamic,
-            fadeIn: animatesCardEnter,
+            fadeIn: !reduceMotion,
             fetch: {
                 // 加载期间保留旧页面及其高度，新数据只暂存，不提前替换卡片。
                 await model.refresh(staged: true, stagingID: stagingID)
@@ -299,11 +293,6 @@ private struct FollowingPage: View {
     }
 
 
-
-
-
-    private var animatesCardEnter: Bool { cardAnimationsEnabled && dynamicEnterEnabled && !reduceMotion }
-
     /// 轻点头像立即切换：旧动态淡出的同时取数据，两者都结束后换上新动态再淡入。
     private func select(_ target: FollowingSelection) {
         // 点回当前页面：取消尚未完成的切换，把淡出的动态恢复出来。
@@ -316,7 +305,7 @@ private struct FollowingPage: View {
             selectionTransitionTask = nil
             pendingSelectionID = nil
             isSelectionLoading = false
-            withAnimation(animatesCardEnter ? .easeIn(duration: fadeInDuration) : nil) { feedOpacity = 1 }
+            withAnimation(reduceMotion ? nil : .easeIn(duration: fadeInDuration)) { feedOpacity = 1 }
             return
         }
         guard pendingSelectionID != target.id else { return }
@@ -329,7 +318,7 @@ private struct FollowingPage: View {
         let hadUpdate = model.beginSelection(target)
         let needsLoad = targetFeed.entries.isEmpty || hadUpdate
         let stagingID = UUID()
-        let exitDuration = animatesCardExit ? FollowingSwitchFade.exit / AnimationSpeedSettings.exitSpeed : 0
+        let exitDuration = reduceMotion ? 0 : FollowingSwitchFade.exit / AnimationSpeedSettings.exitSpeed
         let exitStart = ProcessInfo.processInfo.systemUptime
         if exitDuration > 0 { withAnimation(.easeOut(duration: exitDuration)) { feedOpacity = 0 } }
 
@@ -345,7 +334,7 @@ private struct FollowingPage: View {
             if exitDuration > 0 {
                 let remaining = max(0, exitDuration - (ProcessInfo.processInfo.systemUptime - exitStart))
                 do {
-                    try await CardAnimationSettings.waitWhileEnabled(for: remaining, category: .dynamic, phase: .exit)
+                    try await Task.sleep(for: .seconds(remaining))
                 } catch {
                     targetFeed.commitStagedRefresh(id: stagingID)
                     return
@@ -353,7 +342,7 @@ private struct FollowingPage: View {
             }
             guard !Task.isCancelled else { targetFeed.commitStagedRefresh(id: stagingID); return }
             // 同一帧提交目标和数据，避免闪过空状态或半成品列表。
-            let animatesEnter = animatesCardEnter
+            let animatesEnter = !reduceMotion
             withAnimation(nil) {
                 targetFeed.commitStagedRefresh(id: stagingID)
                 model.select(target)
@@ -366,7 +355,7 @@ private struct FollowingPage: View {
                 // 隔一帧再启动：同一帧内先置 0 再改回 1 会被合并成没有动画。
                 try? await Task.sleep(for: .milliseconds(16))
                 if !Task.isCancelled {
-                    withAnimation(.easeIn(duration: fadeInDuration)) { feedOpacity = 1 }
+                    withAnimation(reduceMotion ? nil : .easeIn(duration: fadeInDuration)) { feedOpacity = 1 }
                 }
             }
             selectionTransitionTask = nil
@@ -393,7 +382,8 @@ private struct FollowingPage: View {
                 bvid: video.bvid,
                 cover: video.cover,
                 title: video.title,
-                artist: video.authorName, playbackEntry: .following
+                artist: video.authorName, aid: video.aid, playbackEntry: .following,
+                dimension: video.dimension
             ),
             from: video.bvid
         )

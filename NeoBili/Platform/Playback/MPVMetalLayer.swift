@@ -1,4 +1,14 @@
+import Metal
 import UIKit
+
+/// Resolving the default Metal device can load the GPU driver. Keep the result
+/// alive across sessions and resolve it before constructing the first CAMetalLayer.
+enum MPVMetalDevice {
+    typealias Preparation = Task<(any MTLDevice)?, Never>
+    static let preparation = Preparation.detached(priority: .userInitiated) {
+        MTLCreateSystemDefaultDevice()
+    }
+}
 
 /// The layer mpv renders into via the `wid` option trick — mpv drives its own
 /// Vulkan (MoltenVK) swapchain against this layer directly; SwiftUI never

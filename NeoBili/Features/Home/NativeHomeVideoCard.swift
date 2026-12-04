@@ -148,7 +148,8 @@ struct NativeHomeVideoCard: UIViewRepresentable {
                 durationMeasurement = nil
                 badge.text = nil
             }
-            playCount.text = video.stat.view.biliCountText
+            let viewCount = video.stat.view.biliCountText
+            playCount.text = viewCount
             // 图文卡没有播放数时不画这一组。
             let hidesCount = video.recommendationTarget != nil && video.stat.view == 0
             playCount.isHidden = hidesCount || video.isLargeRecommendationCard
@@ -236,7 +237,7 @@ struct NativeHomeVideoCard: UIViewRepresentable {
                     self.avatar.load(url, size: HomeCardLayout.avatarSize, scale: scale)
                 }
             }
-            accessibilityLabel = "\(video.title)，\(video.recommendationBadge.map { "\($0)，" } ?? "")\(video.owner.name)，\(video.stat.view.biliCountText)，\(video.coverCornerText)"
+            accessibilityLabel = "\(video.title)，\(video.recommendationBadge.map { "\($0)，" } ?? "")\(video.owner.name)，\(viewCount)，\(durationText)"
             isAccessibilityElement = true
             setNeedsLayout()
         }
@@ -253,8 +254,10 @@ struct NativeHomeVideoCard: UIViewRepresentable {
             let titleFrame = CGRect(x: 8, y: coverHeight + 8, width: max(0, width - 16), height: titleHeight)
             title.frame = titleFrame
             // UILabel 会把文字在自身高度内垂直居中；按实际内容高度贴顶放置，和标题图一致。
-            let fallbackHeight = min(titleHeight, fallbackTitle.sizeThatFits(titleFrame.size).height)
-            fallbackTitle.frame = CGRect(origin: titleFrame.origin, size: CGSize(width: titleFrame.width, height: fallbackHeight))
+            if !fallbackTitle.isHidden {
+                let fallbackHeight = min(titleHeight, fallbackTitle.sizeThatFits(titleFrame.size).height)
+                fallbackTitle.frame = CGRect(origin: titleFrame.origin, size: CGSize(width: titleFrame.width, height: fallbackHeight))
+            }
             let ownerY = titleFrame.maxY + 7
             avatar.frame = CGRect(x: 8, y: ownerY, width: 16, height: 16)
             let ownerHeight = owner.font.lineHeight

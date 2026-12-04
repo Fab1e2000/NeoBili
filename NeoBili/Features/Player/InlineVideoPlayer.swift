@@ -10,6 +10,7 @@ struct InlineVideoPlayer: View {
     @Binding var controlsVisible: Bool
     /// 列表卡片上那张封面。播放器拿到首帧之前先显示它，代替一整块黑屏。
     let coverURL: URL?
+    var posterUpgradeURL: URL? = nil
     let isFullScreen: Bool
     let onToggleFullScreen: () -> Void
     /// 全屏控件里的「发弹幕」。
@@ -28,13 +29,12 @@ struct InlineVideoPlayer: View {
 
     @AppStorage(DanmakuSettings.videoEnabledKey) private var danmakuEnabled = DanmakuSettings.defaultValue
     @State private var isCastPickerPresented = false
+    @State private var manualCastTarget: CastSessionModel.HandoffTarget?
     @State private var castVideoPayload: PlayURLData?
     @State private var castSelectedVideoQuality: Int?
     @State private var castSelectedAudioQuality: Int?
 
-    private var castMediaID: String {
-        viewModel.isOffline ? "offline:\(viewModel.bvid):\(viewModel.cid)" : "video:\(viewModel.bvid):\(viewModel.cid)"
-    }
+    private var castMediaID: String { viewModel.castMediaID }
 
     private var isCastingCurrentVideo: Bool {
         castSession?.isCasting(mediaID: castMediaID) == true
@@ -72,7 +72,7 @@ struct InlineVideoPlayer: View {
 
             if !viewModel.hasRenderedFirstFrame, let coverURL {
                 if coverURL.isFileURL { OfflineArtwork(url: coverURL).aspectRatio(contentMode: .fit) }
-                else { BiliImage(url: coverURL).aspectRatio(contentMode: .fit) }
+                else { VideoPlaybackPoster(url: coverURL, upgradeURL: posterUpgradeURL).aspectRatio(contentMode: .fit) }
             }
 
             if viewModel.isOffline {
@@ -132,7 +132,7 @@ struct InlineVideoPlayer: View {
                 CastDevicePickerSheet(
                     castSession: castSession,
                     mediaTitle: videoTitle.isEmpty ? viewModel.bvid : videoTitle,
-                    onSelectDevice: startCasting(to:)
+                    onSelectDevice: { manualCastTarget = castSession.selectedTarget(for: castMediaID, device: $0) }
                 )
             }
         }
@@ -144,17 +144,19 @@ struct InlineVideoPlayer: View {
                 viewModel.pause()
             }
         }
+        .task(id: "\(castMediaID)-\(manualCastTarget?.id.uuidString ?? "")") {
+            guard let target = manualCastTarget else { return }
+            if target.mediaID == castMediaID { await startCasting(to: target) }
+            if manualCastTarget?.id == target.id { manualCastTarget = nil }
+        }
         // 投屏模式下打开新视频、切换分P或打开离线缓存时，自动把新内容切换到当前投屏设备。
         .task(id: "\(castMediaID)-\(castSession?.activeDevice?.id ?? "")") {
             castVideoPayload = nil
             castSelectedVideoQuality = nil
             castSelectedAudioQuality = nil
-            guard let castSession,
-                  castSession.isCastModeActive,
-                  let device = castSession.activeDevice,
-                  castSession.activeMedia?.id != castMediaID else { return }
+            guard let target = castSession?.handoffTarget(for: castMediaID) else { return }
             viewModel.pause()
-            startCasting(to: device)
+            await startCasting(to: target)
         }
         // 换视频（相关视频、换P）会换掉整个 PlayerViewModel，但本视图身份
         // 不变——onAppear 和 onChange 都不会再触发，必须跟着播放器实例走。
@@ -285,8 +287,9 @@ struct InlineVideoPlayer: View {
         }
     }
 
-    private func startCasting(to device: CastDevice) {
-        guard let castSession else { return }
+    private func startCasting(to target: CastSessionModel.HandoffTarget) async {
+        guard let castSession, target.mediaID == castMediaID, !Task.isCancelled else { return }
+        let device = target.device
         let mediaID = castMediaID
         let title = videoTitle.isEmpty ? viewModel.bvid : videoTitle
         let subtitle = videoSubtitle
@@ -297,65 +300,66 @@ struct InlineVideoPlayer: View {
         let bvid = viewModel.bvid
         let cid = viewModel.cid
 
-        Task {
-            do {
-                let request: CastMediaRequest
-                var fetchedPayload: PlayURLData?
-                var resolvedVideoQuality: Int?
-                var resolvedAudioQuality: Int?
+        do {
+            let request: CastMediaRequest
+            var fetchedPayload: PlayURLData?
+            var resolvedVideoQuality: Int?
+            var resolvedAudioQuality: Int?
 
-                if let offline {
-                    guard let videoURL = offline.videoURLs.first else {
-                        throw CastError.mediaUnavailable(String(localized: "离线缓存文件不可用"))
-                    }
-                    let source: CastMediaSource
-                    if let audioURL = offline.audioURL {
-                        source = .localDualTrack(videoURL: videoURL, audioURL: audioURL)
-                    } else {
-                        source = .localFile(url: videoURL, mimeType: "video/mp4")
-                    }
-                    request = CastMediaRequest(
-                        id: mediaID,
-                        title: title,
-                        subtitle: subtitle,
-                        kind: .offlineVideo,
-                        startPosition: startPosition,
-                        duration: viewModel.duration,
-                        source: source
-                    )
+            if let offline {
+                guard let videoURL = offline.videoURLs.first else {
+                    throw CastError.mediaUnavailable(String(localized: "离线缓存文件不可用"))
+                }
+                let source: CastMediaSource
+                if let audioURL = offline.audioURL {
+                    source = .localDualTrack(videoURL: videoURL, audioURL: audioURL)
                 } else {
-                    let payload = try await services.video.playURL(bvid: bvid, cid: cid, quality: desiredVideo)
-                    let resolved = try buildOnlineCastRequest(
-                        payload: payload,
-                        mediaID: mediaID,
-                        title: title,
-                        subtitle: subtitle,
-                        startPosition: startPosition,
-                        desiredVideoQuality: desiredVideo,
-                        desiredAudioQuality: desiredAudio
-                    )
-                    request = resolved.request
-                    fetchedPayload = payload
-                    resolvedVideoQuality = resolved.actualVideoQuality
-                    resolvedAudioQuality = resolved.actualAudioQuality
+                    source = .localFile(url: videoURL, mimeType: "video/mp4")
                 }
+                request = CastMediaRequest(
+                    id: mediaID,
+                    title: title,
+                    subtitle: subtitle,
+                    kind: .offlineVideo,
+                    startPosition: startPosition,
+                    duration: viewModel.duration,
+                    source: source
+                )
+            } else {
+                let payload = try await services.video.playURL(bvid: bvid, cid: cid, quality: desiredVideo)
+                let resolved = try buildOnlineCastRequest(
+                    payload: payload,
+                    mediaID: mediaID,
+                    title: title,
+                    subtitle: subtitle,
+                    startPosition: startPosition,
+                    desiredVideoQuality: desiredVideo,
+                    desiredAudioQuality: desiredAudio
+                )
+                request = resolved.request
+                fetchedPayload = payload
+                resolvedVideoQuality = resolved.actualVideoQuality
+                resolvedAudioQuality = resolved.actualAudioQuality
+            }
 
-                let started = await castSession.startCasting(device: device, media: request)
-                if started {
-                    if let fetchedPayload {
-                        castVideoPayload = castVideoPayload.map { fetchedPayload.preservingDeclaredQualities(from: $0) } ?? fetchedPayload
-                        castSelectedVideoQuality = resolvedVideoQuality
-                        castSelectedAudioQuality = resolvedAudioQuality
-                    }
-                    viewModel.pause()
-                    feedback.show(String(localized: "已投屏到 \(device.name)"))
-                } else if case .error(let message) = castSession.phase {
-                    feedback.show(message)
+            let started = await castSession.startHandoff(to: target, media: request)
+            guard !Task.isCancelled else { return }
+            if started {
+                if let fetchedPayload {
+                    castVideoPayload = castVideoPayload.map { fetchedPayload.preservingDeclaredQualities(from: $0) } ?? fetchedPayload
+                    castSelectedVideoQuality = resolvedVideoQuality
+                    castSelectedAudioQuality = resolvedAudioQuality
                 }
-            } catch {
-                if !error.isCancellation {
-                    feedback.show(error.localizedDescription)
-                }
+                viewModel.pause()
+                feedback.show(String(localized: "已投屏到 \(device.name)"))
+            } else if castSession.isCasting(mediaID: mediaID),
+                      castSession.activeDevice?.id == device.id,
+                      case .error(let message) = castSession.phase {
+                feedback.show(message)
+            }
+        } catch {
+            if !Task.isCancelled, !error.isCancellation {
+                feedback.show(error.localizedDescription)
             }
         }
     }
@@ -454,12 +458,6 @@ struct InlineVideoPlayer: View {
 
     private func exitCasting() {
         guard let castSession else { return }
-        Task {
-            let resumeTime = await castSession.stopCasting()
-            if resumeTime > 0 {
-                await viewModel.seek(to: resumeTime)
-            }
-            viewModel.play()
-        }
+        Task { await viewModel.resumeAfterCasting(in: castSession) }
     }
 }

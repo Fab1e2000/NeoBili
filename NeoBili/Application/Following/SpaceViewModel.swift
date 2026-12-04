@@ -36,8 +36,10 @@ final class SpaceViewModel {
 
     private var videosRequestID = UUID()
     private var page = 1
+    @ObservationIgnored private var videoIDs = Set<String>()
+    @ObservationIgnored private var receivedVideoCount = 0
     /// 手动刷新取回但还没换进列表的第一页，由界面在淡出结束后提交。
-    private var stagedVideos: (videos: [SpaceVideo], hasMore: Bool)?
+    private var stagedVideos: (videos: [SpaceVideo], ids: Set<String>, receivedCount: Int, hasMore: Bool)?
     private var hasMoreVideos = true
 
     init(mid: Int, services: ApplicationServices = .live, filtering: VideoFilterDependencies = .live,
@@ -124,47 +126,36 @@ final class SpaceViewModel {
     }
 
     func reloadVideos() async {
-        guard !isLoadingVideos else { return }
-        let request = UUID()
-        videosRequestID = request
-        isLoadingMoreVideos = false
-        isLoadingVideos = true
-        videosError = nil
-        defer { if videosRequestID == request { isLoadingVideos = false } }
-
-        do {
-            let result = try await services.community.spaceVideos(mid: mid, page: 1)
-            guard videosRequestID == request, !Task.isCancelled else { return }
-            videosGeneration += 1
-            videos = Self.removingDuplicates(result.videos)
-            page = 1
-            hasMoreVideos = result.hasMore(after: videos.count)
-        } catch {
-            guard videosRequestID == request, !Task.isCancelled, !error.isCancellation else { return }
-            // 刷新失败保留已可读的投稿和分页游标；首屏失败仍展示错误页。
-            if videos.isEmpty { hasMoreVideos = false }
-            videosError = error.loadFailureDescription
-        }
+        _ = await loadFirstVideosPage(staged: false)
     }
 
     /// 取回第一页投稿但不改动当前列表；成功后由 `commitVideosRefresh()` 换入。
     func stageVideosRefresh() async -> Bool {
-        guard !isLoadingVideos else { return false }
+        await loadFirstVideosPage(staged: true)
+    }
+
+    private func loadFirstVideosPage(staged: Bool) async -> Bool {
+        guard !isLoadingVideos, stagedVideos == nil, !Task.isCancelled else { return false }
         let request = UUID()
         videosRequestID = request
         isLoadingMoreVideos = false
         isLoadingVideos = true
         videosError = nil
-        stagedVideos = nil
         defer { if videosRequestID == request { isLoadingVideos = false } }
         do {
             let result = try await services.community.spaceVideos(mid: mid, page: 1)
             guard videosRequestID == request, !Task.isCancelled else { return false }
-            let list = Self.removingDuplicates(result.videos)
-            stagedVideos = (list, result.hasMore(after: list.count))
+            let incoming = result.videos
+            var seen = Set<String>()
+            let list = Self.removingDuplicates(incoming, seen: &seen)
+            let hasMore = Self.hasMoreVideos(after: result, number: 1, receivedCount: incoming.count)
+            stagedVideos = (list, seen, incoming.count, hasMore)
+            if !staged { commitVideosRefresh() }
             return true
         } catch {
             guard videosRequestID == request, !Task.isCancelled, !error.isCancellation else { return false }
+            // 刷新失败时保留现有分页游标。首屏加载失败时只允许重试第一页。
+            if !staged, videos.isEmpty { hasMoreVideos = false }
             videosError = error.loadFailureDescription
             return false
         }
@@ -173,10 +164,12 @@ final class SpaceViewModel {
     func commitVideosRefresh() {
         guard let staged = stagedVideos else { return }
         stagedVideos = nil
-        videosGeneration += 1
-        videos = staged.videos
+        videoIDs = staged.ids
+        receivedVideoCount = staged.receivedCount
         page = 1
         hasMoreVideos = staged.hasMore
+        videos = staged.videos
+        videosGeneration += 1
     }
 
     func discardVideosRefresh() { stagedVideos = nil }
@@ -185,35 +178,58 @@ final class SpaceViewModel {
         current video: SpaceVideo,
         hidingKnownPortraitVideos hidesPortraitVideos: Bool = false
     ) async {
-        let visibleVideos = videos.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: filtering)
         guard hasMoreVideos, !isLoadingVideos, !isLoadingMoreVideos,
-              let index = visibleVideos.firstIndex(of: video),
-              index >= visibleVideos.count - 5
+              videos.containsInVisibleVideoSuffix(5, hidingPortrait: hidesPortraitVideos, filtering: filtering,
+                                                   where: { $0 == video })
         else { return }
 
         await loadReplacementPage()
     }
 
     func loadReplacementPage() async {
-        guard hasMoreVideos, !isLoadingVideos, !isLoadingMoreVideos else { return }
+        // 刷新已取回、尚未提交时，屏幕仍引用旧投稿，不能再按旧游标发请求。
+        guard stagedVideos == nil, hasMoreVideos, !isLoadingVideos, !isLoadingMoreVideos, !Task.isCancelled else { return }
         let request = videosRequestID
         isLoadingMoreVideos = true
         defer { if videosRequestID == request { isLoadingMoreVideos = false } }
 
         do {
-            let result = try await services.community.spaceVideos(mid: mid, page: page + 1)
-            guard videosRequestID == request, !Task.isCancelled else { return }
-            page += 1
-            let existing = Set(videos.map(\.bvid))
-            videos.append(contentsOf: Self.removingDuplicates(result.videos).filter { !existing.contains($0.bvid) })
-            hasMoreVideos = result.hasMore(after: videos.count) && !result.videos.isEmpty
+            while hasMoreVideos {
+                try Task.checkCancellation()
+                let nextPage = page + 1
+                let result = try await services.community.spaceVideos(mid: mid, page: nextPage)
+                guard videosRequestID == request, !Task.isCancelled else { return }
+                if let reportedPage = result.page?.pn, reportedPage > 0, reportedPage != nextPage {
+                    hasMoreVideos = false
+                    return
+                }
+                let incoming = result.videos
+                page = nextPage
+                receivedVideoCount += incoming.count
+                hasMoreVideos = !incoming.isEmpty
+                    && Self.hasMoreVideos(after: result, number: nextPage, receivedCount: receivedVideoCount)
+
+                // 没有新卡片时，现有尾行不会重新触发分页。
+                let additions = Self.removingDuplicates(incoming, seen: &videoIDs)
+                if !additions.isEmpty {
+                    videos.append(contentsOf: additions)
+                    return
+                }
+            }
         } catch {
             // 翻页失败静默收手，再滚一次会重试。
         }
     }
 
-    private static func removingDuplicates(_ videos: [SpaceVideo]) -> [SpaceVideo] {
-        var seen = Set<String>()
-        return videos.filter { !$0.bvid.isEmpty && seen.insert($0.bvid).inserted }
+    private static func hasMoreVideos(after response: SpaceVideoPage, number: Int, receivedCount: Int) -> Bool {
+        guard let pageSize = response.page?.ps, pageSize > 0 else {
+            return response.hasMore(after: receivedCount)
+        }
+        let (scannedCount, overflow) = number.multipliedReportingOverflow(by: pageSize)
+        return !overflow && response.hasMore(after: scannedCount)
+    }
+
+    private static func removingDuplicates(_ videos: [SpaceVideo], seen: inout Set<String>) -> [SpaceVideo] {
+        videos.filter { !$0.bvid.isEmpty && seen.insert($0.bvid).inserted }
     }
 }

@@ -71,8 +71,8 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         CFBundleDisplayName: NeoBili
-        CFBundleShortVersionString: "1.3.6"
-        CFBundleVersion: "24"
+        CFBundleShortVersionString: "1.3.7"
+        CFBundleVersion: "25"
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -89,7 +89,7 @@ targets:
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES
         SWIFT_EMIT_LOC_STRINGS: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: NeoBiliIcon
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "NeoBiliIcon-rose NeoBiliIcon-ruby NeoBiliIcon-coral NeoBiliIcon-orange NeoBiliIcon-amber NeoBiliIcon-olive NeoBiliIcon-lime NeoBiliIcon-leaf NeoBiliIcon-forest NeoBiliIcon-jade NeoBiliIcon-teal NeoBiliIcon-cyan NeoBiliIcon-sky NeoBiliIcon-blue NeoBiliIcon-cobalt NeoBiliIcon-indigo NeoBiliIcon-violet NeoBiliIcon-lavender NeoBiliIcon-orchid NeoBiliIcon-berry NeoBiliIcon-cocoa NeoBiliIcon-slate NeoBiliIcon-graphite"
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "NeoBiliIcon-ruby NeoBiliIcon-orange NeoBiliIcon-amber NeoBiliIcon-jade NeoBiliIcon-blue NeoBiliIcon-violet NeoBiliIcon-graphite"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1"
         ENABLE_PREVIEWS: YES
@@ -206,29 +206,7 @@ schemes:
       testPlans:
         - path: Config/Regression.xctestplan
           defaultPlan: true
-        - path: Config/OfflinePlayback.xctestplan
     profile:
       config: Release
     archive:
       config: Release
-
-  NeoBili-Network:
-    build:
-      targets:
-        NeoBili: all
-    run:
-      config: Debug
-    test:
-      config: Debug
-      testPlans:
-        - path: Config/Network.xctestplan
-          defaultPlan: true
-  NeoBili-Device:
-    build:
-      targets:
-        NeoBili: all
-    test:
-      config: Debug
-      testPlans:
-        - path: Config/Device.xctestplan
-          defaultPlan: true

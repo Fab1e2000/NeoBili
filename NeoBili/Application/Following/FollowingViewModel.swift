@@ -45,6 +45,8 @@ final class FollowingViewModel {
     private let readStore: FollowingReadStore
     private let accountSessionID: UUID
     private let likeStore: VideoLikeStore
+    @ObservationIgnored private var upsRequestSequence = 0
+    @ObservationIgnored private var appliedUpsRequestSequence = 0
 
     init(services: ApplicationServices = .live, readStore: FollowingReadStore = .shared, liveDirectory: FollowedLiveDirectory? = nil,
          likeStore: VideoLikeStore = .shared) {
@@ -161,6 +163,7 @@ final class FollowingViewModel {
 
     /// 账号变化后不能继续展示上一个账号的头像或缓存动态。
     func resetForAccountChange() {
+        appliedUpsRequestSequence = upsRequestSequence
         feed = DynamicFeedModel(source: .following, likeStore: likeStore, services: services)
         ups = []
         liveDirectory.reset()
@@ -176,8 +179,14 @@ final class FollowingViewModel {
     /// 头像行失败不该让整页变成错误页，所以这里把错误吞掉：
     /// 动态流本身还能正常显示。
     private func loadUps() async {
+        guard likeStore.sessionID == accountSessionID, !Task.isCancelled else { return }
+        upsRequestSequence += 1
+        let requestSequence = upsRequestSequence
+        // 只丢弃落后于已发布快照的响应，新请求失败时首屏结果仍可显示。
         guard let list = try? await services.community.followedUps(),
+              requestSequence > appliedUpsRequestSequence,
               likeStore.sessionID == accountSessionID, !Task.isCancelled else { return }
+        appliedUpsRequestSequence = requestSequence
         replaceUps(list)
     }
 

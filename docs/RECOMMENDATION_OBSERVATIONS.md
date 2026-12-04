@@ -184,7 +184,7 @@ NeoBili 早期 App 请求使用 Android 身份；当前 Debug 与 Release 共用
 
 ## 短信登录与设备管理
 
-官方样本包含短信直接成功分支，以及 `status=5` 后进入安全验证的分支。当前生产登录入口仅提供短信验证码；原扫码和密码协议代码仍在仓库内，但不作为生产登录入口。界面回归截图：[浅色竖屏](images/sms-login-light.png)、[深色横屏大字号](images/sms-login-accessibility-dark.png)，使用隔离测试数据。
+官方样本包含短信直接成功分支，以及 `status=5` 后进入安全验证的分支。NeoBili 使用短信验证码登录，界面回归截图使用隔离测试数据。[浅色竖屏](images/sms-login-light.png) · [深色横屏大字号](images/sms-login-accessibility-dark.png)
 
 | 环节 | 已观察的请求与返回 |
 | --- | --- |

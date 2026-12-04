@@ -84,8 +84,8 @@ public struct CastMediaRequest: Hashable, Sendable {
         self.title = title
         self.subtitle = subtitle
         self.kind = kind
-        self.startPosition = max(0, startPosition)
-        self.duration = max(0, duration)
+        self.startPosition = startPosition.isFinite ? max(0, startPosition) : 0
+        self.duration = duration.isFinite ? max(0, duration) : 0
         self.source = source
     }
 
@@ -113,12 +113,12 @@ public enum CastTransportState: String, Hashable, Sendable {
 }
 
 public struct CastPlaybackPosition: Hashable, Sendable {
-    public let position: TimeInterval
+    public let position: TimeInterval?
     public let duration: TimeInterval
 
-    public init(position: TimeInterval, duration: TimeInterval) {
-        self.position = max(0, position)
-        self.duration = max(0, duration)
+    public init(position: TimeInterval?, duration: TimeInterval) {
+        self.position = position.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        self.duration = duration.isFinite ? max(0, duration) : 0
     }
 }
 

@@ -21,7 +21,7 @@ struct ViewerImage: Identifiable, Hashable, Sendable {
         return parts.url
     }
 
-    private static func canResize(_ url: URL) -> Bool {
+    static func canResize(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
         return (host == "hdslb.com" || host.hasSuffix(".hdslb.com"))
             && url.path.hasPrefix("/bfs/") && url.query == nil && url.fragment == nil
@@ -355,7 +355,7 @@ struct ImageViewerPage: View {
                             .font(.app(.caption))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
+                            .glassEffect(.regular, in: Capsule())
                     }
                     Button {
                         Task { await model.loadOriginal(index) }
@@ -364,26 +364,17 @@ struct ImageViewerPage: View {
                             if model.originalLoading.contains(index) {
                                 ProgressView()
                                     .controlSize(.mini)
-                                    .tint(.white)
                             }
                             Text(model.originalLoading.contains(index) ? "正在加载原图" : (model.originalFailures.contains(index) ? "重试" : "查看原图"))
                                 .font(.app(.footnote))
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 6)
-                                .strokeBorder(.white.opacity(0.4), lineWidth: 0.5)
-                        }
                         .frame(minHeight: 44)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glass)
                     .disabled(model.originalLoading.contains(index))
                     .accessibilityIdentifier("imageViewer.original.\(index)")
                 }
-                .foregroundStyle(.white)
+                .tint(.primary)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
             }

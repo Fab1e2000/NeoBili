@@ -1,4 +1,4 @@
-#if PERFORMANCE_DEMO
+#if PERFORMANCE_DEMO || NEOBILI_VIDEO_PAGE_PROBE
 import UIKit
 
 /// Opt-in repeatable scrolling workload. Callback timing measures main-thread
@@ -50,11 +50,15 @@ final class FeedScrollProbe: NSObject {
         oldIdleTimer = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true
         samples.reserveCapacity(5_000)
-        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link = Self.makeDisplayLink(target: self, selector: #selector(tick(_:)))
+    }
+
+    static func makeDisplayLink(target: AnyObject, selector: Selector) -> CADisplayLink {
+        let link = CADisplayLink(target: target, selector: selector)
         // Request the device's full rate only in this diagnostic workload.
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
-        self.link = link
+        return link
     }
 
     @objc private func tick(_ link: CADisplayLink) {

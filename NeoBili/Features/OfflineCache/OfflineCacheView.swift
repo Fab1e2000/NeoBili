@@ -5,8 +5,8 @@ struct OfflineCacheView: View {
     @Environment(NowPlayingStore.self) private var nowPlaying
     @Environment(\.applicationServices) private var services
     @Environment(\.appThemeColor) private var accent
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(CardAnimationSettings.masterKey) private var cardAnimations = CardAnimationSettings.defaultValue
     @Bindable var cache: OfflineCacheStore
     private let groupID: String?
     @State private var showsDownloads: Bool
@@ -27,7 +27,8 @@ struct OfflineCacheView: View {
     }
     private var title: String { completed.first.map { groupID == nil ? "离线缓存" : $0.video.groupTitle } ?? "离线缓存" }
     private var selectedEntries: [OfflineCacheEntry] { completed.filter { selected.contains($0.id) } }
-    private var animatesRemoval: Bool { cardAnimations && !reduceMotion }
+    private var showsDeletionBar: Bool { isEditing && !showsDownloads }
+    private var animatesRemoval: Bool { !reduceMotion }
 
     private func grouped(_ entries: [OfflineCacheEntry]) -> [(id: String, entries: [OfflineCacheEntry])] {
         Dictionary(grouping: entries, by: { $0.video.groupID })
@@ -45,6 +46,7 @@ struct OfflineCacheView: View {
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
+        .scrollEdgeEffectHidden(!showsDeletionBar, for: .bottom)
         .background(OfflineCacheStyle.background)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(groupID == nil ? .large : .inline)
@@ -56,8 +58,8 @@ struct OfflineCacheView: View {
                 }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isEditing && !showsDownloads { deletionBar }
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            if showsDeletionBar { deletionBar }
         }
         .onChange(of: showsDownloads) { _, _ in isEditing = false; selected = [] }
         .confirmationDialog("删除缓存？", isPresented: $confirmsDeletion, titleVisibility: .visible) {
@@ -200,15 +202,31 @@ struct OfflineCacheView: View {
     }
 
     private var deletionBar: some View {
-        HStack {
-            Button(selected.count == completed.count ? "取消全选" : "全选") {
-                selected = selected.count == completed.count ? [] : Set(completed.map(\.id))
-            }
-            Spacer()
-            Button("删除 \(selectedEntries.count) 项", role: .destructive) { askToDelete(selectedEntries) }
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+        return GlassEffectContainer(spacing: 10) {
+            layout {
+                Button {
+                    selected = selected.count == completed.count ? [] : Set(completed.map(\.id))
+                } label: {
+                    Text(selected.count == completed.count ? "取消全选" : "全选")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.glass)
+
+                Button(role: .destructive) {
+                    askToDelete(selectedEntries)
+                } label: {
+                    Text("删除 \(selectedEntries.count) 项")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(.red)
                 .disabled(selectedEntries.isEmpty)
+            }
         }
-        .font(.app(.subheadline, weight: .medium)).padding(20).background(OfflineCacheStyle.card)
+        .font(.app(.subheadline, weight: .medium))
+        .padding(.horizontal, 20).padding(.vertical, 12)
     }
 
     private func toggleSelection(_ entries: [OfflineCacheEntry]) {

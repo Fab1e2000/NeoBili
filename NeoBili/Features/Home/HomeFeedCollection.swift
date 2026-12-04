@@ -123,7 +123,7 @@ struct HomeFeedCollection: UIViewRepresentable {
         var feedback: ActionFeedback?
         var namespace: Namespace.ID?
         var animationSource: VideoCardAnimationSource?
-        var animationOverrides = VideoCardAnimationOverrides()
+        var dynamicTypeSize: DynamicTypeSize = .large
         var services: ApplicationServices = .live
         var imagePipeline: BiliImagePipeline = .live
         var hidesPortraitVideos = false
@@ -135,7 +135,7 @@ struct HomeFeedCollection: UIViewRepresentable {
             var feedback: ObjectIdentifier?
             var namespace: Namespace.ID?
             var animationSource: VideoCardAnimationSource?
-            var animationOverrides: VideoCardAnimationOverrides
+            var dynamicTypeSize: DynamicTypeSize
             var hidesPortraitVideos: Bool
         }
 
@@ -145,7 +145,7 @@ struct HomeFeedCollection: UIViewRepresentable {
                       feedback: feedback.map(ObjectIdentifier.init),
                       namespace: namespace,
                       animationSource: animationSource,
-                      animationOverrides: animationOverrides,
+                      dynamicTypeSize: dynamicTypeSize,
                       hidesPortraitVideos: hidesPortraitVideos)
         }
     }
@@ -178,6 +178,7 @@ struct HomeFeedCollection: UIViewRepresentable {
         // Retain the value-semantic input so unrelated page updates can skip
         // flattening, deduplication, dictionary construction and snapshot reads.
         private var appliedRows: [HomeFeedRow]?
+        private var inputIsPacked = false
         #if NEOBILI_REGRESSION
         private(set) var rowPreparationCount = 0
         #endif
@@ -192,11 +193,14 @@ struct HomeFeedCollection: UIViewRepresentable {
         /// 推荐页的入场时钟。格子不直接观察它（见 `TimedFeedEntrance`），由这里监听后
         /// 把起点推给格子。
         private weak var clock: VideoEntranceClock?
-        /// 每一行配置时拿到的入场起点，用来判断哪些行需要重新配置。
-        private var configuredStarts: [String: [TimeInterval?]] = [:]
+        private final class ConfiguredEntrance {
+            let id: String
+            let start: TimeInterval?
+            init(id: String, start: TimeInterval?) { self.id = id; self.start = start }
+        }
+        private let configuredEntrances = NSMapTable<UICollectionViewCell, ConfiguredEntrance>.weakToStrongObjects()
         private let imagePrefetcher = HomeFeedImagePrefetcher()
         /// App 的文字档位，决定标题预排版用的字号。
-        private var dynamicTypeSize: DynamicTypeSize = .large
         var removalAnimationDuration: Double?
         /// 滚动回调里的曝光与内联预览采样按固定间隔合并；滚动停止时再补一次最终位置。
         private var lastObservationSample: CFTimeInterval = 0
@@ -237,16 +241,16 @@ struct HomeFeedCollection: UIViewRepresentable {
             ]
         }
 
-        func layoutSection(at index: Int, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
+        func layoutSection(at index: Int, environment layoutEnvironment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
             let sectionID = dataSource?.sectionIdentifier(for: index)
             let isMarker = sectionID == .marker
             let isLarge = sectionID.map(largeSections.contains) ?? false
-            let width = environment.container.effectiveContentSize.width
+            let width = layoutEnvironment.container.effectiveContentSize.width
             // 卡片行高度固定（4:3 封面加文字区），不必逐个测量。分隔条的高度也由布局直接给定
             // （见 `HomeCardLayout.lastSeenHeight`）：让格子自己量高度，会在它进出屏幕和安全区时
             // 重新测量，布局反复失效，最终被 UIKit 断言终止。
             let height: NSCollectionLayoutDimension = isMarker
-                ? .absolute(HomeCardLayout.lastSeenHeight(for: width, dynamicTypeSize: dynamicTypeSize))
+                ? .absolute(HomeCardLayout.lastSeenHeight(for: width, dynamicTypeSize: environment.dynamicTypeSize))
                 : .absolute(isLarge ? HomeCardLayout.largeCardHeight(for: width) : HomeCardLayout.cardHeight(for: width))
             let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: height)
             let group: NSCollectionLayoutGroup
@@ -272,58 +276,76 @@ struct HomeFeedCollection: UIViewRepresentable {
                 feedback: values[ActionFeedback.self],
                 namespace: values.videoTransitionNamespace,
                 animationSource: values.videoCardAnimationSource,
-                animationOverrides: values.videoCardAnimationOverrides,
+                dynamicTypeSize: values.dynamicTypeSize,
                 services: values.applicationServices,
                 imagePipeline: values.imagePipeline,
                 hidesPortraitVideos: hidesPortraitVideos
             )
             if updated.signature != environment.signature { needsReconfigureAll = true }
+            let sizeChanged = updated.dynamicTypeSize != environment.dynamicTypeSize
             environment = updated
-            if dynamicTypeSize != values.dynamicTypeSize, hasMarker {
+            if sizeChanged, hasMarker {
                 // 分隔条的高度随字号变化，字号变了要让布局重新取高度。
                 collectionView?.collectionViewLayout.invalidateLayout()
             }
-            dynamicTypeSize = values.dynamicTypeSize
             let clock = values.videoEntranceClocks.first?.clock
             if clock !== self.clock {
                 self.clock = clock
                 // 换了时钟（首次出现）先对齐一次，之后跟着时钟的变化走。
-                Task { @MainActor [weak self] in self?.entranceChanged() }
+                Task { @MainActor [weak self, weak clock] in self?.observeEntrance(of: clock) }
             }
         }
 
         func apply(_ rows: [HomeFeedRow]) {
             guard let dataSource else { return }
             guard appliedRows != rows || needsReconfigureAll else { return }
-            appliedRows = rows
+            defer { appliedRows = rows }
             #if NEOBILI_REGRESSION
             rowPreparationCount += 1
             #endif
-            let items = HomeFeedRow.collectionItems(rows)
-            var seen = Set<String>()
+            if !needsReconfigureAll, inputIsPacked, let previous = appliedRows,
+               let additions = appendedItems(from: previous, to: rows) {
+                appendPage(additions, to: dataSource)
+                return
+            }
             var byID: [String: HomeFeedItem] = [:]
+            var packing = HomeFeedRow.Packing()
+            var duplicate = false
+            var changed: [String] = []
+            let titleLimit = titlePrefetchLimit
+            var newTitles: [HomeFeedItem] = []
+            func insert(_ item: HomeFeedItem) {
+                let id = item.id
+                guard byID[id] == nil else { duplicate = true; return }
+                byID[id] = item
+                packing.append(item)
+                if let old = itemsByID[id] {
+                    guard !Self.sameContent(old, item) else { return }
+                    changed.append(id)
+                }
+                if newTitles.count < titleLimit { newTitles.append(item) }
+            }
+            for row in rows {
+                switch row {
+                case .lastSeen: insert(.lastSeen)
+                case .videos(let videos): for video in videos { insert(.video(video)) }
+                }
+            }
             var latest: [String] = []
             var earlier: [String] = []
             var marker = false
-            var orderedItems: [HomeFeedItem] = []
-            for row in items where seen.insert(row.id).inserted {
-                orderedItems.append(row)
-                byID[row.id] = row
-            }
             // Deduplication can leave another half row. Use the packed order for
             // the snapshot, refresh boundary, removal comparison and pagination.
-            let packedRows = HomeFeedRow.group(orderedItems)
-            for row in HomeFeedRow.collectionItems(packedRows) {
+            let packedRows = packing.rows
+            inputIsPacked = !duplicate && rows == packedRows
+            let packedItems = HomeFeedRow.collectionItems(packedRows)
+            for row in packedItems {
                 switch row {
                 case .lastSeen: marker = true
                 case .video: if marker { earlier.append(row.id) } else { latest.append(row.id) }
                 }
             }
 
-            let changed = byID.compactMap { id, row -> String? in
-                guard let old = itemsByID[id] else { return nil }
-                return Self.sameContent(old, row) ? nil : id
-            }
             let structureChanged = dataSource.snapshot().sectionIdentifiers.isEmpty || latest != latestIDs || earlier != earlierIDs || marker != hasMarker
             // 只是移除了几张卡（其余卡片、分隔条都还在，先后顺序不变）时，才用补位动画；
             // 翻页、刷新、设置变化仍然直接套用，不引入额外的动画。
@@ -338,12 +360,9 @@ struct HomeFeedCollection: UIViewRepresentable {
             cancelImagePrefetches()
 
             // 只有原本就在列表里的行需要重配；新插入的行出现时自然会配置。
-            let existing = Set(itemsByID.keys)
-            // 按显示顺序后台预排标题，优先准备即将可见的卡片。
-            let changedIDs = Set(changed)
-            prepareTitles(for: items.filter { !existing.contains($0.id) || changedIDs.contains($0.id) })
+            let existing = needsReconfigureAll ? Set(itemsByID.keys) : []
+            if !newTitles.isEmpty { prepareTitles(for: newTitles) }
             itemsByID = byID
-            configuredStarts = configuredStarts.filter { byID[$0.key] != nil }
             latestIDs = latest
             earlierIDs = earlier
             hasMarker = marker
@@ -351,34 +370,7 @@ struct HomeFeedCollection: UIViewRepresentable {
 
             var snapshot = NSDiffableDataSourceSnapshot<Section, String>()
             var updatedLargeSections: Set<Section> = []
-            var normalIDs: [String] = []
-            func appendNormalSection() {
-                guard let first = normalIDs.first else { return }
-                let section = Section.cards(first)
-                snapshot.appendSections([section])
-                snapshot.appendItems(normalIDs, toSection: section)
-                normalIDs.removeAll(keepingCapacity: true)
-            }
-            for row in packedRows {
-                switch row {
-                case .lastSeen:
-                    appendNormalSection()
-                    snapshot.appendSections([.marker])
-                    snapshot.appendItems([HomeFeedItem.lastSeen.id], toSection: .marker)
-                case .videos(let videos):
-                    let ids = videos.map { HomeFeedItem.video($0).id }
-                    if videos[0].isLargeRecommendationCard {
-                        appendNormalSection()
-                        let section = Section.cards(ids[0])
-                        updatedLargeSections.insert(section)
-                        snapshot.appendSections([section])
-                        snapshot.appendItems(ids, toSection: section)
-                    } else {
-                        normalIDs.append(contentsOf: ids)
-                    }
-                }
-            }
-            appendNormalSection()
+            appendSections(for: packedItems, to: &snapshot, large: &updatedLargeSections)
             let layoutKindsChanged = largeSections != updatedLargeSections
             largeSections = updatedLargeSections
             if needsReconfigureAll {
@@ -403,6 +395,73 @@ struct HomeFeedCollection: UIViewRepresentable {
             }
         }
 
+        /// The last incomplete pair may change when its partner arrives. Compare
+        /// from the last finished pair, falling back if any retained card moves
+        /// or changes content. Cached finished rows share their video arrays.
+        private func appendedItems(from previous: [HomeFeedRow], to rows: [HomeFeedRow]) -> [HomeFeedItem]? {
+            guard !previous.isEmpty, rows.count >= previous.count else { return nil }
+            let boundary = previous.lastIndex {
+                if case .videos(let videos) = $0 { return videos.count == 2 }
+                return false
+            }.map { $0 + 1 } ?? 0
+            guard rows.prefix(boundary).elementsEqual(previous.prefix(boundary)) else { return nil }
+            let oldTail = HomeFeedRow.collectionItems(previous[boundary...])
+            let tail = HomeFeedRow.collectionItems(rows[boundary...])
+            guard tail.count > oldTail.count, tail.starts(with: oldTail, by: Self.sameContent),
+                  rows[boundary...].elementsEqual(HomeFeedRow.group(tail)) else { return nil }
+            let additions = Array(tail.dropFirst(oldTail.count))
+            var seen: Set<String> = []
+            for item in additions {
+                guard case .video = item, itemsByID[item.id] == nil, seen.insert(item.id).inserted else { return nil }
+            }
+            return additions
+        }
+
+        private func appendPage(_ items: [HomeFeedItem], to source: UICollectionViewDiffableDataSource<Section, String>) {
+            var snapshot = source.snapshot()
+            appendSections(for: items, to: &snapshot, large: &largeSections)
+            prepareTitles(for: items.prefix(titlePrefetchLimit))
+            for item in items {
+                itemsByID[item.id] = item
+                if hasMarker { earlierIDs.append(item.id) } else { latestIDs.append(item.id) }
+            }
+            paginationTriggerIDs = Set((latestIDs.suffix(6) + earlierIDs.suffix(6)).suffix(6))
+            // All previous index paths still identify the same images and cells.
+            source.apply(snapshot, animatingDifferences: false)
+        }
+
+        private func appendSections(for items: [HomeFeedItem], to snapshot: inout NSDiffableDataSourceSnapshot<Section, String>,
+                                    large: inout Set<Section>) {
+            var last = snapshot.sectionIdentifiers.last
+            var normalIDs: [String] = []
+            func flushNormal() {
+                guard let first = normalIDs.first else { return }
+                if let last, last != .marker, !large.contains(last) {
+                    snapshot.appendItems(normalIDs, toSection: last)
+                } else {
+                    let section = Section.cards(first)
+                    snapshot.appendSections([section])
+                    snapshot.appendItems(normalIDs, toSection: section)
+                    last = section
+                }
+                normalIDs.removeAll(keepingCapacity: true)
+            }
+            for item in items {
+                let section: Section
+                switch item {
+                case .lastSeen: section = .marker
+                case .video(let video) where video.isLargeRecommendationCard: section = .cards(item.id)
+                case .video: normalIDs.append(item.id); continue
+                }
+                flushNormal()
+                if section != .marker { large.insert(section) }
+                snapshot.appendSections([section])
+                snapshot.appendItems([item.id], toSection: section)
+                last = section
+            }
+            flushNormal()
+        }
+
         private static func sameContent(_ lhs: HomeFeedItem, _ rhs: HomeFeedItem) -> Bool {
             switch (lhs, rhs) {
             case (.video(let a), .video(let b)): a == b
@@ -414,13 +473,13 @@ struct HomeFeedCollection: UIViewRepresentable {
         private func configure(_ cell: UICollectionViewCell, id: String) {
             let environment = environment
             guard let row = itemsByID[id], let viewModel else { return }
-            let starts = entranceStarts(for: row)
-            configuredStarts[id] = starts
+            let start = entranceStart(for: row)
+            configuredEntrances.setObject(ConfiguredEntrance(id: id, start: start), forKey: cell)
             let content = HomeFeedCellView(
                     item: row,
                     viewModel: viewModel,
                     state: state,
-                    entranceStart: starts.first ?? nil,
+                    entranceStart: start,
                     onOpenLastSeen: { [weak self] in self?.onOpenLastSeen() }, preview: preview
                 )
                 .environment(environment.nowPlaying)
@@ -428,11 +487,11 @@ struct HomeFeedCollection: UIViewRepresentable {
                 .environment(environment.feedback)
                 .environment(\.videoTransitionNamespace, environment.namespace)
                 .environment(\.videoCardAnimationSource, environment.animationSource)
-                .environment(\.videoCardAnimationOverrides, environment.animationOverrides)
                 .environment(\.hidesPortraitVideos, environment.hidesPortraitVideos)
                 .environment(\.imagePipeline, environment.imagePipeline)
                 .environment(\.applicationServices, environment.services)
                 .appTextSize()
+                .dynamicTypeSize(environment.dynamicTypeSize)
             if let cell = cell as? PersistentFeedHostingCell {
                 cell.setContent(AnyView(content))
             } else {
@@ -446,46 +505,49 @@ struct HomeFeedCollection: UIViewRepresentable {
 
         // MARK: 入场起点
 
-        /// 一行里每张卡的入场起点；分隔条跟随整批最早的起点。
-        private func entranceStarts(for row: HomeFeedItem) -> [TimeInterval?] {
-            guard let clock else {
-                return [nil]
-            }
-            switch row {
-            case .video(let video): return [clock.starts[video.bvid]]
-            case .lastSeen: return [clock.starts.values.min()]
+        private func entranceStart(for item: HomeFeedItem) -> TimeInterval? {
+            switch item {
+            case .video(let video): clock?.starts[video.bvid]
+            case .lastSeen: clock?.starts.values.min()
             }
         }
 
-        /// 时钟每次变化（刷新重置、整批放行、翻页加入新卡）后，只重新配置起点变了的行。
-        /// 这一步在 SwiftUI 的更新之外、由 UIKit 执行，已显示和提前准备的格子都会拿到新值。
-        private func entranceChanged() {
-            guard let clock, let dataSource else { return }
-            withObservationTracking {
-                _ = clock.starts
-            } onChange: { [weak self] in
-                Task { @MainActor [weak self] in self?.entranceChanged() }
-            }
-            var snapshot = dataSource.snapshot()
-            let stale = snapshot.itemIdentifiers.filter { id in
-                guard let configured = configuredStarts[id], let row = itemsByID[id] else { return false }
-                return configured != entranceStarts(for: row)
-            }
-            guard !stale.isEmpty else { return }
-            snapshot.reconfigureItems(stale)
-            dataSource.apply(snapshot, animatingDifferences: false)
+        private func updateEntrance(of cell: UICollectionViewCell, at path: IndexPath) {
+            guard let id = dataSource?.itemIdentifier(for: path), let item = itemsByID[id] else { return }
+            let configured = configuredEntrances.object(forKey: cell)
+            if configured?.id != id || configured?.start != entranceStart(for: item) { configure(cell, id: id) }
         }
 
-        /// 在后台排好这些行的标题；宽度要和卡片显示时一致才能命中。
-        private func prepareTitles(for rows: [HomeFeedItem]) {
+        /// UIKit may prepare an offscreen cell. It receives the current start in
+        /// willDisplay; only cells already onscreen need a clock notification.
+        private func observeEntrance(of clock: VideoEntranceClock?) {
+            guard self.clock === clock else { return }
+            if let clock {
+                withObservationTracking {
+                    _ = clock.starts
+                } onChange: { [weak self, weak clock] in
+                    Task { @MainActor in self?.observeEntrance(of: clock) }
+                }
+            }
             guard let collectionView else { return }
-            let fontSize = PreparedTitle.fontSize(for: dynamicTypeSize)
+            for cell in collectionView.visibleCells {
+                if let path = collectionView.indexPath(for: cell) { updateEntrance(of: cell, at: path) }
+            }
+        }
+
+        /// 新批次先预排一屏，后续标题跟随 UIKit 的滚动预取。
+        private var titlePrefetchLimit: Int {
+            guard let bounds = collectionView?.bounds, bounds.width > 0, bounds.height > 0 else { return 0 }
+            return 2 * Int(ceil(bounds.height / HomeCardLayout.cardHeight(for: bounds.width)))
+        }
+
+        private func prepareTitles(for rows: some Sequence<HomeFeedItem>) {
+            guard let collectionView else { return }
+            let fontSize = PreparedTitle.fontSize(for: environment.dynamicTypeSize)
             let scale = collectionView.traitCollection.displayScale
+            let width = HomeCardLayout.titleWidth(for: collectionView.bounds.width)
             for row in rows {
-                guard case .video(let video) = row else { continue }
-                let width = video.isLargeRecommendationCard
-                    ? max(0, collectionView.bounds.width - HomeCardLayout.horizontalInset * 2 - HomeCardLayout.detailsHorizontalPadding * 2)
-                    : HomeCardLayout.titleWidth(for: collectionView.bounds.width)
+                guard case .video(let video) = row, !video.isLargeRecommendationCard else { continue }
                 if let key = PreparedTitle.Key(title: video.title, width: width, fontSize: fontSize, scale: scale) {
                     PreparedTitle.prepare(key)
                 }
@@ -559,10 +621,7 @@ struct HomeFeedCollection: UIViewRepresentable {
             imagePrefetcher.willDisplay(cellID: ObjectIdentifier(cell), indexPath: indexPath)
             applyContentOpacity(to: cell)
             // 提前准备好的格子可能错过了重新配置：显示前核对一次入场起点。
-            if let id = dataSource?.itemIdentifier(for: indexPath), let row = itemsByID[id],
-               configuredStarts[id] != entranceStarts(for: row) {
-                configure(cell, id: id)
-            }
+            updateEntrance(of: cell, at: indexPath)
             // 显示到最后几行时翻页；是否真的需要加载仍由 ViewModel 按末尾可见视频判断。
             guard let dataSource, let viewModel,
                   let id = dataSource.itemIdentifier(for: indexPath),

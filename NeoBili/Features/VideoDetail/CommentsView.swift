@@ -3,15 +3,12 @@ import SwiftUI
 
 /// 评论列表本体（没有自己的 ScrollView）。
 ///
-/// 视频页把它放进 `CommentsView` 的滚动容器里；动态详情页要在同一个滚动区
-/// 里先放动态内容再接评论，所以需要这层不带容器的版本——两个 ScrollView
-/// 套在一起没法正常滚动。
+/// 动态详情页在同一个滚动区里先放动态内容，再接评论。
 struct CommentsList: View {
     let viewModel: CommentsViewModel
     private let actions: CommentRowActions
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(CardAnimationSettings.masterKey) private var cardAnimations = CardAnimationSettings.defaultValue
 
     init(viewModel: CommentsViewModel) {
         self.viewModel = viewModel
@@ -51,9 +48,8 @@ struct CommentsList: View {
                 loadError(message)
             }
         }
-        .environment(\.commentCardAnimations, cardAnimations)
         .commentMenuHost(viewModel: viewModel)
-        .removalFill(ids: rows.map(\.comment.id), enabled: cardAnimations && !reduceMotion)
+        .removalFill(ids: rows.map(\.comment.id), enabled: !reduceMotion)
         .commentThreadHost(viewModel: viewModel)
         .commentLinkHost()
         // 和视频页一样走非模态浮层，别用 alert 去和 fullScreenCover 抢 present。
@@ -81,25 +77,28 @@ struct CommentsView: View {
     @Environment(\.videoScrollContext) private var geometry
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(CardAnimationSettings.masterKey) private var cardAnimations = CardAnimationSettings.defaultValue
     var collapseConsume: ((CGFloat) -> CGFloat)? = nil
     var collapseEnd: (() -> Void)? = nil
     var canCollapse: ((CGFloat) -> Bool)? = nil
     var collapseCanContinue: (() -> Bool)? = nil
 
     var body: some View {
-        CommentCollectionView(
-            viewModel: viewModel,
-            rows: viewModel.rootRowModels,
-            rowsRevision: viewModel.rowsRevision,
-            scrollRevision: viewModel.scrollRevision,
-            initialOffset: initialOffset,
-            onOffsetChanged: onOffsetChanged,
-            collapseConsume: collapseConsume,
-            collapseEnd: collapseEnd,
-            canCollapse: canCollapse,
-            animatesRemoval: cardAnimations && !reduceMotion
-        )
+        GeometryReader { viewport in
+            CommentCollectionView(
+                viewModel: viewModel,
+                rows: viewModel.rootRowModels,
+                rowsRevision: viewModel.rowsRevision,
+                scrollRevision: viewModel.scrollRevision,
+                initialOffset: initialOffset,
+                onOffsetChanged: onOffsetChanged,
+                collapseConsume: collapseConsume,
+                collapseEnd: collapseEnd,
+                canCollapse: canCollapse,
+                animatesRemoval: !reduceMotion,
+                composerBottomInset: viewport.safeAreaInsets.bottom
+            )
+            .ignoresSafeArea(edges: .bottom)
+        }
         .commentMenuHost(viewModel: viewModel, nativeList: true)
         .overlay {
             if viewModel.comments.isEmpty, !viewModel.isWaitingForFirstComments {
@@ -111,7 +110,7 @@ struct CommentsView: View {
                 }
             }
         }
-        .task { await viewModel.loadInitial() }
+        .task(id: ObjectIdentifier(viewModel)) { await viewModel.loadInitial() }
         .commentThreadHost(viewModel: viewModel, showsLoadingSkeleton: true)
         .commentLinkHost()
         // 和视频页一样走非模态浮层，别用 alert 去和 fullScreenCover 抢 present。
@@ -120,7 +119,7 @@ struct CommentsView: View {
             feedback.show(message)
             viewModel.actionMessage = nil
         }
-        .commentComposer(viewModel: viewModel)
+        .commentComposer(viewModel: viewModel, usesNativeScrollEdge: true)
     }
 }
 
@@ -135,7 +134,7 @@ struct CommentListFooter: View {
             } else if viewModel.isLoadingMore {
                 LoadingTaskAnchor()
                     .frame(maxWidth: .infinity)
-                    .padding()
+                    .padding(CommentLayout.paginationFooterPadding)
             }
             if let message = viewModel.errorMessage, !viewModel.comments.isEmpty, !viewModel.didFailReload {
                 CommentListLoadFailure(viewModel: viewModel, message: message)

@@ -18,7 +18,6 @@ struct RootView: View {
     @State private var feedback = ActionFeedback()
     @State private var castSession = CastSessionModel(service: ApplicationServices.live.cast)
     @State private var appUpdate: AppUpdateStore
-    @State private var toolbarAccessory = RootToolbarAccessory()
     @State private var themeIcon = ThemeIconController(endpoint: .uiKit)
     @AppStorage(MainTabSettings.orderKey) private var tabOrder = MainTabSettings.stored(MainTabSettings.defaultOrder)
     @AppStorage(MainTabSettings.hiddenKey) private var hiddenTabs: String?
@@ -29,15 +28,11 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Namespace private var videoTransition
 
-    /// 设置页那根滑杆选的档位。写在根视图上，改完立刻全 App 生效。
-    @AppStorage(AppTextSize.storageKey) private var textSizeIndex = AppTextSize.defaultIndex
     /// 内容过滤同样在根视图转成环境值，所有列表即时响应设置变化。
     @AppStorage(PortraitVideoFilterSettings.storageKey) private var hidesPortraitVideos = PortraitVideoFilterSettings.defaultValue
 
     /// 主页面切换只为新内容淡入；速度由 AnimationSpeedSettings 固定。
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(CardAnimationSettings.masterKey) private var cardAnimationsEnabled = CardAnimationSettings.defaultValue
-    @AppStorage(CardAnimationSettings.pageEnterKey) private var pageEntranceEnabled = CardAnimationSettings.defaultValue
     /// 当前页面。点下去立刻就换，高亮跟着立刻走。
     @State private var displayedTab: MainTab = {
         let defaults = UserDefaults.standard
@@ -74,6 +69,7 @@ struct RootView: View {
             }
             Tab(MainTab.search.title, systemImage: MainTab.search.systemImage, value: MainTab.search, role: .search) {
                 RootSearchPage(search: search, isFocused: $isSearchFocused, onSubmit: submitSearch)
+                .scrollEdgeEffectHidden(true, for: .bottom)
                 .tint(.primary)
                 .background {
                     Color(uiColor: .systemBackground).ignoresSafeArea()
@@ -92,6 +88,12 @@ struct RootView: View {
         }
         .tint(AppTheme.selected(themeID).color)
         .tabBarMinimizeBehavior(miniPlayerEnabled && !nowPlaying.holdsTabBarMinimize ? .onScrollDown : .never)
+        #if PERFORMANCE_DEMO
+        .onChange(of: StallContext(selectedTab: displayedTab.rawValue, playerExpanded: nowPlaying.isExpanded,
+                                   playing: nowPlaying.isPlaying), initial: true) { _, context in
+            StallMonitor.shared.context = context
+        }
+        #endif
         .onChange(of: miniPlayerEnabled) { nowPlaying.applyMiniPlayerSetting() }
         .tabMiniPlayerHost(isActive: { !nowPlaying.isServiceSheetPresented }, transitionNamespace: videoTransition)
         // 提示浮层只包住 TabView，不要包住下面那个 fullScreenCover。
@@ -108,10 +110,6 @@ struct RootView: View {
         #if PERFORMANCE_DEMO
         .overlay(alignment: .topTrailing) { PerformanceDemoControl(store: nowPlaying) }
         #endif
-        // 底部内容直接延伸，不加系统渐变模糊。
-        .scrollEdgeEffectHidden(true, for: .bottom)
-        .appTheme()
-        .appFontStyle()
         .modifier(AppAuthorizationRecovery(account: account))
         .environment(nowPlaying)
         .environment(\.offlineCacheNavigation, cacheNavigation)
@@ -120,15 +118,11 @@ struct RootView: View {
         .environment(feedback)
         .environment(\.castSession, castSession)
         .environment(appUpdate)
-        .environment(toolbarAccessory)
         .environment(themeIcon)
         .environment(\.videoTransitionNamespace, videoTransition)
         .environment(\.tabContentOpacity, tabContentOpacity)
         .environment(\.hidesPortraitVideos, hidesPortraitVideos)
-        // 全 App 的文字大小由设置页那根滑杆决定，不跟随系统的动态字体——
-        // 两套缩放同时生效的话，同一个界面在不同设备上会被叠加缩放两次。
-        // 在这里注入等于把系统档位整个覆盖掉。
-        .dynamicTypeSize(AppTextSize.size(at: textSizeIndex))
+        .appTextSize()
         // 冷启动时用 Keychain 里可能存在的登录凭据恢复会话；
         // 「我的」页在恢复完成前不会闪出登录按钮。
         .task { await account.restoreSessionIfNeeded() }
@@ -168,15 +162,19 @@ struct RootView: View {
 
     @ViewBuilder
     private func page(for tab: MainTab) -> some View {
+        // 有底部操作栏的列表按编辑状态控制滚动边缘效果。
         switch tab {
         case .live:
             LiveView(onOpenRoom: openLiveRoom)
+                .scrollEdgeEffectHidden(true, for: .bottom)
                 .tint(.primary)
         case .home:
             HomeView(isSelected: displayedTab == .home)
+                .scrollEdgeEffectHidden(true, for: .bottom)
                 .tint(.primary)
         case .following:
             FollowingView(onOpenLiveRoom: { openLiveRoom($0, sourceID: "following-live") })
+                .scrollEdgeEffectHidden(true, for: .bottom)
                 .tint(.primary)
         case .watchLater, .favorites, .history:
             // 列表只在首次出现时加载，换账号后要整页重建，否则会留着上个账号的内容。
@@ -251,7 +249,7 @@ struct RootView: View {
     }
 
     private var animatesPageEntrance: Bool {
-        !reduceMotion && cardAnimationsEnabled && pageEntranceEnabled
+        !reduceMotion
     }
 
     private func finishTabEntrance() {

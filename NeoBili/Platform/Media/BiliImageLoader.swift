@@ -36,6 +36,11 @@ actor BiliImageCache {
         storage.value(for: Key(url: url, pixelSize: pixelSize))
     }
 
+    /// The temporary poster can use the entry card's decoded size immediately.
+    nonisolated func cachedPoster(for url: URL) -> UIImage? {
+        storage.mostRecentValue { $0.url == url }
+    }
+
     nonisolated func insert(_ image: UIImage, for url: URL, pixelSize: ImagePixelSize? = nil) {
         let byteCount = image.cgImage.map { $0.bytesPerRow * $0.height }
             ?? Int(image.size.width * image.size.height * image.scale * image.scale * 4)

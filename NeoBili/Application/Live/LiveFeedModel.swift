@@ -129,7 +129,12 @@ final class LiveFeedModel {
         do {
             guard let result = try await loadVisiblePage(
                 source: requestedSource, startingAt: nextPage, excluding: Set(rooms.map(\.id)),
-                signatures: sourcePageSignatures, requestID: requestID
+                signatures: sourcePageSignatures, requestID: requestID,
+                onSkippedPage: { page, signature in
+                    // A retry can resume after pages that already returned successfully.
+                    self.loadedPage = page
+                    self.sourcePageSignatures.insert(signature)
+                }
             ) else { return }
             rooms.append(contentsOf: result.rooms)
             loadedPage = result.page
@@ -166,7 +171,8 @@ final class LiveFeedModel {
     /// not the end; continue until a page adds a room, the server ends the list,
     /// or an actually empty/repeated source page proves there is no progress.
     private func loadVisiblePage(source: Source, startingAt page: Int, excluding existing: Set<Int>,
-                                 signatures: Set<Set<Int>>, requestID: UUID) async throws -> PageBatch? {
+                                 signatures: Set<Set<Int>>, requestID: UUID,
+                                 onSkippedPage: ((Int, Set<Int>) -> Void)? = nil) async throws -> PageBatch? {
         var page = page
         var signatures = signatures
         while true {
@@ -182,6 +188,7 @@ final class LiveFeedModel {
                 return PageBatch(rooms: additions, page: page, hasMore: result.hasMore,
                                  sourcePageSignatures: signatures)
             }
+            onSkippedPage?(page, signature)
             page += 1
         }
     }

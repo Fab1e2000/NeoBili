@@ -191,6 +191,49 @@ final class AppProtocolIntegrationTests: XCTestCase {
         XCTAssertEqual(ProtocolTransport.state.withLock { $0.requests.count }, 1)
     }
 
+    func testHTTPFailureTakesPrecedenceOverSuccessEnvelope() async throws {
+        let session = transport(response: .init(statusCode: 503))
+        defer { session.invalidateAndCancel() }
+        let client = responseClient(session: session)
+        do {
+            let _: Payload = try await client.get(path: "fixture")
+            XCTFail("A success envelope must not hide the HTTP failure")
+        } catch BiliAPIError.httpStatus(let status) {
+            XCTAssertEqual(status, 503)
+        }
+        XCTAssertEqual(ProtocolTransport.state.withLock { $0.requests.count }, 1)
+    }
+
+    func testAbsentPayloadIsAcceptedForEmptyWriteButRejectedForTypedRead() async throws {
+        let session = transport(response: .init(body: Data(#"{"code":0}"#.utf8)))
+        defer { session.invalidateAndCancel() }
+        let client = responseClient(session: session)
+        try await client.post(path: "fixture")
+        do {
+            let _: Payload = try await client.get(path: "fixture")
+            XCTFail("A read that requires a value must reject an absent payload")
+        } catch BiliAPIError.apiError(let code, _) {
+            XCTAssertEqual(code, 0)
+        }
+    }
+
+    func testGRPCFailureStatusTakesPrecedenceOverResponseFrame() async throws {
+        let response = ProtocolTransport.Response(
+            headers: ["Content-Type": "application/grpc", "grpc-status": "7"],
+            body: AppProto.frame(Data([8, 1]))
+        )
+        let session = transport(response: response)
+        defer { session.invalidateAndCancel() }
+        let client = responseClient(session: session)
+        do {
+            _ = try await client.appGRPC(path: "fixture.Service/View", payload: Data(),
+                                         expectedSessionID: login, headers: [:])
+            XCTFail("A valid frame must not hide a gRPC failure")
+        } catch BiliAPIError.apiError(let code, _) {
+            XCTAssertEqual(code, 7)
+        }
+    }
+
     func testWatchEncodingUsesMeasuredTimeAndSuppliedDeviceTimestamp() {
         let report = PlaybackWatchReport(position: -1, watchedTime: 120.7, pausedTime: 5.3,
             maximumPosition: 450, duration: 450.9, startTimestamp: 123, sourceFields: ["track_id": "own-track"])
@@ -204,8 +247,20 @@ final class AppProtocolIntegrationTests: XCTestCase {
         XCTAssertEqual(history["duration"], "450")
     }
 
-    private func transport() -> URLSession {
-        ProtocolTransport.state.withLock { $0 = .init() }
+    private func responseClient(session: URLSession) -> APIClient {
+        let account = context().account
+        let snapshot = DeviceIdentity.AuthenticatedRequestSnapshot(sessionID: account.sessionID, accountID: 42,
+            csrfToken: "fixture", cookieHeader: "SESSDATA=fixture", isLoggedIn: true)
+        return APIClient(
+            transport: HTTPTransport(session: session, diagnostics: RecommendationDiagnostics(enabled: { false }),
+                                     observeResponse: { _, _ in }),
+            authentication: { snapshot }, appAuthentication: { account }, appHeaders: { _ in [:] },
+            signWebParameters: { _ in throw ServiceError.unconfigured("test WBI signer") }
+        )
+    }
+
+    private func transport(response: ProtocolTransport.Response = .init()) -> URLSession {
+        ProtocolTransport.state.withLock { $0 = .init(response: response) }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ProtocolTransport.self]
         return URLSession(configuration: configuration)
@@ -226,7 +281,17 @@ private struct FixtureCodec: AppRequestEncoding {
     }
 }
 private final class ProtocolTransport: URLProtocol, @unchecked Sendable {
-    struct State { var failuresRemaining = 0; var requests: [URLRequest] = []; var beforeResponse: (@Sendable () -> Void)? }
+    struct Response: Sendable {
+        var statusCode = 200
+        var headers: [String: String] = [:]
+        var body = Data(#"{"code":0,"data":{"value":7}}"#.utf8)
+    }
+    struct State {
+        var failuresRemaining = 0
+        var requests: [URLRequest] = []
+        var beforeResponse: (@Sendable () -> Void)?
+        var response = Response()
+    }
     static let state = Mutex(State())
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -244,16 +309,22 @@ private final class ProtocolTransport: URLProtocol, @unchecked Sendable {
             }
             captured.httpBody = bytes
         }
-        let fail = Self.state.withLock {
-            $0.requests.append(captured)
-            if $0.failuresRemaining > 0 { $0.failuresRemaining -= 1; return true }
-            return false
+        let result = Self.state.withLock { state -> (Response, (@Sendable () -> Void)?)? in
+            state.requests.append(captured)
+            if state.failuresRemaining > 0 {
+                state.failuresRemaining -= 1
+                return nil
+            }
+            return (state.response, state.beforeResponse)
         }
-        if fail { client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost)); return }
-        Self.state.withLock { $0.beforeResponse }?()
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200,
-            httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(#"{"code":0,"data":{"value":7}}"#.utf8))
+        guard let (response, beforeResponse) = result else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
+        }
+        beforeResponse?()
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: response.statusCode,
+            httpVersion: nil, headerFields: response.headers)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: response.body)
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}

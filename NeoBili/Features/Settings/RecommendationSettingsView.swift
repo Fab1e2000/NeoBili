@@ -1,7 +1,7 @@
 import NeoBiliDomain
 import SwiftUI
 
-/// 首页推荐的数据来源、授权状态和刷新行为。
+/// 首页推荐的数据来源与账号授权。
 struct RecommendationSettingsView: View {
     @Environment(AccountStore.self) private var account
     /// 设置页盖在主界面之上，全局提示条看不到，失败原因直接写在分组说明里。
@@ -13,8 +13,6 @@ struct RecommendationSettingsView: View {
         Binding(get: { RecommendationRequest.savedSource(rawValue: savedSource, legacyUsesApp: legacyUsesApp) },
                 set: { savedSource = $0.rawValue })
     }
-    @AppStorage(RecommendationFilter.keepLastDataKey) private var keepsLastData = true
-    @AppStorage(RecommendationFilter.lastSeenTipKey) private var showsLastSeenTip = true
 
     var body: some View {
         Form {
@@ -28,21 +26,10 @@ struct RecommendationSettingsView: View {
             } footer: {
                 Text(appCredentialFooter)
             }
-
-            Section {
-                Toggle("刷新后保留上次数据", isOn: $keepsLastData)
-                Toggle("显示上次看到位置提示", isOn: $showsLastSeenTip)
-                    .disabled(!keepsLastData)
-            }
-
-            Section {
-                NavigationLink("推荐内容过滤") { RecommendationFilterSettingsView() }
-            }
-
         }
         .settingsPage("推荐流")
         .sheet(isPresented: $showsAppAuthorization) {
-            SMSLoginSheet(appAuthorizationOnly: true)
+            SMSLoginSheet(appAuthorizationOnly: true).appTextSize()
         }
     }
 

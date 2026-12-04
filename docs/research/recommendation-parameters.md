@@ -174,7 +174,7 @@
 
 ### 当前短信登录实现范围
 
-登录入口已改为仅短信验证码，推荐设置的补授权也使用当前账号的短信验证。旧扫码/密码协议保留用于原有回归，生产不再调用扫码交换或自动迁移。
+登录和推荐设置中的补授权都使用短信验证码。已有网页登录状态的用户可以直接为当前账号补授权。
 同次发短信、验证码提交及额外安全验证后的授权兑换共用自身 buvid、local_id 和登录会话。fingerprint 已通过 POST 提交加密 key/content，并复用实际登记回执。设备名称为 iPhone，device_platform 使用当前真实硬件机型；请求签名和时间戳重新生成。
 发短信使用 `/x/passport-login/sms/send`，提交使用 `/x/passport-login/login/sms`，观察到 status=5 的官方验证链路通过隔离安全页面承接，并以真实验证返回的 code 调用 `/x/passport-login/oauth2/access_token`。用户已报告当前测试版短信登录成功，并在设备管理看到新的“哔哩哔哩”条目；其他账号和风控场景未验收。
 短信使用可用的 device_id、device_tourist_id、guestid 和 ticket。访客 device_info/dt 已接入；登录 device_meta/dt 尚未接入，bili_local_id 仅用于续期专用流程。

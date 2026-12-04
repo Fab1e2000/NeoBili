@@ -153,9 +153,6 @@ extension OwnerAvatarCache {
 extension PlaybackAudioSession {
     @MainActor static let shared = PlaybackAudioSession(endpoint: .live)
 }
-extension PlayerChromePreferences {
-    @MainActor static let shared = PlayerChromePreferences()
-}
 extension PlaybackModePreferences {
     @MainActor static let shared = PlaybackModePreferences()
 }

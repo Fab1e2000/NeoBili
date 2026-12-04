@@ -13,9 +13,6 @@ public struct RecommendationFilter: Sendable {
     public static let blockedMidsKey = "neobili.rcmd.blockedMids"
     /// 首页用 App 推荐（默认）还是网页推荐。
     public static let appRecommendKey = "neobili.rcmd.useApp"
-    /// 刷新时保留上次内容、显示「上次看到这里」，两项默认开启。
-    public static let keepLastDataKey = "neobili.rcmd.keepLastData"
-    public static let lastSeenTipKey = "neobili.rcmd.lastSeenTip"
 
     public static let durationOptions = [0, 30, 60, 90, 120]
     public static let playOptions = [0, 50, 100, 500, 1000]

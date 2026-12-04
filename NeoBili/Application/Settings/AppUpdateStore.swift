@@ -111,17 +111,19 @@ final class AppUpdateStore {
         self.canOpenURL = canOpenURL
         self.openURL = openURL
 
+        // Initialize Observation's backing storage directly. Restoring a preference
+        // through its tracked setter would run didSet and notify defaults observers.
         if defaults.object(forKey: AppUpdateConstants.autoCheckEnabledKey) != nil {
-            self.autoCheckEnabled = defaults.bool(forKey: AppUpdateConstants.autoCheckEnabledKey)
+            self._autoCheckEnabled = defaults.bool(forKey: AppUpdateConstants.autoCheckEnabledKey)
         } else {
-            self.autoCheckEnabled = true
+            self._autoCheckEnabled = true
         }
-        self.ignoredVersion = defaults.string(forKey: AppUpdateConstants.ignoredVersionKey)
+        self._ignoredVersion = defaults.string(forKey: AppUpdateConstants.ignoredVersionKey)
         if defaults.object(forKey: AppUpdateConstants.lastCheckDateKey) != nil {
             let timestamp = defaults.double(forKey: AppUpdateConstants.lastCheckDateKey)
-            self.lastCheckDate = timestamp > 0 ? Date(timeIntervalSince1970: timestamp) : nil
+            self._lastCheckDate = timestamp > 0 ? Date(timeIntervalSince1970: timestamp) : nil
         } else {
-            self.lastCheckDate = nil
+            self._lastCheckDate = nil
         }
     }
 
@@ -156,7 +158,8 @@ final class AppUpdateStore {
             didRunStartupCleanup = true
             service.cleanupPackages()
         }
-        guard autoCheckEnabled else { return }
+        // A background check must not cancel an explicit check or hide its result.
+        guard autoCheckEnabled, checkTask == nil else { return }
         if let lastCheckDate, now().timeIntervalSince(lastCheckDate) < AppUpdateConstants.autoCheckInterval {
             return
         }
@@ -202,43 +205,36 @@ final class AppUpdateStore {
         let fallbackTotal = release.packageSize ?? 0
 
         downloadTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
             do {
                 let stream = downloadOperation(targetURL, release.version)
                 for try await event in stream {
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run {
-                        guard let self else { return }
-                        switch event {
-                        case .progress(let fraction, let completed, let total):
-                            let resolvedTotal = total > 0 ? total : fallbackTotal
-                            let resolvedFraction: Double
-                            if total > 0 {
-                                resolvedFraction = fraction
-                            } else if resolvedTotal > 0 {
-                                resolvedFraction = min(max(Double(completed) / Double(resolvedTotal), 0), 1)
-                            } else {
-                                resolvedFraction = 0
-                            }
-                            self.downloadState = .downloading(
-                                progress: resolvedFraction,
-                                completedBytes: completed,
-                                totalBytes: resolvedTotal
-                            )
-                        case .completed(let fileURL):
-                            self.downloadState = .readyToShare(fileURL)
+                    guard !Task.isCancelled, let self else { return }
+                    switch event {
+                    case .progress(let fraction, let completed, let total):
+                        let resolvedTotal = total > 0 ? total : fallbackTotal
+                        let resolvedFraction: Double
+                        if total > 0 {
+                            resolvedFraction = fraction
+                        } else if resolvedTotal > 0 {
+                            resolvedFraction = min(max(Double(completed) / Double(resolvedTotal), 0), 1)
+                        } else {
+                            resolvedFraction = 0
                         }
+                        self.downloadState = .downloading(
+                            progress: resolvedFraction,
+                            completedBytes: completed,
+                            totalBytes: resolvedTotal
+                        )
+                    case .completed(let fileURL):
+                        self.downloadState = .readyToShare(fileURL)
                     }
                 }
-            } catch is CancellationError {
-                await MainActor.run {
-                    self?.downloadState = .idle
-                }
-            } catch let error as AppUpdateError where error == .cancelled {
-                await MainActor.run {
-                    self?.downloadState = .idle
-                }
             } catch {
-                await MainActor.run {
+                guard !Task.isCancelled else { return }
+                if error is CancellationError || (error as? AppUpdateError) == .cancelled {
+                    self?.downloadState = .idle
+                } else {
                     self?.downloadState = .failed(error.localizedDescription)
                 }
             }
@@ -266,21 +262,20 @@ final class AppUpdateStore {
         }
         let fetch = service.fetchLatestRelease
         let task = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            defer {
+                // A replacement cancels this task before taking ownership.
+                if !Task.isCancelled { self?.checkTask = nil }
+            }
             do {
                 let release = try await fetch()
                 guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    self?.applyCheckResult(release)
-                }
+                self?.applyCheckResult(release)
             } catch is CancellationError {
                 return
             } catch {
-                await MainActor.run {
-                    guard let self else { return }
-                    if isManual {
-                        self.checkState = .failed(error.localizedDescription)
-                    }
-                }
+                guard !Task.isCancelled, isManual else { return }
+                self?.checkState = .failed(error.localizedDescription)
             }
         }
         checkTask = task

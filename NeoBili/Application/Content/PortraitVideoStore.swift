@@ -86,7 +86,7 @@ final class PortraitVideoStore {
     @ObservationIgnored private var queue: [String] = []
     @ObservationIgnored private var activeRequests = 0
 
-    /// 供离线回归检查排队与共享等待者（offline-harness）。
+    /// 供测试检查排队与共享等待者。
     var queuedRequestCount: Int { requests.values.filter { $0.task == nil }.count }
     func subscriberCount(for bvid: String) -> Int { requests[bvid]?.subscribers.count ?? 0 }
 

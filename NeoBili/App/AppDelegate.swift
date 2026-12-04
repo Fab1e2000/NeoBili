@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 
 /// SwiftUI's `WindowGroup` doesn't expose a hook for per-screen orientation
@@ -10,8 +11,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     ) -> Bool {
         // 标题后台预排版之前，先在主线程把系统排版组件初始化好、量好当前字号的
         // 排版参数，避免与 SwiftUI 死锁。此时 UIKit 已就绪，还没有任何 SwiftUI 界面更新。
-        let textSizeIndex = UserDefaults.standard.object(forKey: AppTextSize.storageKey) as? Int ?? AppTextSize.defaultIndex
-        PreparedTitle.warmUp(dynamicTypeSize: AppTextSize.size(at: textSizeIndex))
+        let size = DynamicTypeSize(application.preferredContentSizeCategory) ?? .large
+        PreparedTitle.warmUp(dynamicTypeSize: min(size, .xxxLarge))
         if ProcessInfo.processInfo.environment["NEOBILI_TEST_HOST"] != "1" {
             Task { await OfflineCacheComposition.repository.start() }
         }

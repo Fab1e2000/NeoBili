@@ -46,15 +46,13 @@ public struct FavFolder: Decodable, Identifiable, Hashable, Sendable {
     public let favState: Int?
     /// 收藏夹属性。bit 0（值为 1）为私密；bit 1（值为 2）未设置时是默认收藏夹，不能删除，也不能改顺序。
     public let attr: Int?
-    /// 列表接口有时带封面。
+    /// 编辑收藏夹时原样回传列表接口提供的封面地址。
     public let cover: String?
     /// 收藏夹简介，编辑收藏夹时回填使用。
     public let intro: String?
 
     /// 这个收藏夹当前是否已收藏了所查询的视频。
     public var containsQueriedVideo: Bool { favState == 1 }
-
-    public var secureCoverURL: URL? { cover.flatMap(URL.biliSecure) }
 
     /// 缺省 `attr` 时不当成默认收藏夹，避免旧响应把可删除的收藏夹藏起来。
     public var isDefaultFolder: Bool {
@@ -259,12 +257,7 @@ public struct HistoryItem: Decodable, Identifiable, Hashable, Sendable, VideoDim
     }
 }
 
-// MARK: - 稍后再看（x/v2/history/toview）
-
-public struct WatchLaterPage: Decodable, Sendable {
-    public let count: Int?
-    public let list: [WatchLaterItem]?
-}
+// MARK: - 稍后再看
 
 public struct WatchLaterItem: Decodable, Identifiable, Hashable, Sendable, VideoDimensionProviding {
     public let aid: Int?

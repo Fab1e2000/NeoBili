@@ -4,13 +4,18 @@ import UIKit
 
 /// 收藏夹列表（账号创建的全部收藏夹，含默认收藏夹）。
 struct FavoritesView: View {
+    private struct LoadContext: Equatable {
+        let sessionID: UUID
+        let accountID: Int?
+        let isWaitingForAccount: Bool
+    }
+
     /// 作为底部标签页的根页面挂载（不显示刷新按钮）。
     var isTabRoot = false
     @Environment(\.applicationServices) private var services
     @Environment(AccountStore.self) private var account
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var animations = VideoCardAnimationPreferences(source: .favorites)
     @State private var folders: [FavFolder] = []
     @State private var folderRemovals = ListRemovalState<Int>()
     @State private var isLoading = false
@@ -22,6 +27,8 @@ struct FavoritesView: View {
     @State private var folderEditorMode: FavoriteFolderEditorMode?
 
     var body: some View {
+        let context = loadContext
+        let isLoadingFolders = isLoading || context.isWaitingForAccount
         Group {
             if let errorMessage, folders.isEmpty {
                 ContentUnavailableView {
@@ -31,7 +38,7 @@ struct FavoritesView: View {
                 } actions: {
                     Button("重试") { Task { await load() } }
                 }
-            } else if !isLoading, folders.isEmpty {
+            } else if !isLoadingFolders, folders.isEmpty {
                 ContentUnavailableView {
                     Label("还没有收藏夹", systemImage: "star")
                 } description: {
@@ -49,6 +56,7 @@ struct FavoritesView: View {
                     onEdit: { folderEditorMode = .edit($0) },
                     onDelete: { folderPendingDeletion = $0 }
                 )
+                .scrollEdgeEffectHidden(true, for: .bottom)
             }
         }
         // 左缘一小条是触控死区：点击不生效，避免滑动返回时误触条目。
@@ -82,17 +90,19 @@ struct FavoritesView: View {
             .appTextSize()
         }
         .overlay {
-            if isLoading, folders.isEmpty { LoadingTaskAnchor() }
+            if isLoadingFolders, folders.isEmpty { LoadingTaskAnchor() }
         }
-        .task(id: account.sessionID) {
-            if ownerSession != account.sessionID {
-                ownerSession = account.sessionID
+        .task(id: context) {
+            guard !Task.isCancelled, context == loadContext else { return }
+            if ownerSession != context.sessionID {
+                ownerSession = context.sessionID
                 loadID = UUID()
                 folders = []
                 folderPendingDeletion = nil
                 folderEditorMode = nil
                 folderRemovals = ListRemovalState<Int>()
                 isLoading = false
+                errorMessage = nil
             }
             await load()
         }
@@ -180,9 +190,15 @@ struct FavoritesView: View {
         }
     }
 
-    private var animatesExit: Bool { !reduceMotion && animations.isEnabled(phase: .exit) }
+    private var animatesExit: Bool { !reduceMotion && VideoCardAnimationSource.favorites.supportedPhases.contains(.exit) }
 
-    private var canRefresh: Bool { !isLoading && !folderRemovals.hasPending }
+    private var loadContext: LoadContext {
+        let accountID = account.accountID
+        return LoadContext(sessionID: account.sessionID, accountID: accountID,
+                           isWaitingForAccount: accountID == nil && account.isRestoringSession)
+    }
+
+    private var canRefresh: Bool { !isLoading && !loadContext.isWaitingForAccount && !folderRemovals.hasPending }
 
     private func refreshFolders() async {
         guard canRefresh else { return }
@@ -210,7 +226,7 @@ struct FavoritesView: View {
     }
 
     private func load() async {
-        guard !folderRemovals.hasPending, !isLoading else { return }
+        guard canRefresh else { return }
         let requestID = UUID()
         loadID = requestID
         let sessionID = account.sessionID
@@ -357,7 +373,6 @@ struct FavoriteFolderView: View {
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var animations = VideoCardAnimationPreferences(source: .favorites)
 
     @State private var model = FavoriteFolderListModel()
     @State private var refresh = ListRefreshController()
@@ -423,6 +438,7 @@ struct FavoriteFolderView: View {
                         ListPullRefresh(enabled: canRefresh, onRefresh: startRefresh)
                     }
                 }
+                .scrollEdgeEffectHidden(!model.isSelecting, for: .bottom)
                 .scrollBounceBehavior(.always, axes: .vertical)
                 .accessibilityAction(named: "刷新收藏夹内容", startRefresh)
                 .background(Color(uiColor: .systemGroupedBackground))
@@ -444,7 +460,7 @@ struct FavoriteFolderView: View {
             return model.videos
         }
         .videoCardAnimationSource(.favorites)
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaBar(edge: .bottom) {
             if model.isSelecting {
                 LibrarySelectionBar(count: model.selectedIDs.count,
                     isBusy: model.isRemovingSelected || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
@@ -481,7 +497,8 @@ struct FavoriteFolderView: View {
                     cid: summary.cid > 0 ? summary.cid : nil,
                     cover: summary.pic,
                     title: summary.title,
-                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .favorites
+                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .favorites,
+                    dimension: summary.dimension
                 ),
                 from: "fav-\(summary.bvid)"
             )
@@ -527,7 +544,7 @@ struct FavoriteFolderView: View {
         return UIMenu(children: actions)
     }
 
-    private var animatesExit: Bool { !reduceMotion && animations.isEnabled(phase: .exit) }
+    private var animatesExit: Bool { !reduceMotion && VideoCardAnimationSource.favorites.supportedPhases.contains(.exit) }
 
     private var canRefresh: Bool {
         !refresh.isRefreshing && !model.isLoading && !model.isLoadingMore && !model.removals.hasPending && !model.isRemovingSelected

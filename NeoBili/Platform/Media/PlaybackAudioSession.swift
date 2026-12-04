@@ -8,51 +8,70 @@ final class PlaybackAudioSession {
     typealias Completion = @MainActor @Sendable (Bool) -> Void
 
     @MainActor struct Endpoint {
-        var configure: () throws -> Void
-        var activate: (@escaping Completion) -> Void
+        /// Returns when category configuration and the activation request have been submitted.
+        /// iOS 27 can report the activation result later.
+        var activate: (@escaping Completion) -> Task<Void, Never>?
         var deactivate: (@escaping Completion) -> Void
 
         static var live: Self {
-            // Regression must not change the host's real audio session.
             if RuntimePolicy.isRegression {
-                return Self(configure: {}, activate: { $0(true) }, deactivate: { $0(true) })
+                return Self(activate: { $0(true); return nil }, deactivate: { $0(true) })
             }
-            let session = AVAudioSession.sharedInstance()
-            return Self(configure: {
-                try session.setCategory(.playback, mode: .moviePlayback)
-            }, activate: { complete in
-                if #available(iOS 27.0, *) {
-                    session.activate(options: []) { success, _ in
-                        Task { @MainActor in complete(success) }
+            return background { active, finish in
+                let session = AVAudioSession.sharedInstance()
+                do {
+                    if active { try session.setCategory(.playback, mode: .moviePlayback) }
+                    if #available(iOS 27.0, *) {
+                        if active {
+                            session.activate(options: []) { success, _ in finish(success) }
+                        } else {
+                            session.deactivate(options: [.notifyOthersOnDeactivation]) { success, _ in finish(success) }
+                        }
+                    } else {
+                        try session.setActive(active, options: active ? [] : [.notifyOthersOnDeactivation])
+                        finish(true)
                     }
-                    return
+                } catch { finish(false) }
+            }
+        }
+
+        /// The owner state machine permits only one outstanding system transition.
+        static func background(
+            change: @escaping @Sendable (Bool, @escaping @Sendable (Bool) -> Void) -> Void
+        ) -> Self {
+            func submit(active: Bool, complete: @escaping Completion) -> Task<Void, Never> {
+                Task.detached(priority: .userInitiated) {
+                    change(active) { success in Task { @MainActor in complete(success) } }
                 }
-                do { try session.setActive(true); complete(true) }
-                catch { complete(false) }
-            }, deactivate: { complete in
-                if #available(iOS 27.0, *) {
-                    session.deactivate(options: [.notifyOthersOnDeactivation]) { success, _ in
-                        Task { @MainActor in complete(success) }
-                    }
-                    return
-                }
-                do { try session.setActive(false, options: [.notifyOthersOnDeactivation]); complete(true) }
-                catch { complete(false) }
-            })
+            }
+            return Self(activate: { submit(active: true, complete: $0) },
+                        deactivate: { _ = submit(active: false, complete: $0) })
         }
     }
 
     private enum State { case inactive, activating, active, deactivating }
     private var state: State = .inactive
+    private var preparation: Task<Void, Never>?
+    private var deactivationWaiters: [CheckedContinuation<Void, Never>] = []
     private var owners: Set<UUID> = []
     private var deactivationRetries = 0
     private let endpoint: Endpoint
 
     init(endpoint: Endpoint) { self.endpoint = endpoint }
 
-    func acquire(_ owner: UUID) {
+    @discardableResult
+    func acquire(_ owner: UUID) -> Task<Void, Never>? {
         owners.insert(owner)
         reconcile()
+        guard case .deactivating = state else { return preparation }
+        // The current call cannot submit the replacement activation until the system
+        // confirms the preceding release. A resumed owner waits for that preparation too.
+        return Task {
+            while case .deactivating = state, owners.contains(owner) {
+                await withCheckedContinuation { deactivationWaiters.append($0) }
+            }
+            if owners.contains(owner), let preparation { await preparation.value }
+        }
     }
 
     func release(_ owner: UUID) {
@@ -66,10 +85,10 @@ final class PlaybackAudioSession {
     private func reconcile() {
         switch state {
         case .inactive where !owners.isEmpty:
-            do { try endpoint.configure() } catch { return }
             state = .activating
-            endpoint.activate { [weak self] success in
+            preparation = endpoint.activate { [weak self] success in
                 guard let self else { return }
+                preparation = nil
                 state = success ? .active : .inactive
                 // A failed activation is retried by the next playback/first-frame request,
                 // not recursively. A late successful activation must respect a prior pause.
@@ -80,6 +99,9 @@ final class PlaybackAudioSession {
             endpoint.deactivate { [weak self] success in
                 guard let self else { return }
                 state = success ? .inactive : .active
+                let waiters = deactivationWaiters
+                deactivationWaiters.removeAll()
+                defer { for waiter in waiters { waiter.resume() } }
                 if success { reconcile() }
                 else if owners.isEmpty, deactivationRetries > 0 {
                     deactivationRetries -= 1

@@ -16,7 +16,9 @@ final class PlaybackProgressStore {
     private let defaults: UserDefaults
     private let now: () -> Date
     private let maximumEntries: Int
-    private var entries: [String: Entry] = [:]
+    private let decoder = JSONDecoder()
+    private lazy var keys = Set(defaults.stringArray(forKey: indexKey) ?? [])
+    private var decodedEntries: [String: Entry] = [:]
 
     init(defaults: UserDefaults = .standard, maximumEntries: Int = 2_000, storageNamespace: String? = nil,
          now: @escaping () -> Date = Date.init) {
@@ -27,27 +29,16 @@ final class PlaybackProgressStore {
         entryPrefix = prefix + ".v2.entry."
         self.maximumEntries = max(maximumEntries, 1)
         self.now = now
-        let decoder = JSONDecoder()
-        if let keys = defaults.stringArray(forKey: indexKey) {
-            entries = Dictionary(uniqueKeysWithValues: keys.compactMap { key in
-                guard let data = defaults.data(forKey: entryPrefix + key),
-                      let entry = try? decoder.decode(Entry.self, from: data) else { return nil }
-                return (key, entry)
-            })
-        } else {
-            entries = defaults.data(forKey: legacyStorageKey)
-                .flatMap { try? decoder.decode([String: Entry].self, from: $0) } ?? [:]
-            // Commit the index after every old record has been copied. A process
-            // interruption before this point safely retries the v1 migration.
-            for key in entries.keys { persistEntry(for: key) }
-            persistIndex()
-            defaults.removeObject(forKey: legacyStorageKey)
+        // Keep the one-time legacy copy off the first playback path. The
+        // index is authoritative if the app exited before removing v1.
+        if let legacy = defaults.data(forKey: legacyStorageKey), defaults.stringArray(forKey: indexKey) == nil {
+            migrateLegacy(legacy)
         }
     }
 
     func resumePosition(bvid: String, cid: Int, duration: TimeInterval? = nil) -> TimeInterval {
         let key = key(bvid: bvid, cid: cid)
-        guard let entry = entries[key] else { return 0 }
+        guard let entry = entry(for: key) else { return 0 }
         let effectiveDuration = validDuration(duration) ?? entry.duration
         guard entry.position.isFinite, entry.position > 0,
               !Self.isNearEnd(position: entry.position, duration: effectiveDuration) else {
@@ -66,17 +57,22 @@ final class PlaybackProgressStore {
             return
         }
         let key = key(bvid: bvid, cid: cid)
-        let previous = entries[key]
+        let previous = entry(for: key)
         guard previous?.position != position || previous?.duration != duration else { return }
         let isNewEntry = previous == nil
-        entries[key] = Entry(position: position, duration: duration, updatedAt: now())
-        persistEntry(for: key)
-        let needsTrimming = entries.count > maximumEntries
+        let next = Entry(position: position, duration: duration, updatedAt: now())
+        decodedEntries[key] = next
+        keys.insert(key)
+        persistEntry(next, for: key)
+        let needsTrimming = keys.count > maximumEntries
         if needsTrimming {
-            let expiredKeys = entries.sorted { $0.value.updatedAt > $1.value.updatedAt }
+            // Only capacity eviction needs dates from every record.
+            for key in keys { _ = entry(for: key) }
+            let expiredKeys = decodedEntries.sorted { $0.value.updatedAt > $1.value.updatedAt }
                 .dropFirst(maximumEntries).map(\.key)
             for expiredKey in expiredKeys {
-                entries[expiredKey] = nil
+                decodedEntries[expiredKey] = nil
+                keys.remove(expiredKey)
                 defaults.removeObject(forKey: entryPrefix + expiredKey)
             }
         }
@@ -85,9 +81,34 @@ final class PlaybackProgressStore {
 
     func remove(bvid: String, cid: Int) {
         let key = key(bvid: bvid, cid: cid)
-        guard entries.removeValue(forKey: key) != nil else { return }
+        guard entry(for: key) != nil else { return }
+        decodedEntries[key] = nil
+        keys.remove(key)
         persistIndex()
         defaults.removeObject(forKey: entryPrefix + key)
+    }
+
+    private func migrateLegacy(_ legacy: Data) {
+        guard let entries = try? decoder.decode([String: Entry].self, from: legacy) else { return }
+        // Commit the index after every old record has been copied. A process
+        // interruption before this point safely retries the v1 migration.
+        for (key, entry) in entries { persistEntry(entry, for: key) }
+        keys = Set(entries.keys)
+        decodedEntries = entries
+        persistIndex()
+        defaults.removeObject(forKey: legacyStorageKey)
+    }
+
+    private func entry(for key: String) -> Entry? {
+        guard keys.contains(key) else { return nil }
+        if let entry = decodedEntries[key] { return entry }
+        guard let data = defaults.data(forKey: entryPrefix + key),
+              let entry = try? decoder.decode(Entry.self, from: data) else {
+            keys.remove(key)
+            return nil
+        }
+        decodedEntries[key] = entry
+        return entry
     }
 
     private func key(bvid: String, cid: Int) -> String { "\(bvid):\(cid)" }
@@ -104,15 +125,15 @@ final class PlaybackProgressStore {
 
     /// Playback checkpoints touch only one small record. Re-encoding every
     /// saved video on the main actor every five seconds scales with history.
-    private func persistEntry(for key: String) {
-        guard let entry = entries[key], let data = try? JSONEncoder().encode(entry) else { return }
+    private func persistEntry(_ entry: Entry, for key: String) {
+        guard let data = try? JSONEncoder().encode(entry) else { return }
         defaults.set(data, forKey: entryPrefix + key)
     }
 
     /// Membership changes only when a new video is watched or a record removed;
     /// ordinary progress updates and repeated pause/exit callbacks skip this.
     private func persistIndex() {
-        defaults.set(Array(entries.keys), forKey: indexKey)
+        defaults.set(Array(keys), forKey: indexKey)
     }
 }
 

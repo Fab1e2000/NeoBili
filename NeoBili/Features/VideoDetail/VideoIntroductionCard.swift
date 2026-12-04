@@ -66,12 +66,23 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
 
         let titleLabel = UILabel()
         private let metadataLabel = UILabel()
-        private let descriptionView = UITextView()
         private let arrow = UIImageView()
+        private var descriptionView: UITextView?
+        private var descriptionText = ""
+        private var needsDescriptionUpdate = false
         private var typeSize: DynamicTypeSize?
         private var expanded = false
         private var hasDescription = false
+        private var cachedMeasurements: Measurements?
         var onToggle: (() -> Void)?
+
+        private struct Measurements {
+            let width: CGFloat
+            let titleWidth: CGFloat
+            let titleHeight: CGFloat
+            let metadataHeight: CGFloat
+            var descriptionHeight: CGFloat?
+        }
 
         init() {
             super.init(frame: .zero)
@@ -82,18 +93,10 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
             metadataLabel.numberOfLines = 0
             metadataLabel.textColor = Self.metadataColor
             metadataLabel.accessibilityIdentifier = "video.introduction.metadata"
-            descriptionView.backgroundColor = .clear
-            descriptionView.textColor = Self.descriptionColor
-            descriptionView.isEditable = false
-            descriptionView.isSelectable = true
-            descriptionView.isScrollEnabled = false
-            descriptionView.textContainerInset = .zero
-            descriptionView.textContainer.lineFragmentPadding = 0
-            descriptionView.accessibilityIdentifier = "video.introduction.description"
             arrow.tintColor = Self.metadataColor
             arrow.contentMode = .scaleAspectFit
             arrow.isAccessibilityElement = false
-            for view in [titleLabel, metadataLabel, descriptionView, arrow] { addSubview(view) }
+            for view in [titleLabel, metadataLabel, arrow] { addSubview(view) }
             let tap = UITapGestureRecognizer(target: self, action: #selector(toggle))
             tap.cancelsTouchesInView = false
             tap.delegate = self
@@ -101,22 +104,48 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-        func configure(title: String, metadata: String, description: String, expanded: Bool, typeSize: DynamicTypeSize) {
-            if self.typeSize != typeSize {
+        @discardableResult
+        func configure(title: String, metadata: String, description: String, expanded: Bool, typeSize: DynamicTypeSize) -> Bool {
+            let fontChanged = self.typeSize != typeSize
+            let titleChanged = titleLabel.text != title
+            let metadataChanged = metadataLabel.text != metadata
+            let descriptionChanged = descriptionText != description
+            guard fontChanged || titleChanged || metadataChanged || descriptionChanged || self.expanded != expanded else {
+                return false
+            }
+            if fontChanged {
                 self.typeSize = typeSize
                 let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
                 titleLabel.font = UIFontMetrics(forTextStyle: .title3).scaledFont(
                     for: AppFont.uiFont(ofSize: Self.titlePointSize, weight: .semibold), compatibleWith: traits)
                 metadataLabel.font = AppFont.preferred(.footnote, traits: traits)
-                descriptionView.font = AppFont.preferred(.subheadline, traits: traits)
+                descriptionView?.font = AppFont.preferred(.subheadline, traits: traits)
             }
             // Expansion never assigns or retypesets the title.
-            if titleLabel.text != title { titleLabel.text = title }
-            if metadataLabel.text != metadata { metadataLabel.text = metadata }
-            if descriptionView.text != description { descriptionView.text = description }
+            let previouslyHadDescription = hasDescription
+            if titleChanged { titleLabel.text = title }
+            if metadataChanged { metadataLabel.text = metadata }
+            if descriptionChanged {
+                descriptionText = description
+                needsDescriptionUpdate = true
+                hasDescription = !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            if fontChanged || titleChanged || metadataChanged || previouslyHadDescription != hasDescription {
+                cachedMeasurements = nil
+            } else if descriptionChanged {
+                cachedMeasurements?.descriptionHeight = nil
+            }
             self.expanded = expanded
-            hasDescription = !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            descriptionView.isHidden = !expanded || !hasDescription
+            if expanded && hasDescription {
+                let view = descriptionView ?? makeDescriptionView(typeSize: typeSize)
+                if needsDescriptionUpdate {
+                    view.text = descriptionText
+                    needsDescriptionUpdate = false
+                }
+                view.isHidden = false
+            } else {
+                descriptionView?.isHidden = true
+            }
             arrow.isHidden = !hasDescription
             arrow.image = UIImage(systemName: expanded ? "chevron.up" : "chevron.down",
                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
@@ -125,6 +154,24 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
             titleLabel.accessibilityValue = hasDescription ? (expanded ? String(localized: "已展开") : String(localized: "已收起")) : nil
             invalidateIntrinsicContentSize()
             setNeedsLayout()
+            return true
+        }
+
+        private func makeDescriptionView(typeSize: DynamicTypeSize) -> UITextView {
+            let view = UITextView()
+            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+            view.font = AppFont.preferred(.subheadline, traits: traits)
+            view.backgroundColor = .clear
+            view.textColor = Self.descriptionColor
+            view.isEditable = false
+            view.isSelectable = true
+            view.isScrollEnabled = false
+            view.textContainerInset = .zero
+            view.textContainer.lineFragmentPadding = 0
+            view.accessibilityIdentifier = "video.introduction.description"
+            insertSubview(view, belowSubview: arrow)
+            descriptionView = view
+            return view
         }
 
         private func measured(_ label: UILabel, width: CGFloat) -> CGFloat {
@@ -132,12 +179,31 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
         }
         private var titleTrailingInset: CGFloat { hasDescription ? Self.arrowWidth + Self.arrowGap : 0 }
 
-        func height(for width: CGFloat) -> CGFloat {
+        private func measurements(for width: CGFloat) -> Measurements {
             let contentWidth = max(1, width)
-            var height = 2 * Self.verticalInset + measured(titleLabel, width: contentWidth - titleTrailingInset)
-                + 6 + measured(metadataLabel, width: contentWidth)
-            if expanded && hasDescription {
-                height += Self.descriptionGap + ceil(descriptionView.sizeThatFits(CGSize(width: contentWidth, height: .greatestFiniteMagnitude)).height)
+            var result: Measurements
+            if let cachedMeasurements, cachedMeasurements.width == contentWidth {
+                result = cachedMeasurements
+            } else {
+                let titleWidth = max(1, contentWidth - titleTrailingInset)
+                result = Measurements(width: contentWidth, titleWidth: titleWidth,
+                    titleHeight: measured(titleLabel, width: titleWidth),
+                    metadataHeight: measured(metadataLabel, width: contentWidth))
+            }
+            // A collapsed card never needs TextKit to lay out its hidden body.
+            if expanded, hasDescription, let descriptionView, result.descriptionHeight == nil {
+                let proposal = CGSize(width: contentWidth, height: .greatestFiniteMagnitude)
+                result.descriptionHeight = ceil(descriptionView.sizeThatFits(proposal).height)
+            }
+            cachedMeasurements = result
+            return result
+        }
+
+        func height(for width: CGFloat) -> CGFloat {
+            let layout = measurements(for: width)
+            var height = 2 * Self.verticalInset + layout.titleHeight + 6 + layout.metadataHeight
+            if expanded, let bodyHeight = layout.descriptionHeight {
+                height += Self.descriptionGap + bodyHeight
             }
             return height
         }
@@ -147,24 +213,23 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             UIView.performWithoutAnimation {
-                let width = max(1, bounds.width)
-                let titleWidth = max(1, width - titleTrailingInset)
-                let titleHeight = measured(titleLabel, width: titleWidth)
-                titleLabel.frame = CGRect(x: 0, y: Self.verticalInset, width: titleWidth, height: titleHeight)
+                let layout = measurements(for: bounds.width)
+                titleLabel.frame = CGRect(x: 0, y: Self.verticalInset, width: layout.titleWidth, height: layout.titleHeight)
                 arrow.frame = CGRect(x: bounds.width - Self.arrowWidth, y: Self.verticalInset,
                                      width: Self.arrowWidth, height: titleLabel.font.lineHeight)
-                let metadataHeight = measured(metadataLabel, width: width)
-                metadataLabel.frame = CGRect(x: 0, y: titleLabel.frame.maxY + 6, width: width, height: metadataHeight)
-                let bodyHeight = ceil(descriptionView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
-                descriptionView.frame = CGRect(x: 0, y: metadataLabel.frame.maxY + Self.descriptionGap,
-                                               width: width, height: bodyHeight)
+                metadataLabel.frame = CGRect(x: 0, y: titleLabel.frame.maxY + 6, width: layout.width, height: layout.metadataHeight)
+                if expanded, let bodyHeight = layout.descriptionHeight {
+                    descriptionView?.frame = CGRect(x: 0, y: metadataLabel.frame.maxY + Self.descriptionGap,
+                                                    width: layout.width, height: bodyHeight)
+                }
             }
         }
         @objc private func toggle() { if hasDescription { onToggle?() } }
         @objc private func accessibilityToggle() -> Bool { toggle(); return hasDescription }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             // Leave text selection and its menu to UITextView.
-            !(touch.view?.isDescendant(of: descriptionView) ?? false)
+            guard let descriptionView else { return true }
+            return !(touch.view?.isDescendant(of: descriptionView) ?? false)
         }
     }
 }

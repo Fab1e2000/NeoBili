@@ -43,6 +43,16 @@ final class NowPlayingStore {
         else { requestPlayback() }
     }
 
+    func exitCasting(in castSession: CastSessionModel) async {
+        if let player, castSession.isCasting(mediaID: player.castMediaID) {
+            await player.resumeAfterCasting(in: castSession)
+        } else if let livePlayer, castSession.isCasting(mediaID: livePlayer.castMediaID) {
+            await livePlayer.resumeAfterCasting(in: castSession)
+        } else if castSession.isCastModeActive {
+            await castSession.stopCasting()
+        }
+    }
+
     func requestPlayback() {
         guard route != nil, !hasRequestedPlayback else { return }
         hasRequestedPlayback = true
@@ -85,6 +95,9 @@ final class NowPlayingStore {
     private(set) var dismissalPlaybackPhase: InlineVideoPlaybackPhase?
 
     var section: VideoPageSection = .description
+    private(set) var awaitsPageEntrance = false
+    var presentedDetailModel: VideoDetailViewModel? { awaitsPageEntrance ? nil : detailViewModel }
+
     var isDescriptionExpanded = false
     private(set) var selectedCid: Int?
 
@@ -133,6 +146,7 @@ final class NowPlayingStore {
     /// 当前会话已播过的稿件，用于自动连播跳过重复推荐。
     private var visitedBvids: Set<String> = []
     private var loadTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var commentLoadTask: Task<Void, Never>?
     private var playerLoadTask: Task<Void, Never>?
     private var detailLoadTask: Task<Void, Never>?
     private let detailModelFactory: @MainActor (VideoDetailRoute) -> VideoDetailViewModel
@@ -185,6 +199,7 @@ final class NowPlayingStore {
         }
         history.reset()
         visitedBvids.removeAll()
+        if !isExpanded { awaitsPageEntrance = true }
         start(newRoute)
         requestPageExpansion(from: sourceID)
     }
@@ -196,7 +211,7 @@ final class NowPlayingStore {
             return
         }
         guard route?.bvid != newRoute.bvid else { return }
-        if let route { history.record(route, activeCid: activeCid) }
+        if let route { history.record(route, activeCid: activeCid, detail: detailViewModel?.detail) }
         start(newRoute)
     }
 
@@ -207,7 +222,7 @@ final class NowPlayingStore {
 
     func openRelated(_ video: VideoSummary, forceAutoPlay: Bool) {
         if let route {
-            history.record(route, activeCid: activeCid)
+            history.record(route, activeCid: activeCid, detail: detailViewModel?.detail)
         }
         start(
             VideoDetailRoute(
@@ -215,7 +230,8 @@ final class NowPlayingStore {
                 cid: video.cid,
                 cover: video.pic,
                 title: video.title,
-                artist: video.owner.name, aid: video.aid, playbackEntry: video.playbackEntry.source == .other ? .related : video.playbackEntry
+                artist: video.owner.name, aid: video.aid, playbackEntry: video.playbackEntry.source == .other ? .related : video.playbackEntry,
+                dimension: video.dimension
             ),
             forceAutoPlay: forceAutoPlay
         )
@@ -230,7 +246,7 @@ final class NowPlayingStore {
     func openEpisode(_ episode: UgcSeasonEpisode, forceAutoPlay: Bool) {
         guard let bvid = episode.bvid else { return }
         if let route {
-            history.record(route, activeCid: activeCid)
+            history.record(route, activeCid: activeCid, detail: detailViewModel?.detail)
         }
         start(
             VideoDetailRoute(
@@ -238,7 +254,8 @@ final class NowPlayingStore {
                 cid: episode.cid,
                 cover: episode.arc?.pic,
                 title: episode.title,
-                artist: detailViewModel?.detail?.owner.name, playbackEntry: .collection
+                artist: detailViewModel?.detail?.owner.name, aid: episode.aid, playbackEntry: .collection,
+                dimension: episode.dimension
             ),
             forceAutoPlay: forceAutoPlay
         )
@@ -258,6 +275,7 @@ final class NowPlayingStore {
     func videoPageDidAppear() {
         guard isExpanded, hasMedia, !isVideoPageInteractionInProgress,
               !isVideoPageDismissalInProgress else { return }
+        awaitsPageEntrance = false
         presentationState.completeEntrance(returningTo: PlaybackWindowSettings.isEnabled(in: defaults)
             ? Self.miniPlayerTransitionSourceID : presentationState.entrySourceID)
     }
@@ -284,6 +302,7 @@ final class NowPlayingStore {
             isVideoPageDismissalInProgress = false
             dismissalPlaybackPhase = nil
             activeSession?.surfacePresentation = .page
+            videoPageDidAppear()
             if resume {
                 if let livePlayer { livePlayer.play() } else { player?.play() }
             }
@@ -327,6 +346,7 @@ final class NowPlayingStore {
     /// 关闭视频页并彻底停止播放。
     func close() {
         releaseOffline()
+        awaitsPageEntrance = false
         minimizeReleaseTask?.cancel()
         holdsTabBarMinimize = false
         pendingPresentationID = nil
@@ -403,17 +423,20 @@ final class NowPlayingStore {
         descriptionScroll = VideoDescriptionScrollState()
         commentsScroll = ScrollPosition(edge: .top)
         commentScrollBox.offset = 0
-        commentsViewModel = nil
+        commentsViewModel = newRoute.aid.flatMap { aid in
+            guard aid > 0 else { return nil }
+            return CommentsViewModel(oid: aid, type: 1, services: dependencies.services)
+        }
 
         let viewModel = detailModelFactory(newRoute)
         detailViewModel = viewModel
 
         loadDetail(viewModel)
-        // 相关视频和详情各自独立请求，互不等待。
-        loadTasks = [Task {
-            guard !Task.isCancelled else { return }
-            await viewModel.loadRelated()
-        }]
+        loadTasks = [
+            Task { await viewModel.loadRelated() },
+            Task { await viewModel.loadEntryExtras() }
+        ]
+        loadFirstComments()
 
         // 自动播放且入口带了 cid 时直接取流；手动播放只加载页面数据。
         startPlayerIfPossible()
@@ -427,7 +450,8 @@ final class NowPlayingStore {
     }
 
     private func loadDetail(_ viewModel: VideoDetailViewModel) {
-        detailLoadTask = Task { [weak self] in
+        detailLoadTask = Task(priority: .userInitiated) { [weak self] in
+            let commentRevision = self?.commentsViewModel?.mutationRevision
             await viewModel.load()
             guard !Task.isCancelled, let self, self.detailViewModel === viewModel else { return }
             defer {
@@ -436,7 +460,7 @@ final class NowPlayingStore {
             guard viewModel.detail != nil else { return }
             self.startPlayerIfPossible()
             self.refreshSystemMediaMetadata()
-            self.buildCommentsIfNeeded()
+            self.buildCommentsIfNeeded(since: commentRevision)
             await viewModel.loadExtras()
         }
     }
@@ -457,7 +481,7 @@ final class NowPlayingStore {
             bvid: route.bvid,
             cid: cid,
             aid: route.aid ?? detailViewModel?.detail?.aid ?? 0, playbackEntry: route.playbackEntry,
-            configuration: playbackConfiguration, dependencies: dependencies
+            configuration: playbackConfiguration, danmakuLoader: dependencies.loadDanmaku, dependencies: dependencies
         )
         newPlayer.onPlaybackEnded = { [weak self, weak newPlayer] in
             guard let self, let newPlayer else { return }
@@ -466,7 +490,7 @@ final class NowPlayingStore {
         newPlayer.session.surfacePresentation = isMiniPlayerPresented && !isVideoPageDismissalInProgress ? .mini : .page
         player = newPlayer
         refreshSystemMediaMetadata()
-        playerLoadTask = Task {
+        playerLoadTask = Task(priority: .userInitiated) {
             guard !Task.isCancelled else { return }
             await newPlayer.load()
         }
@@ -491,17 +515,32 @@ final class NowPlayingStore {
         )
     }
 
-    private func buildCommentsIfNeeded() {
-        guard let aid = detailViewModel?.detail?.aid else { return }
-        // 评论接口要用 av 号，所以只能等详情回来才能建这个视图模型。
-        if commentsViewModel?.oid != aid {
-            commentsViewModel = CommentsViewModel(oid: aid, type: 1, uploaderID: detailViewModel?.detail?.owner.mid,
-                                                 initialCount: detailViewModel?.detail?.stat.reply,
-                                                 services: dependencies.services)
+    private func buildCommentsIfNeeded(since commentRevision: Int?) {
+        guard let detail = detailViewModel?.detail, detail.aid > 0 else { return }
+        if let commentsViewModel, commentsViewModel.oid == detail.aid {
+            commentsViewModel.updateVideoContext(uploaderID: detail.owner.mid, initialCount: detail.stat.reply,
+                                                 since: commentRevision ?? commentsViewModel.mutationRevision)
+        } else {
+            commentsViewModel = CommentsViewModel(oid: detail.aid, type: 1, uploaderID: detail.owner.mid,
+                                                 initialCount: detail.stat.reply, services: dependencies.services)
+            loadFirstComments()
+        }
+    }
+
+    /// The page owns media presentation. The video session owns the comment request,
+    /// including when the comment collection has never entered the viewport.
+    private func loadFirstComments() {
+        commentLoadTask?.cancel()
+        guard let commentsViewModel else { return }
+        commentLoadTask = Task(priority: .utility) {
+            guard !Task.isCancelled else { return }
+            await commentsViewModel.loadInitial()
         }
     }
 
     private func cancelLoads() {
+        commentLoadTask?.cancel()
+        commentLoadTask = nil
         detailLoadTask?.cancel()
         detailLoadTask = nil
         playerLoadTask?.cancel()
@@ -562,8 +601,7 @@ final class NowPlayingStore {
 
     func handleCastPlaybackEnded(mediaID: String, castSession: CastSessionModel) {
         guard let player else { return }
-        let expectedID = player.isOffline ? "offline:\(player.bvid):\(player.cid)" : "video:\(player.bvid):\(player.cid)"
-        guard expectedID == mediaID else { return }
+        guard player.castMediaID == mediaID else { return }
         let action = resolveEndAction(sleepsAfterVideoEnd: player.sleepsAfterVideoEnd, player: player)
         applyEndAction(action, onSleep: { player.cancelSleepTimer() },
                        onLoop: { Task { await castSession.replayCurrentMedia() } })

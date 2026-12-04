@@ -51,7 +51,7 @@ final class ResolvedMenuRegistry<ID: Hashable> {
     }
 
     func track(_ marker: ResolvedMenuMarkerView<ID>) { markers[ObjectIdentifier(marker)] = marker }
-    fileprivate func untrack(_ marker: ResolvedMenuMarkerView<ID>) { markers.removeValue(forKey: ObjectIdentifier(marker)) }
+    func untrack(_ marker: ResolvedMenuMarkerView<ID>) { markers.removeValue(forKey: ObjectIdentifier(marker)) }
 
     func marker(at point: CGPoint, in scroll: UIView) -> ResolvedMenuMarkerView<ID>? {
         guard scroll.bounds.contains(point) else { return nil }

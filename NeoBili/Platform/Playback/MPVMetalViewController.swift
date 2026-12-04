@@ -9,13 +9,17 @@ import UIKit
 final class MPVMetalViewController: UIViewController {
     private(set) var videoOutput = PlayerVideoOutputState()
     private let engine: MPVEngine
-    private let metalLayer = MPVMetalLayer()
+    private let devicePreparation: MPVMetalDevice.Preparation
+    private var metalLayer: MPVMetalLayer?
+    private var surfaceTask: Task<Void, Never>?
+    private var isStopped = false
     private var stableSurfaceSize: CGSize = .zero
     private var displayAspectRatio: Double?
 
     var onEvent: ((PlayerPlaybackEvent) -> Void)?
 
-    init(configuration: VideoPlaybackConfiguration) {
+    init(configuration: VideoPlaybackConfiguration, devicePreparation: MPVMetalDevice.Preparation) {
+        self.devicePreparation = devicePreparation
         engine = MPVEngine(configuration: configuration)
         super.init(nibName: nil, bundle: nil)
         engine.onEvent = { [weak self] event in
@@ -38,6 +42,38 @@ final class MPVMetalViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .black
         view.clipsToBounds = true
+        guard !isStopped else { return }
+        videoOutput.isBackgrounded = UIApplication.shared.applicationState == .background
+        // SwiftUI may mount the view before a playback source arrives.
+        surfaceTask = Task { [weak self, devicePreparation] in
+            _ = await devicePreparation.value
+            guard !Task.isCancelled else { return }
+            self?.installPreparedLayer()
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification, object: nil
+        )
+    }
+
+    /// A source may arrive before SwiftUI mounts the view. Native initialization
+    /// has to enter the engine queue before loadfile, including on this path.
+    func prepareForPlayback(whileCurrent isCurrent: () -> Bool) async {
+        if metalLayer != nil { return }
+        _ = await devicePreparation.value
+        guard !isStopped, !Task.isCancelled, isCurrent() else { return }
+        loadViewIfNeeded()
+        installPreparedLayer()
+    }
+
+    private func installPreparedLayer() {
+        guard !isStopped, metalLayer == nil else { return }
+        let metalLayer = MPVMetalLayer()
+        self.metalLayer = metalLayer
         metalLayer.contentsScale = traitCollection.displayScale
         // 始终按设备横屏的完整像素尺寸渲染。内联与全屏只改变 layer 的显示
         // 几何，不改变 Vulkan surface，因此整个方向动画都不需要重建 swapchain。
@@ -58,17 +94,7 @@ final class MPVMetalViewController: UIViewController {
         layoutMetalLayer()
 
         engine.start(renderingInto: metalLayer)
-        videoOutput.isBackgrounded = UIApplication.shared.applicationState == .background
         engine.setVideoEnabled(videoOutput.isEnabled)
-
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleDidEnterBackground),
-            name: UIApplication.didEnterBackgroundNotification, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleWillEnterForeground),
-            name: UIApplication.willEnterForegroundNotification, object: nil
-        )
     }
 
     override func viewDidLayoutSubviews() {
@@ -90,6 +116,7 @@ final class MPVMetalViewController: UIViewController {
     }
 
     private func layoutMetalLayer() {
+        guard let metalLayer else { return }
         // The outer UIKit zoom already interpolates geometry. An implicit
         // animation on the Metal sublayer starts a second easing at release.
         CATransaction.begin()
@@ -135,6 +162,8 @@ final class MPVMetalViewController: UIViewController {
     func seek(to seconds: TimeInterval) { engine.seek(to: seconds) }
 
     func stop(afterStopped: (@MainActor @Sendable () -> Void)? = nil) {
+        isStopped = true
+        surfaceTask?.cancel()
         NotificationCenter.default.removeObserver(self)
         engine.stop(afterStopped: afterStopped)
     }
@@ -145,7 +174,7 @@ final class MPVMetalViewController: UIViewController {
     func setVideoPresentation(_ presentation: PlayerSurfacePresentation) {
         let previous = videoOutput.isEnabled
         videoOutput.presentation = presentation
-        if isViewLoaded, previous != videoOutput.isEnabled {
+        if metalLayer != nil, previous != videoOutput.isEnabled {
             engine.setVideoEnabled(videoOutput.isEnabled)
         }
     }
@@ -153,7 +182,7 @@ final class MPVMetalViewController: UIViewController {
     private func setBackgrounded(_ backgrounded: Bool) {
         let previous = videoOutput.isEnabled
         videoOutput.isBackgrounded = backgrounded
-        if previous != videoOutput.isEnabled { engine.setVideoEnabled(videoOutput.isEnabled) }
+        if metalLayer != nil, previous != videoOutput.isEnabled { engine.setVideoEnabled(videoOutput.isEnabled) }
     }
 
     @objc private func handleDidEnterBackground() { setBackgrounded(true) }

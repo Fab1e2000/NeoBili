@@ -56,7 +56,7 @@ struct PlayerTimeline: View {
                         Color.clear.frame(width: width, height: 0)
                             .overlay(alignment: .bottom) {
                                 VideoSeekPreview(video: preview.video, seconds: preview.seconds,
-                                                 store: progress.previewStore ?? storyboardStore, chapter: chapter)
+                                                 store: progressSource.previewStore ?? storyboardStore, chapter: chapter)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .position(x: min(max(focus, width / 2), geometry.size.width - width / 2),

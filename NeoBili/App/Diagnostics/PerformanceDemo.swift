@@ -261,8 +261,9 @@ struct PerformanceDemoControl: View {
     var body: some View {
         Button { showing = true } label: {
             Label(demo.recording ? "采集中" : "性能 Demo", systemImage: "gauge.with.dots.needle.67percent")
-                .font(.app(.caption)).padding(10).background(.regularMaterial, in: Capsule())
+                .font(.app(.caption))
         }
+        .buttonStyle(.glass)
         .padding(.trailing, 12)
         .videoTransitionSource("performance-entry", in: transition)
         .task { demo.attach(store) }

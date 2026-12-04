@@ -27,7 +27,7 @@ enum HomeFeedRow: Identifiable, Equatable {
     }
 
     /// Preserve row/marker ordering while giving each card its own native cell.
-    static func collectionItems(_ rows: [HomeFeedRow]) -> [HomeFeedItem] {
+    static func collectionItems(_ rows: some Collection<HomeFeedRow>) -> [HomeFeedItem] {
         rows.flatMap { row -> [HomeFeedItem] in
             switch row {
             case .videos(let videos): videos.map(HomeFeedItem.video)
@@ -37,46 +37,52 @@ enum HomeFeedRow: Identifiable, Equatable {
     }
 
     static func group(_ items: [HomeFeedItem]) -> [HomeFeedRow] {
-        var rows: [HomeFeedRow] = []
-        var pending: [VideoSummary] = []
-        // A filtered ad can leave one normal card before a full-width card.
-        // Keep that slot open until the next normal card arrives, then emit the
-        // intervening large cards/marker. Card metadata and source order stay intact.
-        var deferred: [HomeFeedRow] = []
-        for item in items {
+        var packing = Packing()
+        for item in items { packing.append(item) }
+        return packing.rows
+    }
+
+    /// A later page can supply the partner for a single card. Keep the unfinished
+    /// pair and its intervening full-width items separate from the settled rows.
+    struct Packing {
+        private var settled: [HomeFeedRow] = []
+        private var pending: VideoSummary?
+        private var deferred: [HomeFeedRow] = []
+
+        mutating func append(_ item: HomeFeedItem) {
+            let fullWidth: HomeFeedRow
             switch item {
-            case .video(let video):
-                if video.isLargeRecommendationCard {
-                    if pending.isEmpty { rows.append(.videos([video])) }
-                    else { deferred.append(.videos([video])) }
-                    continue
-                }
-                pending.append(video)
-                if pending.count == 2 {
-                    rows.append(.videos(pending))
-                    pending = []
-                    rows.append(contentsOf: deferred)
+            case .video(let video) where !video.isLargeRecommendationCard:
+                if let first = pending {
+                    settled.append(.videos([first, video]))
+                    settled.append(contentsOf: deferred)
                     deferred.removeAll(keepingCapacity: true)
+                    pending = nil
+                } else {
+                    pending = video
                 }
-            case .lastSeen:
-                if pending.isEmpty { rows.append(.lastSeen) }
-                else { deferred.append(.lastSeen) }
+                return
+            case .video(let video): fullWidth = .videos([video])
+            case .lastSeen: fullWidth = .lastSeen
             }
+            if pending == nil { settled.append(fullWidth) }
+            else { deferred.append(fullWidth) }
         }
-        if !pending.isEmpty {
-            // With no partner left, keep the single card at the end of its batch,
-            // after its large cards. Never move a new card below the refresh marker.
+
+        var rows: [HomeFeedRow] {
+            guard let pending else { return settled }
+            var result = settled
             if let marker = deferred.firstIndex(of: .lastSeen) {
-                rows.append(contentsOf: deferred[..<marker])
-                rows.append(.videos(pending))
+                result.append(contentsOf: deferred[..<marker])
+                result.append(.videos([pending]))
                 let earlier = deferred.dropFirst(marker + 1)
-                if !earlier.isEmpty { rows.append(.lastSeen); rows.append(contentsOf: earlier) }
+                if !earlier.isEmpty { result.append(.lastSeen); result.append(contentsOf: earlier) }
             } else {
-                rows.append(contentsOf: deferred)
-                rows.append(.videos(pending))
+                result.append(contentsOf: deferred)
+                result.append(.videos([pending]))
             }
+            return result
         }
-        return rows
     }
 }
 
@@ -101,6 +107,7 @@ final class HomeViewModel {
     @ObservationIgnored let filtering: VideoFilterDependencies
     @ObservationIgnored private let feedbackService: RecommendationService
     private(set) var videos: [VideoSummary] = []
+    @ObservationIgnored private var videoIDs: Set<String> = []
     private(set) var exposurePolicy = RecommendationExposurePolicy()
     private(set) var isLoading = false
     private(set) var isLoadingMore = false
@@ -196,8 +203,12 @@ final class HomeViewModel {
                 let removed = videos.prefix(boundary).count { $0.owner.mid == owner.mid }
                 lastRefreshAt = boundary - removed
             }
-            videos.removeAll { $0.owner.mid == owner.mid }
-            videosRevision += 1
+            videos.removeAll { video in
+                guard video.owner.mid == owner.mid else { return false }
+                videoIDs.remove(video.bvid)
+                return true
+            }
+            rowsCache = nil
             return String(localized: "已拉黑 \(owner.name)")
         } catch {
             guard currentSessionID() == session, !Task.isCancelled, !error.isCancellation else { return nil }
@@ -209,7 +220,8 @@ final class HomeViewModel {
     private func remove(_ video: VideoSummary) {
         guard let index = videos.firstIndex(where: { $0.bvid == video.bvid }) else { return }
         videos.remove(at: index)
-        videosRevision += 1
+        videoIDs.remove(video.bvid)
+        rowsCache = nil
         if let lastRefreshAt, index < lastRefreshAt { self.lastRefreshAt = lastRefreshAt - 1 }
     }
 
@@ -229,41 +241,55 @@ final class HomeViewModel {
 
     /// 页面真正显示的过滤/分组结果。body 会在刷新淡入等无关状态变化时反复求值，
     /// 输入（列表、刷新边界、过滤设置、元数据版本）不变时直接复用。
-    @ObservationIgnored private var rowsCache: (key: RowsKey, rows: [HomeFeedRow])?
+    @ObservationIgnored private var rowsCache: RowsCache?
+    private struct RowsCache {
+        let key: RowsKey
+        let sourceCount: Int
+        let packing: HomeFeedRow.Packing
+        let rows: [HomeFeedRow]
+    }
     private struct RowsKey: Equatable {
-        let videos: Int
         let refreshBoundary: Int?
         let hidesPortraitVideos: Bool
         let minimumSeconds: Int
         let metadataRevision: Int
     }
-    @ObservationIgnored private var videosRevision = 0
 #if NEOBILI_REGRESSION
     private(set) var feedRowsComputationCount = 0
 #endif
 
-    /// 保留原始列表，设置变化时只重算页面内容，关闭过滤后无需重新请求。
+    /// Only pagination retains the cached packing. Replacements and removals
+    /// clear it even if the new list has the same count and refresh boundary.
     func feedRows(hidingKnownPortraitVideos hidesPortraitVideos: Bool) -> [HomeFeedRow] {
-        let key = RowsKey(videos: videosRevision,
-                          refreshBoundary: lastRefreshAt,
-                          hidesPortraitVideos: hidesPortraitVideos,
-                          minimumSeconds: filtering.duration.minimumSeconds,
-                          metadataRevision: filtering.metadata.metadataRevision)
-        if let cache = rowsCache, cache.key == key { return cache.rows }
-        let visibleItems = feedItems.filter { item in
-            guard case .video(let video) = item else { return true }
-            return video.canDisplayVideo(hidingPortrait: hidesPortraitVideos, filtering: self.filtering)
+        let minimum = filtering.duration.minimumSeconds
+        let filtersVideos = hidesPortraitVideos || minimum > 0
+        let key = RowsKey(refreshBoundary: lastRefreshAt, hidesPortraitVideos: hidesPortraitVideos,
+                          minimumSeconds: minimum, metadataRevision: filtersVideos ? filtering.metadata.metadataRevision : 0)
+        let cached = rowsCache.flatMap { $0.key == key ? $0 : nil }
+        let videos = self.videos
+        if let cached, cached.sourceCount == videos.count { return cached.rows }
+        // When filtering, a cached dimension or duration may have expired since the previous page.
+        let previous = filtersVideos ? nil : cached
+        var packing = previous?.packing ?? HomeFeedRow.Packing()
+        for index in (previous?.sourceCount ?? 0)..<videos.count {
+            if previous == nil, index == lastRefreshAt { packing.append(.lastSeen) }
+            let video = videos[index]
+            if !filtersVideos || video.canDisplayVideo(hidingPortrait: hidesPortraitVideos, filtering: filtering) {
+                packing.append(.video(video))
+            }
         }
-        let rows = HomeFeedRow.group(visibleItems)
+        if previous == nil, lastRefreshAt == videos.count { packing.append(.lastSeen) }
+        let rows = packing.rows
 #if NEOBILI_REGRESSION
         feedRowsComputationCount += 1
 #endif
-        rowsCache = (key, rows)
+        rowsCache = RowsCache(key: key, sourceCount: videos.count, packing: packing, rows: rows)
         return rows
     }
 
     func hasVisibleVideos(hidingKnownPortraitVideos hidesPortraitVideos: Bool) -> Bool {
-        videos.contains { $0.canDisplayVideo(hidingPortrait: hidesPortraitVideos, filtering: self.filtering) }
+        guard hidesPortraitVideos || filtering.duration.minimumSeconds > 0 else { return !videos.isEmpty }
+        return videos.contains { $0.canDisplayVideo(hidingPortrait: hidesPortraitVideos, filtering: self.filtering) }
     }
 
     private var nextRequest: RecommendationRequest?
@@ -273,8 +299,7 @@ final class HomeViewModel {
     private let fetchRecommendations: (RecommendationRequest) async throws -> RecommendationBatch
     /// 刷新拿到的新批次先寄存在这里，等界面把旧卡片淡尽再合并进列表。
     /// 数据一到就换列表的话，用户会看到旧卡片在半透明状态下突然变成新卡片。
-    private var pendingRefresh: (videos: [VideoSummary], refreshCursor: Int?, session: UUID, source: RecommendationRequest.Source)?
-    private var stageNextRefresh = false
+    private var pendingRefresh: (batch: RecommendationBatch, session: UUID)?
     private var activeLoadTask: Task<Void, Never>?
     private var activeLoadID: UUID?
 
@@ -341,17 +366,15 @@ final class HomeViewModel {
     func refresh(staged: Bool = false, userInitiated: Bool = false) async {
         if userInitiated, isLoading { return }
         // App 刷新取当前已采纳批次的首游标；网页刷新仍从第一页开始。
-        stageNextRefresh = staged
-        await startLoad(reason: .refresh, replacingActiveLoad: true)
+        await startLoad(reason: .refresh, replacingActiveLoad: true, staged: staged)
     }
 
-    /// 把寄存的新批次合并进列表。没有寄存内容（请求失败、或者没有新推荐）时什么都不做。
+    /// 将寄存批次的列表、游标与曝光规则一并换入。
     func commitStagedRefresh() {
-        guard let batch = pendingRefresh else { return }
+        guard let pending = pendingRefresh else { return }
         pendingRefresh = nil
-        guard batch.session == currentSessionID(), batch.source == source else { return }
-        applyRefresh(batch.videos)
-        appRefreshCursor = batch.refreshCursor ?? 0
+        guard pending.session == currentSessionID() else { return }
+        applyRefresh(pending.batch)
     }
 
     /// 离开页面、换账号或刷新被取消时丢弃寄存批次，避免它一直挡住分页。
@@ -360,7 +383,7 @@ final class HomeViewModel {
     }
 
     func loadMoreIfNeeded(current video: VideoSummary, hidingKnownPortraitVideos hidesPortraitVideos: Bool = false) async {
-        guard !isLoading, pendingRefresh == nil else { return }
+        guard !isLoading, pendingRefresh == nil, nextRequest != nil else { return }
         // 每张卡出现都会调用：只从末尾往前看最后 5 张可见视频，
         // 不在滚动时把整个列表过滤一遍。
         let tail = videos.reversed().lazy
@@ -376,10 +399,11 @@ final class HomeViewModel {
 
     /// 网络任务由 ViewModel 自己持有，不再依附某一张正在滚动的卡片。
     /// 因此 SwiftUI 回收卡片或结束下拉动画时，请求不会被意外取消。
-    private func startLoad(reason: LoadReason, replacingActiveLoad: Bool) async {
-        // 淡出动画结束前，旧卡片仍可能触发分页回调。新批次尚未提交时
-        // 不能把它的下一页追加到旧列表，否则刷新边界与游标都会错位。
-        if reason == .loadMore, pendingRefresh != nil { return }
+    private func startLoad(reason: LoadReason, replacingActiveLoad: Bool, staged: Bool = false) async {
+        // 旧卡片仍可能触发分页。等新批次提交，并且还有下一页时，才改变加载和错误状态。
+        if reason == .loadMore {
+            guard pendingRefresh == nil, nextRequest != nil else { return }
+        }
         if let activeLoadTask {
             guard replacingActiveLoad else {
                 await activeLoadTask.value
@@ -396,7 +420,7 @@ final class HomeViewModel {
 
         let task = Task { [weak self] in
             guard let self else { return }
-            await self.performLoad(reason: reason, loadID: loadID)
+            await self.performLoad(reason: reason, loadID: loadID, staged: staged)
         }
         activeLoadTask = task
         await task.value
@@ -406,7 +430,7 @@ final class HomeViewModel {
         }
     }
 
-    private func performLoad(reason: LoadReason, loadID: UUID) async {
+    private func performLoad(reason: LoadReason, loadID: UUID, staged: Bool) async {
         guard activeLoadID == loadID, !Task.isCancelled else { return }
         defer {
             if activeLoadID == loadID {
@@ -441,23 +465,17 @@ final class HomeViewModel {
             try Task.checkCancellation()
             let response = try await fetchRecommendations(request)
             guard activeLoadID == loadID, !Task.isCancelled, currentSessionID() == session else { return }
-            // 即使这一页全被过滤或去重，仍以原始响应推进；过期请求不能写回游标。
-            nextRequest = response.nextRequest
-            exposurePolicy = response.exposurePolicy ?? .init()
-            let newBatch = response.videos
-            guard !newBatch.isEmpty else { return }
-
             switch reason {
             case .refresh:
-                if stageNextRefresh {
-                    pendingRefresh = (newBatch, response.refreshCursor, session, source)
+                if staged {
+                    pendingRefresh = (response, session)
                 } else {
-                    applyRefresh(newBatch)
-                    appRefreshCursor = response.refreshCursor ?? 0
+                    applyRefresh(response)
                 }
             case .initial, .loadMore:
+                applyPageMetadata(response)
                 let wasEmpty = videos.isEmpty
-                appendUnique(newBatch)
+                appendUnique(response.videos)
                 if wasEmpty, !videos.isEmpty { appRefreshCursor = response.refreshCursor ?? 0 }
             }
         } catch {
@@ -467,42 +485,42 @@ final class HomeViewModel {
         }
     }
 
+    private func applyPageMetadata(_ batch: RecommendationBatch) {
+        // 即使这一页全被过滤或去重，仍以原始响应推进。
+        nextRequest = batch.nextRequest
+        exposurePolicy = batch.exposurePolicy ?? .init()
+    }
+
     /// 复刻 PiliPlus 的保留刷新：新内容放在上面，旧内容接在提示卡之后。
     /// 旧列表超过 200 条时只保留前 50 条，避免连续刷新让内存无限增长。
-    /// 两项都可以在推荐流设置里关掉：不保留就整页换新，不提示就不插提示卡。
-    private func applyRefresh(_ batch: [VideoSummary]) {
-        let newVideos = Self.removingDuplicates(from: batch)
+    private func applyRefresh(_ batch: RecommendationBatch) {
+        applyPageMetadata(batch)
+        var refreshedIDs: Set<String> = []
+        let newVideos = batch.videos.filter { refreshedIDs.insert($0.bvid).inserted }
         guard !newVideos.isEmpty else { return }
+        appRefreshCursor = batch.refreshCursor ?? 0
 
-        let keepsLastData = defaults.object(forKey: RecommendationFilter.keepLastDataKey) as? Bool ?? true
-        guard keepsLastData, !videos.isEmpty else {
+        guard !videos.isEmpty else {
+            videoIDs = refreshedIDs
             videos = newVideos
-            videosRevision += 1
+            rowsCache = nil
             lastRefreshAt = nil
             return
         }
 
         let keepCount = videos.count > 200 ? 50 : videos.count
-        let newIDs = Set(newVideos.map(\.bvid))
-        let previousVideos = videos.prefix(keepCount).filter { !newIDs.contains($0.bvid) }
+        let previousVideos = videos.prefix(keepCount).filter { refreshedIDs.insert($0.bvid).inserted }
 
+        videoIDs = refreshedIDs
         videos = newVideos + previousVideos
-        videosRevision += 1
-        let showsTip = defaults.object(forKey: RecommendationFilter.lastSeenTipKey) as? Bool ?? true
-        lastRefreshAt = previousVideos.isEmpty || !showsTip ? nil : newVideos.count
+        rowsCache = nil
+        lastRefreshAt = previousVideos.isEmpty ? nil : newVideos.count
     }
 
     /// 分页只追加尚未出现的视频，避免重复 bvid 破坏 SwiftUI 卡片标识。
     private func appendUnique(_ batch: [VideoSummary]) {
-        let existingIDs = Set(videos.map(\.bvid))
-        let uniqueBatch = Self.removingDuplicates(from: batch)
-            .filter { !existingIDs.contains($0.bvid) }
+        let uniqueBatch = batch.filter { videoIDs.insert($0.bvid).inserted }
+        guard !uniqueBatch.isEmpty else { return }
         videos.append(contentsOf: uniqueBatch)
-        if !uniqueBatch.isEmpty { videosRevision += 1 }
-    }
-
-    private static func removingDuplicates(from videos: [VideoSummary]) -> [VideoSummary] {
-        var seen = Set<String>()
-        return videos.filter { seen.insert($0.bvid).inserted }
     }
 }

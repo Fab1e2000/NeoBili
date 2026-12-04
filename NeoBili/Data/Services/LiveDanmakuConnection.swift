@@ -84,6 +84,7 @@ public final class LiveDanmakuConnection: LiveDanmakuStreaming {
             if await runReceiveLoop(generation: generation, authDeadline: Date().addingTimeInterval(8)) {
                 return
             }
+            guard generation == connectGeneration, !Task.isCancelled else { return }
             task?.cancel(with: .goingAway, reason: nil)
             connection = .connecting
         }
@@ -121,14 +122,14 @@ public final class LiveDanmakuConnection: LiveDanmakuStreaming {
             do {
                 let message = try await socket.receive()
                 guard generation == connectGeneration else { return true }
-                switch message {
-                case .data(let data):
-                    apply(await frameDecoder.decode(data))
-                case .string(let text):
-                    apply(await frameDecoder.decode(text: text))
-                @unknown default:
-                    break
+                await decodeAndApply {
+                    switch message {
+                    case .data(let data): await frameDecoder.decode(data)
+                    case .string(let text): await frameDecoder.decode(text: text)
+                    @unknown default: []
+                    }
                 }
+                guard generation == connectGeneration, !Task.isCancelled else { return true }
                 if connection == .connected, heartbeatTask == nil {
                     startHeartbeat()
                 }
@@ -158,11 +159,20 @@ public final class LiveDanmakuConnection: LiveDanmakuStreaming {
     /// 同步入口：测试与已经持有整帧的调用方。生产接收循环走解码 actor，
     /// 同样的纯计算不会占用主线程。
     func handleFrame(_ data: Data) {
-        apply(LiveDanmakuFrameDecoding.decode(data))
+        apply(LiveDanmakuFrameDecoding.decode(data), generation: connectGeneration)
     }
 
-    private func apply(_ frames: [LiveDanmakuDecodedFrame]) {
+    func decodeAndApply(_ decode: @MainActor () async -> [LiveDanmakuDecodedFrame]) async {
+        let generation = connectGeneration
+        let frames = await decode()
+        guard !Task.isCancelled else { return }
+        apply(frames, generation: generation)
+    }
+
+    private func apply(_ frames: [LiveDanmakuDecodedFrame], generation: Int) {
         for frame in frames {
+            // Decoding suspends the receive loop, and an event handler can also stop the connection.
+            guard generation == connectGeneration else { return }
             switch frame {
             case .event(let event):
                 onEvent?(event)

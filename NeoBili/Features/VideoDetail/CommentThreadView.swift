@@ -41,75 +41,39 @@ private struct CommentThreadHost: ViewModifier {
     }
 }
 
-/// 一条评论的单独页面：上面是这条评论本身，下面是它的全部回复。
-///
-/// 回复用的是和一级评论同一个 `CommentRow`，所以头像、表情、配图、时间、
-/// 点赞按钮全都现成——点赞走同一个 `toggleLike`，接口本来就按 rpid 认，
-/// 楼中楼和一级评论没有区别。
+/// 根评论与全部回复共用视频评论区的原生列表和滚动资源生命周期。
 struct CommentThreadView: View {
     let root: Comment
     let viewModel: CommentsViewModel
-    private let showsLoadingSkeleton: Bool
-    private let actions: CommentRowActions
+    let showsLoadingSkeleton: Bool
 
+    @State private var projection = CommentThreadRows()
     @Environment(\.dismiss) private var dismiss
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(CardAnimationSettings.masterKey) private var cardAnimations = CardAnimationSettings.defaultValue
 
     init(root: Comment, viewModel: CommentsViewModel, showsLoadingSkeleton: Bool = false) {
         self.root = root
         self.viewModel = viewModel
         self.showsLoadingSkeleton = showsLoadingSkeleton
-        self.actions = CommentRowActions(viewModel: viewModel)
     }
 
-    private var replies: [Comment] { viewModel.allReplies(for: root) }
-
     var body: some View {
-        let replies = replies
-        let tailIDs = Set(replies.suffix(3).map(\.id))
+        let rows = projection.rows(root: root, model: viewModel)
         NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    // 根评论自己不再画楼中楼那一块——它下面接的就是全部回复。
-                    CommentRow(model: viewModel.rowModel(for: viewModel.currentRoot(root),
-                                                         root: root, showsReplies: false),
-                               actions: actions)
-                        .equatable()
-                        .padding(.horizontal, CommentLayout.pageHorizontalInset)
-                        .padding(.vertical, CommentLayout.rowVerticalPadding)
-
-                    Divider()
-
-                    sectionHeader
-
-                    ForEach(replies) { reply in
-                        let loadsMore = tailIDs.contains(reply.id)
-                        CommentRow(model: viewModel.rowModel(for: reply, root: root, showsReplies: false),
-                                   actions: actions)
-                            .equatable()
-                            .removalFillTransition()
-                            .padding(.horizontal, CommentLayout.pageHorizontalInset)
-                            .padding(.vertical, CommentLayout.rowVerticalPadding)
-                            .task(id: loadsMore) {
-                                guard loadsMore else { return }
-                                await viewModel.loadMoreRepliesIfNeeded(current: reply, root: root)
-                            }
-                    }
-
-                    footer
-                }
-                .commentMenuHost(viewModel: viewModel)
-                .removalFill(ids: replies.map(\.id), enabled: cardAnimations && !reduceMotion)
+            // 顶部下拉由系统接管：回复列表不安装刷新控件。
+            GeometryReader { viewport in
+                // Bridge the composer's safe area to UIKit in the same layout pass.
+                CommentCollectionView(viewModel: viewModel, rows: rows, rowsRevision: projection.revision, scrollRevision: 0,
+                                      threadChange: projection.change,
+                                      animatesRemoval: !reduceMotion, thread: root,
+                                      showsReplySkeleton: showsLoadingSkeleton, composerBottomInset: viewport.safeAreaInsets.bottom)
+                    .ignoresSafeArea(edges: .bottom)
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
-            .scrollEdgeEffectHidden(true, for: .bottom)
+            .commentMenuHost(viewModel: viewModel, nativeList: true)
             .background(Color(uiColor: .systemBackground))
-            .commentComposer(viewModel: viewModel, root: root)
+            .commentComposer(viewModel: viewModel, root: root, usesNativeScrollEdge: true)
             .commentAuthorHost()
-            // 顶部下拉留给 sheet 退出。列表停在顶部时，系统接手向下拖动；
-            // 离开顶部时仍由列表滚动。刷新控件会抢走这段手势。
             .navigationTitle("回复")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -117,16 +81,14 @@ struct CommentThreadView: View {
                     Button("关闭", systemImage: "xmark") { dismiss() }
                 }
             }
-            // 这一页在 sheet 里，父级的图片查看器盖不进来，自己挂一个。
             .imageViewerHost()
             .commentLinkHost(beforeOpeningVideo: { dismiss() })
         }
         .presentationDragIndicator(.visible)
         .task { await viewModel.loadRepliesIfNeeded(for: root) }
-        .onChange(of: viewModel.deletedIDs.contains(root.id)) { _, deleted in
+        .onChange(of: viewModel.deletedIDs.contains(root.id), initial: true) { _, deleted in
             if deleted { dismiss() }
         }
-        // 和评论列表一样走非模态浮层，别用 alert 去和外层的 present 抢。
         .onChange(of: viewModel.actionMessage) { _, message in
             guard let message else { return }
             feedback.show(message)
@@ -134,34 +96,108 @@ struct CommentThreadView: View {
         }
         .actionFeedbackOverlay()
     }
+}
 
-    private var sectionHeader: some View {
-        let count = viewModel.replyCount(for: root)
-        return Text(count > 0 ? String(localized: "全部回复 \(count)") : String(localized: "全部回复"))
-            .font(.app(.footnote, weight: .semibold))
-            .foregroundStyle(.primary.opacity(CommentLayout.emphasisOpacity))
-            .padding(.horizontal, CommentLayout.pageHorizontalInset)
-            .padding(.top, 14)
-            .padding(.bottom, 6)
-    }
+/// One cache per presented thread. The sheet keeps reading the model's observable
+/// inputs even on a hit, so a later mutation still invalidates the view.
+@MainActor
+final class CommentThreadRows {
+    private struct Appearance {
+        let expanded: Set<Int>
+        let deleting: Set<Int>
+        let pinned: Set<Int>
+        let likes: [Int: Bool]
+        let uploader: Int?
 
-    @ViewBuilder
-    private var footer: some View {
-        if showsLoadingSkeleton, viewModel.isWaitingForFirstReplies(root) {
-            VideoCommentSkeleton(rowCount: 2, label: "正在加载回复")
-        } else if viewModel.isLoadingReplies(root) {
-            LoadingTaskAnchor()
-                .frame(maxWidth: .infinity)
-                .padding()
-        } else if let error = viewModel.replyErrors[root.id] {
-            InlineLoadFailure(title: replies.isEmpty ? "回复加载失败" : "无法加载更多回复",
-                              message: error) {
-                Task { await viewModel.retryReplies(for: root) }
+        @MainActor init(_ model: CommentsViewModel) {
+            expanded = model.expandedIDs
+            deleting = model.deletingIDs
+            pinned = model.pinnedIDs
+            likes = model.likeOverrides
+            uploader = model.uploaderID
+        }
+
+        func changes(from old: Self) -> Set<Int> {
+            var ids = expanded.symmetricDifference(old.expanded)
+            ids.formUnion(deleting.symmetricDifference(old.deleting))
+            ids.formUnion(pinned.symmetricDifference(old.pinned))
+            if likes != old.likes {
+                ids.formUnion(likes.keys.filter { likes[$0] != old.likes[$0] })
+                ids.formUnion(old.likes.keys.filter { likes[$0] == nil })
             }
-        } else if replies.isEmpty {
-            ContentUnavailableView("还没有回复", systemImage: "bubble.left")
-                .padding(.vertical, 40)
+            return ids
         }
     }
 
+    private var appearance: Appearance?
+    private var replyRoot: Comment?
+    private var replies: [Comment] = []
+    private var result: [CommentRowModel] = []
+    private var indices: [Int: Int] = [:]
+    private(set) var revision = 0
+    private(set) var change: CommentsViewModel.RowChange?
+#if NEOBILI_REGRESSION
+    private(set) var projectionCount = 0
+#endif
+
+    func rows(root: Comment, model: CommentsViewModel) -> [CommentRowModel] {
+        let current = model.currentRoot(root)
+        let next = model.allReplies(for: root)
+        let state = Appearance(model)
+        let sameThread = replyRoot == root
+        var changed = appearance.map { state.changes(from: $0) } ?? []
+        if current != result.first?.comment { changed.insert(root.id) }
+
+        func project(_ comment: Comment, parent: Comment?) -> CommentRowModel {
+#if NEOBILI_REGRESSION
+            projectionCount += 1
+#endif
+            return model.rowModel(for: comment, root: parent, showsReplies: false)
+        }
+
+        if sameThread, result.count == next.count + 1, next == replies {
+            if state.uploader != appearance?.uploader {
+                for row in result where row.isUploader != model.isUploader(row.comment) {
+                    changed.insert(row.comment.id)
+                }
+            }
+            changed = changed.filter { indices[$0] != nil }
+            if !changed.isEmpty {
+                for id in changed {
+                    guard let index = indices[id] else { continue }
+                    result[index] = project(index == 0 ? current : next[index - 1], parent: index == 0 ? nil : root)
+                }
+                change = .init(baseRevision: revision, changedIDs: changed, appendedCount: 0)
+                revision += 1
+            }
+        } else {
+            let oldCount = result.count
+            var rows: [CommentRowModel] = []
+            var positions: [Int: Int] = [:]
+            func append(_ comment: Comment, parent: Comment?) {
+                let id = comment.id
+                positions[id] = rows.count
+                if sameThread, !changed.contains(id), let index = indices[id],
+                   result[index].comment == comment, result[index].isUploader == model.isUploader(comment) {
+                    rows.append(result[index])
+                } else {
+                    if indices[id] != nil { changed.insert(id) }
+                    rows.append(project(comment, parent: parent))
+                }
+            }
+            append(current, parent: nil)
+            for reply in next { append(reply, parent: root) }
+            let appendedOnly = sameThread && oldCount > 0 && rows.count >= oldCount
+                && result.indices.allSatisfy { result[$0].comment.id == rows[$0].comment.id }
+            change = appendedOnly
+                ? .init(baseRevision: revision, changedIDs: changed, appendedCount: rows.count - oldCount) : nil
+            result = rows
+            indices = positions
+            revision += 1
+        }
+        replyRoot = root
+        replies = next
+        appearance = state
+        return result
+    }
 }

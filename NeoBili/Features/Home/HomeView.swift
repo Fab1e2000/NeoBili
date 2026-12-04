@@ -11,9 +11,6 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
-    @AppStorage(HomeRefreshSettings.storageKey) private var refreshDistance = HomeRefreshSettings.defaultDistance
-    private var animations = VideoCardAnimationPreferences(source: .recommendation)
-
     @State private var viewModel: HomeViewModel
     @State private var feedController = HomeFeedScrollController()
     /// 列表要避让的上下距离（状态栏 + 固定标题栏、标签栏），量好交给 UIKit 列表。
@@ -33,7 +30,7 @@ struct HomeView: View {
     }
 
     private var animatesExit: Bool {
-        !reduceMotion && animations.isEnabled(phase: .exit)
+        !reduceMotion && VideoCardAnimationSource.recommendation.supportedPhases.contains(.exit)
     }
 
     var body: some View {
@@ -105,13 +102,13 @@ struct HomeView: View {
                     && !refresh.isRefreshing && refresh.contentOpacity > 0.99 && tabContentOpacity > 0.99,
                 inlinePlaybackEnabled: isSelected && scenePhase == .active && !nowPlaying.hasMedia
                     && viewModel.sheet == nil && !refresh.isRefreshing && refresh.contentOpacity > 0.99 && tabContentOpacity > 0.99,
-                refreshDistance: refreshDistance,
+                refreshDistance: HomeRefreshSettings.defaultDistance,
                 controller: feedController,
                 onRefresh: { startRefresh() },
                 onOpenLastSeen: { startRefresh(scrollToTop: true) },
                 safeInsets: safeInsets,
                 contentOpacity: tabContentOpacity,
-                // 补位整段跟各页同一时长，跟随「卡片动画」的退出开关；关掉动画或减弱动态效果时直接移除。
+                // 补位时长与其他列表一致，减弱动态效果时直接移除。
                 removalAnimationDuration: animatesExit ? RemovalFill.duration : nil
             )
             .opacity(animatesExit ? refresh.contentOpacity : 1)
@@ -189,10 +186,7 @@ private struct HomeFeedStatusOverlay: View {
     let onRefresh: () -> Void
 
     var body: some View {
-        if viewModel.videos.hasPendingVideoDimensions(hidesPortraitVideos, filtering: viewModel.filtering),
-           !viewModel.hasVisibleVideos(hidingKnownPortraitVideos: hidesPortraitVideos) {
-            LoadingTaskAnchor()
-        } else if viewModel.isLoading, viewModel.videos.isEmpty {
+        if viewModel.isLoading, viewModel.videos.isEmpty {
             HomeFeedSkeleton(leadingLargeCard: RecommendationSourcePreference.launched != .web)
                 .opacity(contentOpacity)
         } else if let message = viewModel.errorMessage, viewModel.videos.isEmpty {
@@ -205,10 +199,14 @@ private struct HomeFeedStatusOverlay: View {
             }
         } else if !viewModel.videos.isEmpty,
                   !viewModel.hasVisibleVideos(hidingKnownPortraitVideos: hidesPortraitVideos) {
-            ContentUnavailableView {
-                Label("没有可显示的视频", systemImage: "rectangle.slash")
-            } actions: {
-                Button("刷新推荐", action: onRefresh)
+            if viewModel.videos.hasPendingVideoDimensions(hidesPortraitVideos, filtering: viewModel.filtering) {
+                LoadingTaskAnchor()
+            } else {
+                ContentUnavailableView {
+                    Label("没有可显示的视频", systemImage: "rectangle.slash")
+                } actions: {
+                    Button("刷新推荐", action: onRefresh)
+                }
             }
         }
     }
