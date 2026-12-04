@@ -101,6 +101,20 @@ final class PortraitVideoFilterTests: XCTestCase {
         XCTAssertFalse(unknown.canDisplayVideo(hidingPortrait: true, filtering: second))
     }
 
+    func testPendingMetadataOnlyVisitsVideosWhenAFilterNeedsIt() {
+        let filtering = fixture()
+        let unknown = video("unknown", dimension: nil)
+        var inspected = 0
+        let videos = [unknown].lazy.map { value in inspected += 1; return value }
+        XCTAssertFalse(videos.hasPendingVideoDimensions(false, filtering: filtering))
+        XCTAssertEqual(inspected, 0)
+        XCTAssertTrue(videos.hasPendingVideoDimensions(true, filtering: filtering))
+        XCTAssertEqual(inspected, 1)
+        filtering.duration.minimumMinutes = 1
+        XCTAssertFalse(videos.hasPendingVideoDimensions(false, filtering: filtering))
+        XCTAssertEqual(inspected, 2)
+    }
+
     private func fixture() -> VideoFilterDependencies {
         let suite = "neobili.filter-tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

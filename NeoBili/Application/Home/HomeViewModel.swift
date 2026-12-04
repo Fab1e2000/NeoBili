@@ -27,7 +27,7 @@ enum HomeFeedRow: Identifiable, Equatable {
     }
 
     /// Preserve row/marker ordering while giving each card its own native cell.
-    static func collectionItems(_ rows: [HomeFeedRow]) -> [HomeFeedItem] {
+    static func collectionItems(_ rows: some Collection<HomeFeedRow>) -> [HomeFeedItem] {
         rows.flatMap { row -> [HomeFeedItem] in
             switch row {
             case .videos(let videos): videos.map(HomeFeedItem.video)
@@ -37,46 +37,52 @@ enum HomeFeedRow: Identifiable, Equatable {
     }
 
     static func group(_ items: [HomeFeedItem]) -> [HomeFeedRow] {
-        var rows: [HomeFeedRow] = []
-        var pending: [VideoSummary] = []
-        // A filtered ad can leave one normal card before a full-width card.
-        // Keep that slot open until the next normal card arrives, then emit the
-        // intervening large cards/marker. Card metadata and source order stay intact.
-        var deferred: [HomeFeedRow] = []
-        for item in items {
+        var packing = Packing()
+        for item in items { packing.append(item) }
+        return packing.rows
+    }
+
+    /// A later page can supply the partner for a single card. Keep the unfinished
+    /// pair and its intervening full-width items separate from the settled rows.
+    struct Packing {
+        private var settled: [HomeFeedRow] = []
+        private var pending: VideoSummary?
+        private var deferred: [HomeFeedRow] = []
+
+        mutating func append(_ item: HomeFeedItem) {
+            let fullWidth: HomeFeedRow
             switch item {
-            case .video(let video):
-                if video.isLargeRecommendationCard {
-                    if pending.isEmpty { rows.append(.videos([video])) }
-                    else { deferred.append(.videos([video])) }
-                    continue
-                }
-                pending.append(video)
-                if pending.count == 2 {
-                    rows.append(.videos(pending))
-                    pending = []
-                    rows.append(contentsOf: deferred)
+            case .video(let video) where !video.isLargeRecommendationCard:
+                if let first = pending {
+                    settled.append(.videos([first, video]))
+                    settled.append(contentsOf: deferred)
                     deferred.removeAll(keepingCapacity: true)
+                    pending = nil
+                } else {
+                    pending = video
                 }
-            case .lastSeen:
-                if pending.isEmpty { rows.append(.lastSeen) }
-                else { deferred.append(.lastSeen) }
+                return
+            case .video(let video): fullWidth = .videos([video])
+            case .lastSeen: fullWidth = .lastSeen
             }
+            if pending == nil { settled.append(fullWidth) }
+            else { deferred.append(fullWidth) }
         }
-        if !pending.isEmpty {
-            // With no partner left, keep the single card at the end of its batch,
-            // after its large cards. Never move a new card below the refresh marker.
+
+        var rows: [HomeFeedRow] {
+            guard let pending else { return settled }
+            var result = settled
             if let marker = deferred.firstIndex(of: .lastSeen) {
-                rows.append(contentsOf: deferred[..<marker])
-                rows.append(.videos(pending))
+                result.append(contentsOf: deferred[..<marker])
+                result.append(.videos([pending]))
                 let earlier = deferred.dropFirst(marker + 1)
-                if !earlier.isEmpty { rows.append(.lastSeen); rows.append(contentsOf: earlier) }
+                if !earlier.isEmpty { result.append(.lastSeen); result.append(contentsOf: earlier) }
             } else {
-                rows.append(contentsOf: deferred)
-                rows.append(.videos(pending))
+                result.append(contentsOf: deferred)
+                result.append(.videos([pending]))
             }
+            return result
         }
-        return rows
     }
 }
 
@@ -202,7 +208,7 @@ final class HomeViewModel {
                 videoIDs.remove(video.bvid)
                 return true
             }
-            videosRevision += 1
+            rowsCache = nil
             return String(localized: "已拉黑 \(owner.name)")
         } catch {
             guard currentSessionID() == session, !Task.isCancelled, !error.isCancellation else { return nil }
@@ -215,7 +221,7 @@ final class HomeViewModel {
         guard let index = videos.firstIndex(where: { $0.bvid == video.bvid }) else { return }
         videos.remove(at: index)
         videoIDs.remove(video.bvid)
-        videosRevision += 1
+        rowsCache = nil
         if let lastRefreshAt, index < lastRefreshAt { self.lastRefreshAt = lastRefreshAt - 1 }
     }
 
@@ -235,41 +241,55 @@ final class HomeViewModel {
 
     /// 页面真正显示的过滤/分组结果。body 会在刷新淡入等无关状态变化时反复求值，
     /// 输入（列表、刷新边界、过滤设置、元数据版本）不变时直接复用。
-    @ObservationIgnored private var rowsCache: (key: RowsKey, rows: [HomeFeedRow])?
+    @ObservationIgnored private var rowsCache: RowsCache?
+    private struct RowsCache {
+        let key: RowsKey
+        let sourceCount: Int
+        let packing: HomeFeedRow.Packing
+        let rows: [HomeFeedRow]
+    }
     private struct RowsKey: Equatable {
-        let videos: Int
         let refreshBoundary: Int?
         let hidesPortraitVideos: Bool
         let minimumSeconds: Int
         let metadataRevision: Int
     }
-    @ObservationIgnored private var videosRevision = 0
 #if NEOBILI_REGRESSION
     private(set) var feedRowsComputationCount = 0
 #endif
 
-    /// 保留原始列表，设置变化时只重算页面内容，关闭过滤后无需重新请求。
+    /// Only pagination retains the cached packing. Replacements and removals
+    /// clear it even if the new list has the same count and refresh boundary.
     func feedRows(hidingKnownPortraitVideos hidesPortraitVideos: Bool) -> [HomeFeedRow] {
-        let key = RowsKey(videos: videosRevision,
-                          refreshBoundary: lastRefreshAt,
-                          hidesPortraitVideos: hidesPortraitVideos,
-                          minimumSeconds: filtering.duration.minimumSeconds,
-                          metadataRevision: filtering.metadata.metadataRevision)
-        if let cache = rowsCache, cache.key == key { return cache.rows }
-        let visibleItems = feedItems.filter { item in
-            guard case .video(let video) = item else { return true }
-            return video.canDisplayVideo(hidingPortrait: hidesPortraitVideos, filtering: self.filtering)
+        let minimum = filtering.duration.minimumSeconds
+        let filtersVideos = hidesPortraitVideos || minimum > 0
+        let key = RowsKey(refreshBoundary: lastRefreshAt, hidesPortraitVideos: hidesPortraitVideos,
+                          minimumSeconds: minimum, metadataRevision: filtersVideos ? filtering.metadata.metadataRevision : 0)
+        let cached = rowsCache.flatMap { $0.key == key ? $0 : nil }
+        let videos = self.videos
+        if let cached, cached.sourceCount == videos.count { return cached.rows }
+        // When filtering, a cached dimension or duration may have expired since the previous page.
+        let previous = filtersVideos ? nil : cached
+        var packing = previous?.packing ?? HomeFeedRow.Packing()
+        for index in (previous?.sourceCount ?? 0)..<videos.count {
+            if previous == nil, index == lastRefreshAt { packing.append(.lastSeen) }
+            let video = videos[index]
+            if !filtersVideos || video.canDisplayVideo(hidingPortrait: hidesPortraitVideos, filtering: filtering) {
+                packing.append(.video(video))
+            }
         }
-        let rows = HomeFeedRow.group(visibleItems)
+        if previous == nil, lastRefreshAt == videos.count { packing.append(.lastSeen) }
+        let rows = packing.rows
 #if NEOBILI_REGRESSION
         feedRowsComputationCount += 1
 #endif
-        rowsCache = (key, rows)
+        rowsCache = RowsCache(key: key, sourceCount: videos.count, packing: packing, rows: rows)
         return rows
     }
 
     func hasVisibleVideos(hidingKnownPortraitVideos hidesPortraitVideos: Bool) -> Bool {
-        videos.contains { $0.canDisplayVideo(hidingPortrait: hidesPortraitVideos, filtering: self.filtering) }
+        guard hidesPortraitVideos || filtering.duration.minimumSeconds > 0 else { return !videos.isEmpty }
+        return videos.contains { $0.canDisplayVideo(hidingPortrait: hidesPortraitVideos, filtering: self.filtering) }
     }
 
     private var nextRequest: RecommendationRequest?
@@ -485,7 +505,7 @@ final class HomeViewModel {
         guard keepsLastData, !videos.isEmpty else {
             videoIDs = refreshedIDs
             videos = newVideos
-            videosRevision += 1
+            rowsCache = nil
             lastRefreshAt = nil
             return
         }
@@ -495,7 +515,7 @@ final class HomeViewModel {
 
         videoIDs = refreshedIDs
         videos = newVideos + previousVideos
-        videosRevision += 1
+        rowsCache = nil
         let showsTip = defaults.object(forKey: RecommendationFilter.lastSeenTipKey) as? Bool ?? true
         lastRefreshAt = previousVideos.isEmpty || !showsTip ? nil : newVideos.count
     }
@@ -505,6 +525,5 @@ final class HomeViewModel {
         let uniqueBatch = batch.filter { videoIDs.insert($0.bvid).inserted }
         guard !uniqueBatch.isEmpty else { return }
         videos.append(contentsOf: uniqueBatch)
-        videosRevision += 1
     }
 }

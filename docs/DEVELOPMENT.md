@@ -168,6 +168,14 @@ python3 scripts/check-doc-links.py
 - Simulator 分析可使用 Instruments Time Profiler、Allocations 等；结果用于定位和回归。
   手机功耗、热状态、硬件解码和实际后台行为必须单独实机验证，不从模拟器数值推断。
 
+首页翻页的 Simulator 对照使用 1,000 张大小混排的推荐卡和本地封面。测试按固定距离滚动到列表尾部，
+由真实的列表回调连续加载三页，每页 20 张。在当次 `test.log` 查看 `HOME_PAGE_PROBE` 的显示回调间隔
+和 `HOME_FILTER_PROBE` 的过滤状态检查耗时。
+
+```sh
+bash scripts/simulator.sh test HomeLargeCardTests/testLongFeedPaginationWhileScrolling -- 'OTHER_SWIFT_FLAGS=$(inherited) -DNEOBILI_VIDEO_PAGE_PROBE'
+```
+
 视频详情页的 Simulator 对照使用 Regression 假数据与原生 Zoom。以下命令显式启用
 `VideoPagePerformanceProbeTests`，用相同的 120 条评论、25 条相关推荐和播放时钟测量
 进入后 500 毫秒及滚动两秒的显示回调，在当次 `test.log` 中查找 `VIDEO_PAGE_PROBE`。

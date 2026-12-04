@@ -424,7 +424,7 @@ private struct ProbeSource: View {
 /// First obtain three stable source-card frame intervals. Start the operation inside the next
 /// display callback, so the first measured gap includes synchronous work and its following layout.
 @MainActor
-private final class PageFrameWindow: NSObject {
+final class PageFrameWindow: NSObject {
     private static let log = OSLog(subsystem: "com.elsterlee.NeoBili.probe", category: .pointsOfInterest)
     private var sample: ((CADisplayLink) -> Void)?
 

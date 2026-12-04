@@ -6,9 +6,9 @@ import XCTest
 
 @MainActor
 final class HomeLargeCardTests: XCTestCase {
-    private func video(_ id: Int, large: Bool = false) -> VideoSummary {
+    private func video(_ id: Int, large: Bool = false, imageURL: String = "") -> VideoSummary {
         var v = VideoSummary(bvid: "fixture-\(id)",aid:id,cid:id,title:large ? "抹茶冰淇淋选购指南" : "普通推荐视频 \(id)",
-            pic:"",desc:"",duration:241,pubdate:0,owner:.init(mid:1,name:"测试 UP 主",face:""),
+            pic:imageURL,desc:"",duration:241,pubdate:0,owner:.init(mid:1,name:"测试 UP 主",face:imageURL),
             stat:.init(view:109000,danmaku:118,like:4598,favorite:0,coin:0,share:0,reply:0))
         v.isLargeRecommendationCard = large
         v.recommendationBadge = "4万点赞"
@@ -54,6 +54,76 @@ final class HomeLargeCardTests: XCTestCase {
         XCTAssertEqual(coordinator.rowPreparationCount, 3)
     }
 
+    #endif
+
+    #if NEOBILI_VIDEO_PAGE_PROBE && NEOBILI_REGRESSION && targetEnvironment(simulator)
+    func testLongFeedPaginationWhileScrolling() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let suite = "home-scroll-probe.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let filtering = VideoFilterDependencies(duration: .init(defaults: defaults),
+                                               metadata: .init(defaults: defaults, loader: { _ in nil }))
+        let imageURL = "https://example.invalid/home-probe.jpg"
+        let image = UIGraphicsImageRenderer(size: .init(width: 256, height: 192)).jpegData(withCompressionQuality: 0.8) {
+            UIColor.systemTeal.setFill()
+            $0.fill(.init(x: 0, y: 0, width: 256, height: 192))
+        }
+        let session = UUID()
+        let seedCount = 1_000
+        let pageSize = 20
+        let videos = (0..<(seedCount + 3 * pageSize)).map { index in
+            var card = video(index, large: index % 17 == 8, imageURL: imageURL)
+            card.dimension = .init(width: 1280, height: 720, rotate: 0)
+            return card
+        }
+        let seed = Array(videos.prefix(seedCount))
+        let began = CACurrentMediaTime()
+        var pendingChecks = 0
+        for _ in 0..<100 where seed.hasPendingVideoDimensions(false, filtering: filtering) { pendingChecks += 1 }
+        let elapsed = (CACurrentMediaTime() - began) * 1_000
+        XCTAssertEqual(pendingChecks, 0)
+        print("HOME_FILTER_PROBE cards=\(seed.count) checks=100 totalMs=\(elapsed)")
+        let model = HomeViewModel(defaults: defaults, filtering: filtering,
+            currentAccount: { .init(hasAppCredential: false) }, currentSessionID: { session },
+            fetchRecommendations: { request in
+                let end = min(seedCount + request.pageIndex * pageSize, videos.count)
+                let start = request.pageIndex == 0 ? 0 : end - pageSize
+                return .init(videos: Array(videos[start..<end]), nextRequest: end < videos.count ? request.next() : nil)
+            })
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: HomeView(viewModel: model)
+            .environment(AccountStore(monitorNetwork: false)).environment(NowPlayingStore()).environment(ActionFeedback())
+            .environment(\.imagePipeline, BiliImagePipeline { _ in image }).defaultAppStorage(defaults))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+        func feed(in view: UIView) -> HomeFeedCollectionView? {
+            if let list = view as? HomeFeedCollectionView { return list }
+            return view.subviews.lazy.compactMap { feed(in: $0) }.first
+        }
+        let deadline = CACurrentMediaTime() + 8
+        while (feed(in: host.view)?.contentSize.height ?? 0) < 50_000 && CACurrentMediaTime() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let list = try XCTUnwrap(feed(in: host.view))
+        let data = try XCTUnwrap(list.dataSource as? UICollectionViewDiffableDataSource<HomeFeedCollection.Section, String>)
+        XCTAssertEqual(data.snapshot().numberOfItems, seedCount)
+        for trial in 1...3 {
+            let end = list.contentSize.height - list.bounds.height
+            let start = end - 2_100
+            list.setContentOffset(.init(x: 0, y: start), animated: false)
+            list.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(350))
+            let frames = try await PageFrameWindow().measure(seconds: 1.6, start: {}, onFrame: { elapsed in
+                list.setContentOffset(.init(x: 0, y: min(end, start + elapsed * 1_500)), animated: false)
+            })
+            let count = data.snapshot().numberOfItems
+            XCTAssertEqual(count, seedCount + trial * pageSize)
+            print("HOME_PAGE_PROBE trial=\(trial) cards=\(count) \(frames)")
+        }
+    }
     #endif
 
     func testLargeTitleIsSingleLineAndBadgeSurvivesCardReuse() {

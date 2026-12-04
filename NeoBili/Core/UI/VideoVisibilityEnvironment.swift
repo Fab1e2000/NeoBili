@@ -41,10 +41,12 @@ private struct PortraitVideoResolution<Video: VideoDimensionProviding>: ViewModi
     }
 
     func body(content: Content) -> some View {
+        let current = batch
+        let currentIDs = Set(current.ids)
         content
             .transformEnvironment(\.videoEntranceClocks) {
                 if providesEntrance {
-                    $0.append(VideoEntranceScope(ids: Set(batch.ids), generation: batchID, clock: entranceClock))
+                    $0.append(VideoEntranceScope(ids: currentIDs, generation: batchID, clock: entranceClock))
                 }
             }
             .overlay {
@@ -53,15 +55,13 @@ private struct PortraitVideoResolution<Video: VideoDimensionProviding>: ViewModi
             .onChange(of: animatesEntrance) { _, enabled in
                 if !enabled { entranceClock.finishAnimations() }
             }
-            .task(id: batch) {
-                let current = batch
-                let currentIDs = Set(current.ids)
-                let previousIDs = Set(previousBatch?.ids ?? [])
+            .task(id: current) {
                 let reset = current.resetsEntrance(comparedTo: previousBatch)
                 if reset {
                     targetCount = videos.count
                     replacementPages = 0
                 } else {
+                    let previousIDs = Set(previousBatch?.ids ?? [])
                     // 单卡替换/删除不重置整批动画，也不把已删除卡片继续计入补页目标。
                     targetCount = max(0, targetCount - previousIDs.subtracting(currentIDs).count)
                     if !replacing {
@@ -74,7 +74,8 @@ private struct PortraitVideoResolution<Video: VideoDimensionProviding>: ViewModi
                 entranceClock.isPreparing = true
                 entranceClock.prepare(ids: currentIDs, generation: batchID, reset: reset)
 
-                if enabled || current.minimumSeconds > 0 {
+                let filtersVideos = enabled || current.minimumSeconds > 0
+                if filtersVideos {
                     let requests = videos.compactMap {
                         $0.metadataRequest(hidingPortrait: enabled, minimumSeconds: current.minimumSeconds, filtering: filtering)
                     }
@@ -82,7 +83,7 @@ private struct PortraitVideoResolution<Video: VideoDimensionProviding>: ViewModi
                 }
                 guard !Task.isCancelled else { return }
                 let approved = videos.hidingKnownPortraitVideos(enabled, filtering: filtering)
-                if (enabled || current.minimumSeconds > 0), approved.count < targetCount, let loadReplacementPage, replacementPages < 8 {
+                if filtersVideos, approved.count < targetCount, let loadReplacementPage, replacementPages < 8 {
                     replacementPages += 1
                     replacing = true
                     let updated = await loadReplacementPage()

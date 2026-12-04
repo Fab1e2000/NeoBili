@@ -12,6 +12,7 @@ extension Sequence where Element: VideoDimensionProviding {
     func hasPendingVideoDimensions(_ enabled: Bool, filtering: VideoFilterDependencies? = nil) -> Bool {
         let filtering = filtering ?? .live
         let minimum = filtering.duration.minimumSeconds
+        guard enabled || minimum > 0 else { return false }
         return contains { $0.metadataRequest(hidingPortrait: enabled, minimumSeconds: minimum, filtering: filtering) != nil }
     }
 
@@ -19,6 +20,7 @@ extension Sequence where Element: VideoDimensionProviding {
     @MainActor
     func hidingKnownPortraitVideos(_ enabled: Bool, filtering: VideoFilterDependencies? = nil) -> [Element] {
         let filtering = filtering ?? .live
+        guard enabled || filtering.duration.minimumSeconds > 0 else { return Array(self) }
         return filter { $0.canDisplayVideo(hidingPortrait: enabled, filtering: filtering) }
     }
 }

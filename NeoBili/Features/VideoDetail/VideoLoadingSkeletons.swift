@@ -114,12 +114,19 @@ private struct SkeletonLine: View {
     let lineHeight: CGFloat
 
     var body: some View {
-        GeometryReader { geometry in
-            Capsule()
-                .fill(skeletonFill)
-                .frame(width: geometry.size.width * fraction, height: min(10, lineHeight / 2))
-                .frame(height: lineHeight)
+        Bar(fraction: fraction)
+            .fill(skeletonFill)
+            .frame(height: lineHeight)
+    }
+
+    private struct Bar: Shape {
+        let fraction: CGFloat
+        var layoutDirectionBehavior: LayoutDirectionBehavior { .mirrors }
+
+        func path(in rect: CGRect) -> Path {
+            let height = min(10, rect.height / 2)
+            return Capsule().path(in: CGRect(x: rect.minX, y: rect.midY - height / 2,
+                                             width: rect.width * fraction, height: height))
         }
-        .frame(height: lineHeight)
     }
 }

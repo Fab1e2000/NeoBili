@@ -75,6 +75,31 @@ final class HomeFeedGapTests: XCTestCase {
         XCTAssertEqual(source.snapshot().numberOfSections, 2)
     }
 
+    func testAppendingAcrossFullWidthCardsAndMarkerMatchesAFreshSnapshot() throws {
+        let view = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
+        let coordinator = HomeFeedCollection.Coordinator()
+        coordinator.attach(view)
+        typealias Source = UICollectionViewDiffableDataSource<HomeFeedCollection.Section, String>
+        let source = try XCTUnwrap(view.dataSource as? Source)
+        let items: [HomeFeedItem] = [.video(video(1)), .video(video(2, large: true)), .lastSeen,
+            .video(video(3, large: true)), .video(video(4)), .video(video(5)), .video(video(6)),
+            .video(video(7, large: true)), .video(video(8)), .video(video(9)), .video(video(10))]
+        for count in 1...items.count {
+            let rows = HomeFeedRow.group(Array(items.prefix(count)))
+            coordinator.apply(rows)
+            let fresh = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
+            let reference = HomeFeedCollection.Coordinator()
+            reference.attach(fresh)
+            reference.apply(rows)
+            let expected = try XCTUnwrap(fresh.dataSource as? Source).snapshot()
+            let actual = source.snapshot()
+            XCTAssertEqual(actual.sectionIdentifiers, expected.sectionIdentifiers)
+            for section in expected.sectionIdentifiers {
+                XCTAssertEqual(actual.itemIdentifiers(inSection: section), expected.itemIdentifiers(inSection: section))
+            }
+        }
+    }
+
     func testRemovalAndPaginationDoNotChangeSourceOrderOrCursor() async {
         let session = UUID()
         var requests: [RecommendationRequest] = []
@@ -88,12 +113,15 @@ final class HomeFeedGapTests: XCTestCase {
                     : .init(videos: [self.video(6)], nextRequest: nil)
             })
         await model.loadInitial()
+        XCTAssertEqual(model.feedRows(hidingKnownPortraitVideos: false), model.feedRows)
         _ = await model.dislikeWebRecommendation(values[1], dislike: true)
         XCTAssertEqual(model.videos.map(\.aid), [1, 3, 4, 5])
+        XCTAssertEqual(model.feedRows(hidingKnownPortraitVideos: false), model.feedRows)
         XCTAssertEqual(displayedVideos(model.feedRows).map(\.aid), [1, 4, 3, 5])
         await model.loadMoreIfNeeded(current: values[4])
         XCTAssertEqual(requests.map(\.appCursor), [0, 99])
         XCTAssertEqual(model.videos.map(\.aid), [1, 3, 4, 5, 6])
+        XCTAssertEqual(model.feedRows(hidingKnownPortraitVideos: false), model.feedRows)
         XCTAssertEqual(displayedVideos(model.feedRows).map(\.aid), [1, 4, 3, 5, 6])
     }
 

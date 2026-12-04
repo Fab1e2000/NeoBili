@@ -189,10 +189,7 @@ private struct HomeFeedStatusOverlay: View {
     let onRefresh: () -> Void
 
     var body: some View {
-        if viewModel.videos.hasPendingVideoDimensions(hidesPortraitVideos, filtering: viewModel.filtering),
-           !viewModel.hasVisibleVideos(hidingKnownPortraitVideos: hidesPortraitVideos) {
-            LoadingTaskAnchor()
-        } else if viewModel.isLoading, viewModel.videos.isEmpty {
+        if viewModel.isLoading, viewModel.videos.isEmpty {
             HomeFeedSkeleton(leadingLargeCard: RecommendationSourcePreference.launched != .web)
                 .opacity(contentOpacity)
         } else if let message = viewModel.errorMessage, viewModel.videos.isEmpty {
@@ -205,10 +202,14 @@ private struct HomeFeedStatusOverlay: View {
             }
         } else if !viewModel.videos.isEmpty,
                   !viewModel.hasVisibleVideos(hidingKnownPortraitVideos: hidesPortraitVideos) {
-            ContentUnavailableView {
-                Label("没有可显示的视频", systemImage: "rectangle.slash")
-            } actions: {
-                Button("刷新推荐", action: onRefresh)
+            if viewModel.videos.hasPendingVideoDimensions(hidesPortraitVideos, filtering: viewModel.filtering) {
+                LoadingTaskAnchor()
+            } else {
+                ContentUnavailableView {
+                    Label("没有可显示的视频", systemImage: "rectangle.slash")
+                } actions: {
+                    Button("刷新推荐", action: onRefresh)
+                }
             }
         }
     }
