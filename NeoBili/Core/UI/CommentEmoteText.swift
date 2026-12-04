@@ -15,8 +15,6 @@ final class CommentEmoteStore {
 
     @Observable
     final class EmoteState {
-        // The original cache owns even the bitmaps injected for layout tests.
-        @ObservationIgnored weak var fixture: UIImage?
         var renderRevision = 0
     }
     // Each comment observes only the URLs it renders, not the whole image dictionary.
@@ -65,8 +63,6 @@ final class CommentEmoteStore {
         if let memoryPressureObserver { notifications.removeObserver(memoryPressureObserver) }
     }
 
-    var cachedOriginalByteCount: Int { originalsCache.cachedByteCount }
-    var loadingConsumerCount: Int { get async { await requests.consumerCount } }
     struct RenderSize: Hashable, Sendable {
         let height: CGFloat
         let scale: CGFloat
@@ -85,45 +81,8 @@ final class CommentEmoteStore {
     func image(for url: URL, height: CGFloat, scale: CGFloat = 1, observesChanges: Bool = true) -> UIImage? {
         let request = RenderRequest(url: url, size: RenderSize(height: height, scale: scale))
         if let cached = scaledCache.value(for: request) { return cached }
-        let entry = observesChanges ? state(for: url) : emoteStates[url]
-        if observesChanges { _ = entry?.renderRevision }
-        // Layout fixtures can supply bitmaps without a view lifecycle.
-        guard let fixture = entry?.fixture else { return nil }
-        let rendered = Self.scaled(fixture, toHeight: height, scale: scale)
-        scaledCache.insert(rendered, for: request, cost: Self.pixelCost(rendered))
-        return rendered
-    }
-
-    /// Each row joins the shared load. A disappearing row cancels only its
-    /// own wait, so another visible comment cannot lose its pending emote.
-    func preload(_ emotes: [CommentEmote], target: ((CommentEmote) -> RenderSize)? = nil) async {
-        guard !Task.isCancelled else { return }
-        var sizesByURL: [URL: Set<RenderSize>] = [:]
-        for emote in emotes {
-            guard let url = emote.secureURL else { continue }
-            if let target { sizesByURL[url, default: []].insert(target(emote)) }
-            else if sizesByURL[url] == nil { sizesByURL[url] = [] }
-        }
-        await withTaskGroup(of: Void.self) { group in
-            for (url, sizes) in sizesByURL {
-                if sizes.isEmpty {
-                    guard originalsCache.value(for: url) == nil else { continue }
-                } else {
-                    guard needsRender(for: url, sizes: sizes) else { continue }
-                }
-                group.addTask { [weak self] in await self?.load(url: url, sizes: sizes) }
-            }
-        }
-    }
-
-    /// 仅供间距测试：把现成图片塞进原图缓存，让渲染不依赖网络。
-    func insertOriginalForTesting(_ image: UIImage, for url: URL) {
-        scaledCache.removeAll()
-        let prepared = Self.prepared(image, maximumDimension: maximumPixelDimension)
-        originalsCache.insert(prepared, for: url, cost: Self.pixelCost(prepared))
-        let entry = state(for: url)
-        entry.fixture = prepared
-        entry.renderRevision &+= 1
+        if observesChanges { _ = state(for: url).renderRevision }
+        return nil
     }
 
     func preload(renderSizes: [URL: Set<RenderSize>]) async {
@@ -303,31 +262,12 @@ struct CommentEmoteText: View {
     /// 表情随这套文字样式的档位一起缩放。`Font` 本身查不回样式信息，
     /// 所以单独传一份进来。
     let textStyle: Font.TextStyle
-    var prefix: String = ""
-    var prefixURL: URL? = nil
-    var prefixStyle = PrefixStyle()
-    var prefixBadge: Image? = nil
-    var prefixSuffix: String = ""
-    var jumpURLs: [String: CommentJumpLink] = [:]
-    /// 静态渲染与测试可以只读已有缓存。
-    var loadsEmotes = true
-
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.displayScale) private var displayScale
     @Environment(\.commentTimeJump) private var timeJump
     @Environment(\.openURL) private var openURL
 
     @Environment(\.commentEmoteStore) private var environmentStore
-    var store: CommentEmoteStore? = nil
-    private var resolvedStore: CommentEmoteStore { store ?? environmentStore }
-
-    /// 前缀（楼中楼里的「名字：」）的字重和颜色。不设置时沿用次级文字色。
-    struct PrefixStyle {
-        var weight: Font.Weight? = nil
-        /// 相对主文字色的强度；为 nil 时用系统次级文字色。
-        var opacity: Double? = nil
-    }
-
     private struct LoadIdentity: Equatable {
         let store: ObjectIdentifier?
         let emotes: [String: CommentEmote]
@@ -339,12 +279,12 @@ struct CommentEmoteText: View {
     }
 
     var body: some View {
-        let store = emotes.isEmpty ? nil : resolvedStore
+        let store = emotes.isEmpty ? nil : environmentStore
         let content = composed(using: store)
         let identity = LoadIdentity(store: store.map(ObjectIdentifier.init), emotes: emotes, textStyle: textStyle,
                                     typeSize: typeSize, scale: displayScale,
-                                    memoryWarningRevision: loadsEmotes ? store?.memoryWarningRevision : nil,
-                                    needsImages: loadsEmotes && content.hasMissingImages)
+                                    memoryWarningRevision: store?.memoryWarningRevision,
+                                    needsImages: content.hasMissingImages)
         return content.text
             .font(font)
             .environment(\.openURL, OpenURLAction { url in
@@ -365,30 +305,28 @@ struct CommentEmoteText: View {
     static func preload(_ emotes: [String: CommentEmote], store: CommentEmoteStore, textStyle: Font.TextStyle,
                         typeSize: DynamicTypeSize, scale: CGFloat) async {
         let font = scaledFont(textStyle: textStyle, typeSize: typeSize)
-        await store.preload(Array(emotes.values)) { .init(height: emoteHeight(for: $0, font: font), scale: scale) }
+        var sizes: [URL: Set<CommentEmoteStore.RenderSize>] = [:]
+        for emote in emotes.values {
+            guard let url = emote.secureURL else { continue }
+            sizes[url, default: []].insert(.init(height: emoteHeight(for: emote, font: font), scale: scale))
+        }
+        await store.preload(renderSizes: sizes)
     }
 
     private func composed(using store: CommentEmoteStore?) -> (text: Text, hasMissingImages: Bool) {
         // 一次组合只求一次字号；每个表情不再反复创建 UIFontMetrics / traits。
         let scaledFont = emotes.isEmpty ? nil : Self.scaledFont(textStyle: textStyle, typeSize: typeSize)
         let baseline = ((scaledFont?.descender ?? 0) * Self.baselineOffsetRatio).rounded()
-        var prefixText = AttributedString(prefix)
-        prefixText.foregroundColor = prefixStyle.opacity.map { Color.primary.opacity($0) } ?? .secondary
-        if let weight = prefixStyle.weight { prefixText.font = font.weight(weight) }
-        prefixText.link = prefixURL
-        var decoratedPrefix = Text(prefixText)
-        if let prefixBadge { decoratedPrefix = decoratedPrefix + Text(" ") + Text(prefixBadge).baselineOffset(-3) }
-        decoratedPrefix = decoratedPrefix + Text(prefixSuffix)
         guard let store else {
-            let text = CommentLinks.attributed(message, metadata: jumpURLs, includesTimes: timeJump != nil)
-            return (decoratedPrefix + Text(text), false)
+            let text = CommentLinks.attributed(message, metadata: [:], includesTimes: timeJump != nil)
+            return (Text(text), false)
         }
         var hasMissingImages = false
         let text = CommentEmoteSegments.prepared(message: message, emotes: emotes)
-            .reduce(decoratedPrefix) { partial, segment in
+            .reduce(Text(verbatim: "")) { partial, segment in
             switch segment {
             case .text(let value):
-                return partial + Text(CommentLinks.attributed(value, metadata: jumpURLs, includesTimes: timeJump != nil))
+                return partial + Text(CommentLinks.attributed(value, metadata: [:], includesTimes: timeJump != nil))
             case .emote(let literal, let emote):
                 guard let url = emote.secureURL, let font = scaledFont else { return partial + Text(literal) }
                 let height = Self.emoteHeight(for: emote, font: font)

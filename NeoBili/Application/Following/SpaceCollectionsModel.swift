@@ -5,7 +5,7 @@ import NeoBiliDomain
 final class SpaceCollectionsModel {
     private let mid: Int
     private let services: ApplicationServices
-    let list = SpaceCollectionPagination<SpaceCollectionSummary>()
+    let list = SpacePagination<SpaceCollectionSummary>()
 
     var collections: [SpaceCollectionSummary] { list.items }
 
@@ -33,16 +33,16 @@ final class SpaceCollectionsModel {
 
     func loadMore() async { await list.loadMore(fetchPage) }
 
-    private func fetchPage(_ page: Int, loadedCount: Int) async throws -> SpaceCollectionPagination<SpaceCollectionSummary>.Page {
+    private func fetchPage(_ page: Int, loadedCount: Int) async throws -> SpacePagination<SpaceCollectionSummary>.Page {
         let result = try await services.community.spaceCollections(mid: mid, page: page)
         return .init(items: result.collections, rawItemCount: result.rawItemCount, number: result.pageNumber,
-                     hasMore: result.hasMore(after: loadedCount + result.rawItemCount, requestedPage: page))
+                     hasMore: result.rawItemCount > 0 && result.hasMore(after: loadedCount + result.rawItemCount, requestedPage: page))
     }
 }
 
-/// 合集目录和分集共用分页及暂存刷新。游标按服务端页推进，显示数据按行标识去重。
+/// 投稿、合集目录和分集共用分页及暂存刷新。游标按服务端页推进，显示数据按行标识去重。
 @MainActor @Observable
-final class SpaceCollectionPagination<Item: Identifiable & Sendable> {
+final class SpacePagination<Item: Identifiable & Sendable> {
     struct Page: Sendable {
         let items: [Item]
         let rawItemCount: Int
@@ -69,19 +69,23 @@ final class SpaceCollectionPagination<Item: Identifiable & Sendable> {
     @ObservationIgnored private var activeFetch: Task<Page, Error>?
     @ObservationIgnored private var order: ((Item, Item) -> Bool)?
 
-    init(order: ((Item, Item) -> Bool)? = nil) {
+    @ObservationIgnored private var seenIDs: Set<Item.ID> = []
+
+    init(afterPage: Int = 0, order: ((Item, Item) -> Bool)? = nil) {
         self.order = order
+        page = afterPage
+        hasMore = afterPage > 0
     }
 
-    func reload(_ fetch: @escaping FetchPage) async {
-        _ = await loadFirstPage(staged: false, fetch)
+    func reload(stopOnEmptyFailure: Bool = false, _ fetch: @escaping FetchPage) async {
+        _ = await loadFirstPage(staged: false, stopOnEmptyFailure: stopOnEmptyFailure, fetch)
     }
 
     func stageRefresh(_ fetch: @escaping FetchPage) async -> Bool {
         await loadFirstPage(staged: true, fetch)
     }
 
-    private func loadFirstPage(staged: Bool, _ fetch: @escaping FetchPage) async -> Bool {
+    private func loadFirstPage(staged: Bool, stopOnEmptyFailure: Bool = false, _ fetch: @escaping FetchPage) async -> Bool {
         guard !isLoading, stagedPage == nil, !Task.isCancelled else { return false }
         let request = UUID()
         requestID = request
@@ -103,6 +107,7 @@ final class SpaceCollectionPagination<Item: Identifiable & Sendable> {
             return true
         } catch {
             guard requestID == request, !Task.isCancelled, !error.isCancellation else { return false }
+            if stopOnEmptyFailure && items.isEmpty { hasMore = false }
             errorMessage = error.loadFailureDescription
             return false
         }
@@ -111,6 +116,7 @@ final class SpaceCollectionPagination<Item: Identifiable & Sendable> {
     func commitRefresh() {
         guard let stagedPage else { return }
         items = []
+        seenIDs.removeAll(keepingCapacity: true)
         loadedCount = 0
         page = 0
         append(stagedPage)
@@ -119,9 +125,9 @@ final class SpaceCollectionPagination<Item: Identifiable & Sendable> {
         self.stagedPage = nil
     }
 
-    func discardRefresh() {
+    func discardRefresh(cancellingLoad: Bool = true) {
         stagedPage = nil
-        if isLoading {
+        if cancellingLoad && isLoading {
             requestID = UUID()
             activeFetch?.cancel()
             activeFetch = nil
@@ -136,6 +142,7 @@ final class SpaceCollectionPagination<Item: Identifiable & Sendable> {
         activeFetch = nil
         isLoadingMore = false
         items = []
+        seenIDs.removeAll(keepingCapacity: true)
         self.order = order
         page = 0
         loadedCount = 0
@@ -190,11 +197,10 @@ final class SpaceCollectionPagination<Item: Identifiable & Sendable> {
     }
 
     private func append(_ result: Page) {
-        var seen = Set(items.map(\.id))
-        items.append(contentsOf: result.items.filter { seen.insert($0.id).inserted })
+        items.append(contentsOf: result.items.filter { seenIDs.insert($0.id).inserted })
         if let order { items.sort(by: order) }
         page += 1
         loadedCount += result.rawItemCount
-        hasMore = result.hasMore && result.rawItemCount > 0
+        hasMore = result.hasMore
     }
 }

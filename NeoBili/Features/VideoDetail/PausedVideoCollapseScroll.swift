@@ -29,15 +29,14 @@ extension EnvironmentValues {
 
 struct PausedVideoCollapseScroll: UIViewRepresentable {
     let consume: (CGFloat) -> CGFloat
-    let end: () -> Void
     let canConsume: (CGFloat) -> Bool
-    var canContinue: () -> Bool = { true }
     var section: VideoPageSection = .comments
     @Environment(\.videoScrollContext) private var geometry
 
     func makeUIView(context: Context) -> Observer { Observer() }
     func updateUIView(_ view: Observer, context: Context) {
-        view.consume = consume; view.end = end; view.canConsume = canConsume
+        view.consume = consume
+        view.canConsume = canConsume
         view.configure(geometry, page: section, ownsInsets: false)
         view.attach()
         DispatchQueue.main.async { [weak view] in view?.attach() }
@@ -48,7 +47,6 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
     /// Reading its offset never locks it or creates another animation clock.
     final class Observer: UIView {
         var consume: ((CGFloat) -> CGFloat)?
-        var end: (() -> Void)?
         var canConsume: ((CGFloat) -> Bool)?
         private weak var scroll: UIScrollView?
         private var geometry: VideoScrollContext?

@@ -39,9 +39,6 @@ final class NativeCommentCell: UICollectionViewCell {
     private var emoteStore: CommentEmoteStore?
     private weak var imageCache: BiliImageCache?
 
-#if NEOBILI_REGRESSION
-    var scheduledEmoteLoad: Task<Void, Never>? { emoteTask }
-#endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -438,9 +435,6 @@ class NativeCommentTextView: UIView {
     private var open: ((URL) -> Void)?
     private var commands: (() -> [CommentMenuCommand])?
 
-#if NEOBILI_REGRESSION
-    var renderedEmotes: Set<CommentTextLayout.Emote> { Set(images.keys) }
-#endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)

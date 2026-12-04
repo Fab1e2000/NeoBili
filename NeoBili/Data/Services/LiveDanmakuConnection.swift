@@ -47,7 +47,7 @@ public final class LiveDanmakuConnection: LiveDanmakuStreaming {
         let generation = connectGeneration
         connection = .connecting
         // 服务器列表逐个尝试；每个候选 8 秒内没完成认证就换下一个。
-        guard let info = try? await LiveAPI.danmuInfo(roomID: roomID, client: client), !info.hosts.isEmpty else {
+        guard let info = try? await LiveAPI(client: client, identity: identity).danmuInfo(roomID: roomID), !info.hosts.isEmpty else {
             scheduleReconnect(generation: generation)
             return
         }

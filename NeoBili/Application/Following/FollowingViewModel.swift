@@ -39,7 +39,7 @@ enum FollowingSelection: Hashable, Identifiable, Sendable {
 @Observable
 final class FollowingViewModel {
     @ObservationIgnored private let services: ApplicationServices
-    private(set) var feed: DynamicFeedModel
+    let feed: DynamicFeedModel
     private(set) var ups: [FollowedUp] = []
     let liveDirectory: FollowedLiveDirectory
     private let readStore: FollowingReadStore
@@ -159,16 +159,6 @@ final class FollowingViewModel {
         async let upList: Void = loadUps()
         await feed.refresh(staged: staged, stagingID: stagingID)
         await upList
-    }
-
-    /// 账号变化后不能继续展示上一个账号的头像或缓存动态。
-    func resetForAccountChange() {
-        appliedUpsRequestSequence = upsRequestSequence
-        feed = DynamicFeedModel(source: .following, likeStore: likeStore, services: services)
-        ups = []
-        liveDirectory.reset()
-        upFeeds = [:]
-        selectedTarget = .all
     }
 
     private func loadUpsIfNeeded() async {

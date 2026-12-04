@@ -4,17 +4,9 @@ import SwiftUI
 /// 「直播」Tab：导航栏下方常驻关注中正在直播的主播头像条，下方纵向滚动推荐直播。
 struct LiveView: View {
     @Environment(AccountStore.self) private var account
-    @State private var model: LiveFeedModel
-    @State private var directory: FollowedLiveDirectory
+    @State private var model = LiveFeedModel()
+    @State private var directory = FollowedLiveDirectory()
     let onOpenRoom: (LiveRoom, String) -> Void
-
-    init(model: LiveFeedModel = LiveFeedModel(),
-         liveDirectory: FollowedLiveDirectory? = nil,
-         onOpenRoom: @escaping (LiveRoom, String) -> Void) {
-        _model = State(initialValue: model)
-        _directory = State(initialValue: liveDirectory ?? FollowedLiveDirectory())
-        self.onOpenRoom = onOpenRoom
-    }
 
     var body: some View {
         NavigationStack {
@@ -57,7 +49,6 @@ private struct LiveFeedPage: View {
     private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
     private struct LoadContext: Hashable {
-        let source: LiveFeedModel.Source
         let sessionID: UUID
         let isLoggedIn: Bool
     }
@@ -78,11 +69,8 @@ private struct LiveFeedPage: View {
     var body: some View {
         feed
         .background(Color(uiColor: .systemGroupedBackground))
-        .task(id: LoadContext(source: model.source, sessionID: account.sessionID,
-                              isLoggedIn: account.isLoggedIn)) {
-            let previousSource = model.source
+        .task(id: LoadContext(sessionID: account.sessionID, isLoggedIn: account.isLoggedIn)) {
             model.synchronizeAccount(sessionID: account.sessionID, isLoggedIn: account.isLoggedIn)
-            guard previousSource == model.source else { return }
             await model.loadInitial()
         }
         // 关注直播目录只在页面可见时刷新；回到前台或再次进入本页都会重试。
@@ -156,9 +144,9 @@ private struct LiveFeedPage: View {
             }
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(model.rooms) { room in
-                    Button { onOpenRoom(room, "live-\(model.source.rawValue)-card-\(room.roomID)") } label: { LiveRoomCard(room: room) }
+                    Button { onOpenRoom(room, "live-recommended-card-\(room.roomID)") } label: { LiveRoomCard(room: room) }
                         .buttonStyle(.plain)
-                        .videoTransitionSource("live-\(model.source.rawValue)-card-\(room.roomID)", in: videoTransition)
+                        .videoTransitionSource("live-recommended-card-\(room.roomID)", in: videoTransition)
                         .videoEntranceIdentity("live:\(room.roomID)")
                         .accessibilityIdentifier("live.room.\(room.roomID)")
                         .task { await model.loadMoreIfNeeded(current: room) }

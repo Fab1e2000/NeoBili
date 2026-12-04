@@ -2,25 +2,28 @@ import NeoBiliDomain
 import Foundation
 
 /// 仅包含浏览和播放接口；复用现有网页身份与 App 登录，不在风控后切换身份重试。
-enum LiveAPI {
-    static func recommended(page: Int = 1, client: APIClient, identity: DeviceIdentity) async throws -> LiveRoomPage {
+struct LiveAPI: Sendable {
+    let client: APIClient
+    let identity: DeviceIdentity
+
+    func recommended(page: Int = 1) async throws -> LiveRoomPage {
         let page = max(1, page)
         // 直播 iOS 推荐必须携带屏幕倍率；匿名请求也需要此参数。
         let accessKey = await identity.accessKey
         let scale = await AppRecommendationDisplay.currentScale()
-        let payload: LiveAppFeedPayload = try await requestApp(url: makeAppFeedURL(page: page, accessKey: accessKey, scale: scale), client: client)
+        let payload: LiveAppFeedPayload = try await requestApp(url: Self.makeAppFeedURL(page: page, accessKey: accessKey, scale: scale))
         return payload.page(number: page)
     }
 
-    static func followed(page: Int = 1, client: APIClient) async throws -> LiveRoomPage {
+    func followed(page: Int = 1) async throws -> LiveRoomPage {
         let page = max(1, page)
         let payload: LiveListingPayload = try await request(path: "xlive/web-ucenter/user/following", params: [
             "page": String(page), "page_size": "9", "ignoreRecord": "1", "hit_ab": "true"
-        ], client: client)
+        ])
         return payload.page(number: page, size: 9, onlyLive: true)
     }
 
-    static func followedUsers(client: APIClient) async throws -> LiveRoomPage {
+    func followedUsers() async throws -> LiveRoomPage {
         let payload: FollowedLiveUsersPayload = try await client.get(
             path: "x/polymer/web-dynamic/v1/portal",
             params: ["up_list_more": "1", "web_location": "333.1365"],
@@ -29,20 +32,20 @@ enum LiveAPI {
         return LiveRoomPage(rooms: payload.live_users.items, page: 1, hasMore: false)
     }
 
-    static func roomInfo(roomID: Int, client: APIClient) async throws -> LiveRoom {
+    func roomInfo(roomID: Int) async throws -> LiveRoom {
         guard roomID > 0 else { throw BiliAPIError.invalidURL }
         let payload: LiveRoomInfoPayload = try await request(path: "xlive/web-room/v1/index/getH5InfoByRoom", params: [
             "room_id": String(roomID)
-        ], roomID: roomID, client: client)
+        ], roomID: roomID)
         return payload.room
     }
 
     /// 弹幕服务器的认证 token 与候选地址（PiliPlus live.dart:159 的同一端点）。
-    static func danmuInfo(roomID: Int, client: APIClient) async throws -> LiveDanmuInfoPayload {
+    func danmuInfo(roomID: Int) async throws -> LiveDanmuInfoPayload {
         guard roomID > 0 else { throw BiliAPIError.invalidURL }
         return try await request(path: "xlive/web-room/v1/index/getDanmuInfo", params: [
             "id": String(roomID), "type": "0", "web_location": "444.8"
-        ], roomID: roomID, signed: true, client: client)
+        ], roomID: roomID, signed: true)
     }
 
     /// 有效期内的 SC 列表（开播中进房时补齐已有 SC）。返回原始字典，
@@ -63,13 +66,13 @@ enum LiveAPI {
     }
 
     /// PiliPlus live.dart 的同一套播放参数，公开 nav 密钥仍由现有 WBISigner 管理。
-    static func playback(roomID: Int, quality: Int = 10000, client: APIClient) async throws -> LivePlayback {
+    func playback(roomID: Int, quality: Int = 10000) async throws -> LivePlayback {
         guard roomID > 0 else { throw BiliAPIError.invalidURL }
         let payload: LivePlaybackPayload = try await request(path: "xlive/web-room/v2/index/getRoomPlayInfo", params: [
             "room_id": String(roomID), "protocol": "0,1", "format": "0,1,2", "codec": "0,1,2",
             "qn": String(max(0, quality)), "platform": "web", "ptype": "8", "dolby": "5",
             "panorama": "1", "web_location": "444.8"
-        ], roomID: roomID, signed: true, client: client)
+        ], roomID: roomID, signed: true)
         let playback = payload.playback(fallbackRoomID: roomID)
         if playback.isLive, playback.candidates.isEmpty {
             throw BiliAPIError.apiError(code: -1, message: String(localized: "直播地址暂不可用，请稍后重试"))
@@ -77,17 +80,17 @@ enum LiveAPI {
         return playback
     }
 
-    private static func request<T: Decodable>(path: String, params: [String: String] = [:],
-                                              roomID: Int? = nil, signed: Bool = false, client: APIClient) async throws -> T {
+    private func request<T: Decodable>(path: String, params: [String: String] = [:],
+                                              roomID: Int? = nil, signed: Bool = false) async throws -> T {
         let params = signed ? try await client.signWebParameters(params) : params
         let envelope: LiveResponse<T> = try await client.getRaw(
-            url: makeURL(path: path, params: params),
+            url: Self.makeURL(path: path, params: params),
             additionalHeaders: ["Referer": "https://live.bilibili.com/" + (roomID.map(String.init) ?? "")]
         )
         return try envelope.value()
     }
 
-    private static func requestApp<T: Decodable>(url: URL, client: APIClient) async throws -> T {
+    private func requestApp<T: Decodable>(url: URL) async throws -> T {
         let envelope: LiveResponse<T> = try await client.getRaw(url: url, additionalHeaders: [
             "User-Agent": BiliHeaders.appUserAgent,
             "Referer": "https://live.bilibili.com/",

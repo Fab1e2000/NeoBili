@@ -3,7 +3,7 @@ import Foundation
 
 extension BiliAPI {
     /// 观看历史按游标翻页：首页 max=0 / view_at=0，之后带上上一页返回的游标。
-    static func historyPage(max: Int, viewAt: Int, client: APIClient) async throws -> HistoryCursorPage {
+    func historyPage(max: Int, viewAt: Int) async throws -> HistoryCursorPage {
         try await client.get(
             path: "x/web-interface/history/cursor",
             params: [
@@ -16,9 +16,8 @@ extension BiliAPI {
     }
 
     /// Cookie 登录使用的网页观看心跳。UGC type=3，played_time 为秒数，播完传 -1；缺少 CSRF 时跳过。
-    static func reportWatchProgress(bvid: String, cid: Int, playedTime: Double,
-                                    expectedSessionID: UUID, client: APIClient,
-                                    identity: DeviceIdentity) async throws {
+    func reportWatchProgress(bvid: String, cid: Int, playedTime: Double,
+                             expectedSessionID: UUID) async throws {
         guard !bvid.isEmpty, cid > 0, playedTime.isFinite,
               playedTime == -1 || (playedTime >= 1 && playedTime < Double(Int.max)) else { return }
         let account = await identity.authenticatedRequestSnapshot()
@@ -38,7 +37,7 @@ extension BiliAPI {
     }
 
     /// 删除单条观看历史，kid 使用「业务名_条目号」。
-    static func deleteHistory(kid: String, expectedSessionID: UUID? = nil, client: APIClient, identity: DeviceIdentity) async throws {
+    func deleteHistory(kid: String, expectedSessionID: UUID? = nil) async throws {
         let csrf = await identity.csrfToken ?? ""
         try await client.post(
             path: "x/v2/history/delete",
@@ -54,9 +53,8 @@ extension PlaybackWatchReport {
 extension BiliAPI {
     /// App 授权存在时使用移动心跳与独立历史同步，不再同时发网页心跳。
     @discardableResult
-    static func reportAppWatch(bvid: String, aid: Int, cid: Int, report: PlaybackWatchReport,
-                               expectedSessionID: UUID, client: APIClient,
-                               identity: DeviceIdentity) async throws -> Int? {
+    func reportAppWatch(bvid: String, aid: Int, cid: Int, report: PlaybackWatchReport,
+                        expectedSessionID: UUID) async throws -> Int? {
         guard aid > 0, cid > 0, report.watchedTime.isFinite,
               (report.delivery == .start ? report.watchedTime == 0 : report.watchedTime > 0),
               report.position.isFinite,
@@ -67,7 +65,7 @@ extension BiliAPI {
             guard report.delivery != .start else { return nil }
             // Cookie-only 登录仍保留旧的历史同步通道。
             try await reportWatchProgress(bvid: bvid, cid: cid, playedTime: report.position,
-                                          expectedSessionID: expectedSessionID, client: client, identity: identity)
+                                          expectedSessionID: expectedSessionID)
             return nil
         }
         let headers = try await identity.appRequestHeaders(expectedSessionID: expectedSessionID)

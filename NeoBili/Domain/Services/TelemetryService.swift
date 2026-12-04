@@ -15,8 +15,8 @@ public struct PlaybackTelemetryEvent: Sendable {
 }
 
 public struct TelemetryService: Sendable {
-    public var playback: @MainActor @Sendable (PlaybackTelemetryEvent) -> Void = { _ in }
-    public var click: @MainActor @Sendable (VideoSummary) -> Void = { _ in }
+    public var playback: @MainActor @Sendable (PlaybackTelemetryEvent) -> Void
+    public var click: @MainActor @Sendable (VideoSummary) -> Void
 
     @MainActor public func record(_ name: String, aid: Int, cid: Int, position: Double, playbackSession: String,
                           source: [String: String], accountSession: UUID, quality: Int?,

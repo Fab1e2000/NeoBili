@@ -1,19 +1,34 @@
 import NeoBiliDomain
 import SwiftUI
 
-/// 简介里的分P入口。和合集（`UgcSeasonRow`）同一套显示与交互：
-/// 折叠成一行，右侧标「当前第几P / 共几P」，点开弹分P列表。
-struct VideoPartsRow: View {
-    let currentPartName: String
+struct VideoPickerRow: View {
+    enum Content {
+        case season(String)
+        case part(String)
+    }
+
+    let content: Content
     let total: Int
-    /// 当前正在播放的分P序号（从 1 开始）。找不到时不显示序号。
     let currentIndex: Int?
     let onTap: () -> Void
 
     var body: some View {
+        switch content {
+        case .season(let name):
+            let progress = currentIndex.map { "\($0)/\(total)" } ?? "\(total)"
+            row(Text(String(localized: "合集 · \(name)")), symbol: "rectangle.stack", progressText: progress,
+                accessibilityTitle: Text(String(localized: "合集 \(name)，\(progress)，展开分集列表")))
+        case .part(let name):
+            let progress = currentIndex.map { "P\($0)/\(total)" } ?? "\(total)"
+            row(Text("分P · \(name)"), symbol: "list.number", progressText: progress,
+                accessibilityTitle: Text("分P，\(progress)，展开分P列表"))
+        }
+    }
+
+    private func row(_ title: Text, symbol: String, progressText: String, accessibilityTitle: Text) -> some View {
         Button(action: onTap) {
             HStack {
-                Label("分P · \(currentPartName)", systemImage: "list.number")
+                Label { title } icon: { Image(systemName: symbol) }
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -27,12 +42,7 @@ struct VideoPartsRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("分P，\(progressText)，展开分P列表")
-    }
-
-    private var progressText: String {
-        guard let currentIndex else { return "\(total)" }
-        return "P\(currentIndex)/\(total)"
+        .accessibilityLabel(accessibilityTitle)
     }
 }
 
@@ -45,34 +55,43 @@ struct VideoPartsSheet: View {
     var title = "分P"
     let onSelect: (VideoPart) -> Void
 
+    var body: some View {
+        VideoPickerSheet(title: title, items: parts, selectedID: parts.first { $0.cid == currentCid }?.id,
+                         onSelect: onSelect) { part in
+            VideoListCard(coverURL: coverURLs[part.cid] ?? coverURL, title: part.part,
+                          author: part.cid == currentCid ? String(localized: "P\(part.page) · 正在播放") : "P\(part.page)",
+                          playCount: -1, durationText: part.formattedDuration)
+        } empty: { EmptyView() }
+        .videoCardAnimationSource(.collection)
+    }
+}
+
+struct VideoPickerSheet<Item: Identifiable, Empty: View>: View where Item.ID: Sendable {
+    let title: String
+    let items: [Item]
+    let selectedID: Item.ID?
+    let onSelect: (Item) -> Void
+    let card: (Item) -> VideoListCard
+    @ViewBuilder let empty: () -> Empty
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(parts) { part in
-                        Button {
-                            onSelect(part)
-                        } label: {
-                            VideoListCard(
-                                coverURL: coverURLs[part.cid] ?? coverURL,
-                                title: part.part,
-                                author: part.cid == currentCid ? String(localized: "P\(part.page) · 正在播放") : "P\(part.page)",
-                                playCount: -1,
-                                durationText: part.formattedDuration
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .videoPickerSelection(part.cid == currentCid)
-                        .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
-                        .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
-                        .id(part.id)
+                    if items.isEmpty { empty() }
+                    ForEach(items) { item in
+                        Button { onSelect(item) } label: { card(item) }
+                            .buttonStyle(.plain)
+                            .videoPickerSelection(item.id == selectedID)
+                            .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
+                            .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
+                            .id(item.id)
                     }
                 }
                 .scrollTargetLayout()
             }
-            .videoPickerInitialPosition(target: parts.first(where: { $0.cid == currentCid })?.id)
+            .videoPickerInitialPosition(target: selectedID)
             .background(Color(uiColor: .systemGroupedBackground))
             .leftEdgeTapDeadZone()
             .navigationTitle(title)
@@ -84,10 +103,7 @@ struct VideoPartsSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
-        // The list's background does not replace the sheet's own live glass
-        // backdrop. Keep the half-height picker opaque above a playing video.
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
-        .videoCardAnimationSource(.collection)
     }
 }
 

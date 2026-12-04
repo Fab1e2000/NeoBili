@@ -179,14 +179,6 @@ public struct HistoryCursorPage: Decodable, Sendable {
             case maxViewAt = "max_view_at"
         }
 
-        public init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            max = try container.decodeIfPresent(Int.self, forKey: .max)
-            // 文档里是 view_at；max_view_at 兼容个别版本的字段名。
-            viewAt = try container.decodeIfPresent(Int.self, forKey: .viewAt)
-            maxViewAt = try container.decodeIfPresent(Int.self, forKey: .maxViewAt)
-        }
-
         public var resolvedViewAt: Int? { viewAt ?? maxViewAt }
     }
 }

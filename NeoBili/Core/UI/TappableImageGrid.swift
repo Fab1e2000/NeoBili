@@ -1,7 +1,7 @@
 import NeoBiliDomain
 import SwiftUI
 
-/// 一组可点开查看的图片。动态卡片、动态详情、评论配图共用同一套排版和交互。
+/// 一组可点开查看的图片。动态卡片和动态详情共用同一套排版和交互。
 ///
 /// 单图按原图比例（已压在 3:4 到 16:9 之间），多图排成正方形九宫格。
 /// 点任意一张打开查看器，并从这一张开始。
@@ -59,18 +59,6 @@ extension TappableImageGrid {
     ) {
         self.init(
             images: dynamicImages.map { ($0.secureURL, $0.displayAspectRatio) },
-            spacing: spacing,
-            cornerRadius: cornerRadius
-        )
-    }
-
-    init(
-        commentPictures: [CommentPicture],
-        spacing: CGFloat = 4,
-        cornerRadius: CGFloat = 4
-    ) {
-        self.init(
-            images: commentPictures.map { ($0.secureURL, $0.displayAspectRatio) },
             spacing: spacing,
             cornerRadius: cornerRadius
         )

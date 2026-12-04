@@ -1,6 +1,7 @@
 import NeoBiliDomain
 import Foundation
 import Observation
+import Synchronization
 
 /// 全列表共用的画幅判断。详情沿用播放预取的请求合并，过滤本身不请求播放地址。
 @MainActor @Observable
@@ -61,15 +62,10 @@ final class PortraitVideoStore {
         }
     }
     /// 取消标志由 cancellation handler 同步设置，排队出列时不会错过取消信号。
-    private final class CancellationFlag: @unchecked Sendable {
-        private let lock = NSLock()
-        private var cancelled = false
-        func cancel() { lock.lock(); cancelled = true; lock.unlock() }
-        var isCancelled: Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return cancelled
-        }
+    private final class CancellationFlag: Sendable {
+        private let cancelled = Atomic(false)
+        func cancel() { cancelled.store(true, ordering: .sequentiallyConsistent) }
+        var isCancelled: Bool { cancelled.load(ordering: .sequentiallyConsistent) }
     }
 
     private struct Subscriber {
@@ -85,10 +81,6 @@ final class PortraitVideoStore {
     @ObservationIgnored private var requests: [String: SharedRequest] = [:]
     @ObservationIgnored private var queue: [String] = []
     @ObservationIgnored private var activeRequests = 0
-
-    /// 供测试检查排队与共享等待者。
-    var queuedRequestCount: Int { requests.values.filter { $0.task == nil }.count }
-    func subscriberCount(for bvid: String) -> Int { requests[bvid]?.subscribers.count ?? 0 }
 
     convenience init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init,
                      maximumConcurrentRequests: Int = defaultMaximumConcurrentRequests,

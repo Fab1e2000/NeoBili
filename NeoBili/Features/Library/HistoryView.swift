@@ -15,7 +15,7 @@ struct HistoryView: View {
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var model = HistoryListModel()
+    @State private var model = HistoryListModel(firstCursor: (0, 0))
     @State private var refresh = ListRefreshController()
     @State private var filterMemo = FilteredVideosMemo<HistoryItem>()
     @State private var menuRegistry = ResolvedMenuRegistry<String>()
@@ -114,7 +114,7 @@ struct HistoryView: View {
         .safeAreaBar(edge: .bottom) {
             if model.isSelecting {
                 LibrarySelectionBar(count: model.selectedIDs.count,
-                    isBusy: model.isRemovingSelected || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
+                    isBusy: model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
                     done: { model.isSelecting = false; model.selectedIDs = [] }) {
                     Task { await model.removeSelected(services: services, account: account, feedback: feedback, refreshing: refresh.isRefreshing) }
                 }
@@ -135,7 +135,7 @@ struct HistoryView: View {
             isSelecting: model.isSelecting, isSelected: model.selectedIDs.contains(item.id)
         ) {
             if model.isSelecting {
-                guard !model.isRemovingSelected else { return }
+                guard !model.isRemovingBatch else { return }
                 if model.selectedIDs.contains(item.id) { model.selectedIDs.remove(item.id) }
                 else { model.selectedIDs.insert(item.id) }
                 return
@@ -178,7 +178,7 @@ struct HistoryView: View {
     }
 
     private func rowMenu(for id: String) -> UIMenu {
-        let busy = model.isRemovingSelected || model.isLoading || model.isLoadingMore || model.removals.hasPending || refresh.isRefreshing
+        let busy = model.isRemovingBatch || model.isLoading || model.isLoadingMore || model.removals.hasPending || refresh.isRefreshing
         var actions: [UIAction] = []
         if !model.isSelecting {
             actions.append(menuRegistry.action("多选", systemImage: "checkmark.circle", enabled: !busy, id: id) { target in
@@ -201,7 +201,7 @@ struct HistoryView: View {
     private var animatesExit: Bool { !reduceMotion && VideoCardAnimationSource.history.supportedPhases.contains(.exit) }
 
     private var canRefresh: Bool {
-        !refresh.isRefreshing && !model.isLoading && !model.isLoadingMore && !model.removals.hasPending && !model.isRemovingSelected
+        !refresh.isRefreshing && !model.isLoading && !model.isLoadingMore && !model.removals.hasPending && !model.isRemovingBatch
     }
 
     /// 手动下拉刷新：旧卡片淡出的同时取第一页，两者都结束后一次换入。
@@ -209,7 +209,7 @@ struct HistoryView: View {
         guard canRefresh else { return }
         refresh.start(hasContent: !model.items.isEmpty, animatesExit: animatesExit, source: .history,
                       fetch: { await model.stageReload(services: services, feedback: feedback) },
-                      commit: model.commitStagedReload,
+                      commit: { model.commitStagedPage() },
                       discard: model.discardStagedPage)
     }
 

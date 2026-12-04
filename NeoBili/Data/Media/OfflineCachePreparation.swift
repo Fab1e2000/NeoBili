@@ -12,10 +12,11 @@ struct OfflinePreparedResources: Sendable {
 enum OfflineCachePreparation {
     static func prepare(_ entry: OfflineCacheEntry, client: APIClient, identity: DeviceIdentity) async throws -> OfflinePreparedResources {
         let sessionID = identity.loginSessionID
-        async let playback = BiliAPI.playURL(bvid: entry.video.bvid, cid: entry.video.cid,
-            quality: entry.quality, client: client, identity: identity)
-        async let info = BiliAPI.playerVideoInfo(bvid: entry.video.bvid, cid: entry.video.cid,
-            client: client, expectedSessionID: sessionID)
+        let api = BiliAPI(client: client, identity: identity)
+        async let playback = api.playURL(bvid: entry.video.bvid, cid: entry.video.cid,
+            quality: entry.quality)
+        async let info = api.playerVideoInfo(bvid: entry.video.bvid, cid: entry.video.cid,
+            expectedSessionID: sessionID)
         let (payload, playerInfo) = try await (playback, info)
         guard sessionID == identity.loginSessionID else { throw CancellationError() }
         let seconds = payload.dash.map { Double($0.duration) }

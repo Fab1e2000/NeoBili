@@ -103,7 +103,6 @@ final class NowPlayingStore {
 
     /// 两个列表各自的滚动位置，切换视频页内容时回到原处。
     var descriptionScroll = VideoDescriptionScrollState()
-    var commentsScroll = ScrollPosition(edge: .top)
     /// 评论集合视图的实际滚动偏移。逐帧写入，放在不参与观察的盒子里，
     /// 避免滚动本身触发整页 body 重算。
     @ObservationIgnored let commentScrollBox = CommentScrollBox()
@@ -421,7 +420,6 @@ final class NowPlayingStore {
         section = .description
         isDescriptionExpanded = false
         descriptionScroll = VideoDescriptionScrollState()
-        commentsScroll = ScrollPosition(edge: .top)
         commentScrollBox.offset = 0
         commentsViewModel = newRoute.aid.flatMap { aid in
             guard aid > 0 else { return nil }

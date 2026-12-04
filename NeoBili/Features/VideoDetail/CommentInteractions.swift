@@ -9,11 +9,6 @@ extension EnvironmentValues {
 
 extension View {
     func commentAuthorHost() -> some View { modifier(CommentAuthorHost()) }
-    func commentActions(comment: Comment, root: Comment?, surface: UIColor, isDeleting: Bool) -> some View {
-        CommentMenuSource(content: self, target: CommentMenuTarget(comment: comment, root: root, isDeleting: isDeleting),
-                          surface: surface)
-    }
-
     func commentMenuHost(viewModel: CommentsViewModel, nativeList: Bool = false) -> some View {
         modifier(CommentMenuHost(viewModel: viewModel, nativeList: nativeList))
     }
@@ -70,37 +65,6 @@ struct CommentMenuCommand: Identifiable {
     }
 }
 
-private struct CommentMenuSource<Content: View>: View {
-    let content: Content
-    let target: CommentMenuTarget
-    let surface: UIColor
-    @Environment(\.commentMenuRegistry) private var registry
-
-    var body: some View {
-        content
-            .background(Color(uiColor: surface), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .background {
-                if let registry {
-                    ResolvedMenuMarker(id: target, registry: registry.markers, cornerRadius: 4, previewBackground: surface) { values in
-                        let elevated = UIColor { traits in
-                            surface.resolvedColor(with: traits.modifyingTraits { $0.userInterfaceLevel = .elevated })
-                        }
-                        return UIHostingConfiguration {
-                            content.environment(\.self, values).background(Color(uiColor: elevated))
-                        }.margins(.all, 0).makeContentView()
-                    }
-                }
-            }
-            .accessibilityActions {
-                ForEach(registry?.commands(target) ?? []) { command in
-                    Button(command.title, action: command.perform)
-                        .disabled(command.disabled)
-                        .accessibilityIdentifier(command.id)
-                }
-            }
-    }
-}
-
 private struct CommentMenuHost: ViewModifier {
     let viewModel: CommentsViewModel
     let nativeList: Bool
@@ -154,53 +118,6 @@ private struct CommentMenuHost: ViewModifier {
             deletion = PendingDeletion(model: viewModel, target: request, accountSession: session)
         }
         return [copy, remove]
-    }
-}
-
-struct CommentUPBadge: View {
-    @Environment(\.appThemeColor) private var color
-    var body: some View {
-        Text("UP 主")
-            .font(.app(.caption2, weight: .semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 5).padding(.vertical, 2)
-            .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(color.opacity(0.65), lineWidth: 0.7) }
-            .fixedSize()
-    }
-
-    /// One small bitmap per text-size/theme combination keeps the same badge inside
-    /// the existing flowing Text paragraph without rendering it on every scroll.
-    @MainActor private static let images: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 32
-        return cache
-    }()
-
-    @MainActor static func inlineImage(size: DynamicTypeSize, scale: CGFloat, color: Color, scheme: ColorScheme) -> Image? {
-        let resolved = UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))
-        let key = "\(size)|\(scale)|\(resolved)" as NSString
-        if let cached = images.object(forKey: key) { return Image(uiImage: cached) }
-        let renderer = ImageRenderer(content: CommentUPBadge()
-            .environment(\.dynamicTypeSize, size).environment(\.appThemeColor, Color(uiColor: resolved)))
-        renderer.scale = scale
-        guard let image = renderer.uiImage else { return nil }
-        images.setObject(image, forKey: key)
-        return Image(uiImage: image)
-    }
-}
-
-struct CommentUPInteraction: View {
-    let comment: Comment
-    @Environment(\.dynamicTypeSize) private var size
-    var body: some View {
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                                              : AnyLayout(HStackLayout(spacing: 8))
-        layout { labels }
-        .font(.app(.caption2)).foregroundStyle(.secondary)
-    }
-    @ViewBuilder private var labels: some View {
-        if comment.upAction?.like == true { Label("UP 主觉得很赞", systemImage: "hand.thumbsup") }
-        if comment.upAction?.reply == true { Label("UP 主回复过", systemImage: "bubble.left") }
     }
 }
 

@@ -369,20 +369,8 @@ struct LiveRoomView: View {
                 guard let candidate = playback.candidates.first(where: { $0.isHLS }) ?? playback.candidates.first else {
                     throw CastError.mediaUnavailable(String(localized: "该清晰度暂不可用"))
                 }
-                var headers = candidate.headers
-                if headers["Referer"] == nil {
-                    headers["Referer"] = "https://live.bilibili.com/\(roomID)"
-                }
-                if headers["User-Agent"] == nil {
-                    headers["User-Agent"] = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-                }
-                let mimeType = candidate.isHLS ? "application/vnd.apple.mpegurl" : "video/x-flv"
-                let request = CastMediaRequest(
-                    id: mediaID,
-                    title: title,
-                    subtitle: subtitle,
-                    kind: .live,
-                    source: .remoteHTTP(url: candidate.url, headers: headers, mimeType: mimeType)
+                let request = candidate.castRequest(
+                    mediaID: mediaID, title: title, subtitle: subtitle, roomID: roomID
                 )
                 let updated = await castSession.hotUpdateMedia(request)
                 if updated {
@@ -408,20 +396,8 @@ struct LiveRoomView: View {
             feedback.show(String(localized: "当前直播地址暂不可投屏"))
             return
         }
-        var headers = candidate.headers
-        if headers["Referer"] == nil {
-            headers["Referer"] = "https://live.bilibili.com/\(player.danmakuRoomID)"
-        }
-        if headers["User-Agent"] == nil {
-            headers["User-Agent"] = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-        }
-        let mimeType = candidate.isHLS ? "application/vnd.apple.mpegurl" : "video/x-flv"
-        let request = CastMediaRequest(
-            id: castMediaID,
-            title: player.room.title,
-            subtitle: player.room.username,
-            kind: .live,
-            source: .remoteHTTP(url: candidate.url, headers: headers, mimeType: mimeType)
+        let request = candidate.castRequest(
+            mediaID: castMediaID, title: player.room.title, subtitle: player.room.username, roomID: player.danmakuRoomID
         )
         let started = await castSession.startHandoff(to: target, media: request)
         guard !Task.isCancelled else { return }

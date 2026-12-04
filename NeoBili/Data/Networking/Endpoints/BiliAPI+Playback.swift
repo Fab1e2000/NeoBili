@@ -2,14 +2,14 @@ import NeoBiliDomain
 import Foundation
 
 extension BiliAPI {
-    static func playerVideoInfo(bvid: String, cid: Int, client: APIClient, expectedSessionID: UUID) async throws -> PlayerVideoInfo {
+    func playerVideoInfo(bvid: String, cid: Int, expectedSessionID: UUID) async throws -> PlayerVideoInfo {
         try await client.get(path: "x/player/v2", params: ["bvid": bvid, "cid": String(cid)],
                              expectedSessionID: expectedSessionID)
     }
 
     /// 优先请求 DASH；无可播放流或服务端返回 -400 时尝试下一组格式参数。
     /// 双轨由 PlaybackSourceBuilder.edlURL 组合，最终兼容路径请求合并流。
-    static func playURL(bvid: String, cid: Int, quality: Int = 127, client: APIClient, identity: DeviceIdentity) async throws -> PlayURLData {
+    func playURL(bvid: String, cid: Int, quality: Int = 127) async throws -> PlayURLData {
         let quality = String(max(1, quality))
         let formats: [[String: String]] = [
             ["qn": quality, "fnval": "4048", "fnver": "0", "fourk": "1", "otype": "json", "platform": "pc"],
@@ -21,7 +21,7 @@ extension BiliAPI {
 
         for extraParams in formats {
             do {
-                let payload = try await requestPlayURL(bvid: bvid, cid: cid, extraParams: extraParams, client: client, identity: identity)
+                let payload = try await requestPlayURL(bvid: bvid, cid: cid, extraParams: extraParams)
                 if payload.isRiskControlled {
                     throw BiliAPIError.riskControlled
                 }
@@ -39,7 +39,7 @@ extension BiliAPI {
     }
 
     /// 投屏专用取流：优先请求服务端合并好的单文件 MP4（durl），避免电视无法播放分离的 DASH 音视频轨。
-    static func castPlayURL(bvid: String, cid: Int, quality: Int = 80, client: APIClient, identity: DeviceIdentity) async throws -> PlayURLData {
+    func castPlayURL(bvid: String, cid: Int, quality: Int = 80) async throws -> PlayURLData {
         let preferred = max(16, quality)
         var candidates = [preferred, 80, 64, 32]
         var seen = Set<Int>()
@@ -55,7 +55,7 @@ extension BiliAPI {
                 "high_quality": "1"
             ]
             do {
-                let payload = try await requestPlayURL(bvid: bvid, cid: cid, extraParams: extraParams, client: client, identity: identity)
+                let payload = try await requestPlayURL(bvid: bvid, cid: cid, extraParams: extraParams)
                 if payload.isRiskControlled {
                     throw BiliAPIError.riskControlled
                 }
@@ -70,17 +70,16 @@ extension BiliAPI {
         throw BiliAPIError.apiError(code: -1, message: String(localized: "该视频暂不支持投屏（未获取到兼容的合并视频流）"))
     }
 
-    private static func requestPlayURL(
+    private func requestPlayURL(
         bvid: String,
         cid: Int,
-        extraParams: [String: String],
-        client: APIClient, identity: DeviceIdentity
+        extraParams: [String: String]
     ) async throws -> PlayURLData {
         var params = extraParams
         params["bvid"] = bvid
         params["cid"] = String(cid)
         let isLoggedIn = await identity.isLoggedIn
-        params.merge(playbackContextParams(isLoggedIn: isLoggedIn)) { current, _ in current }
+        params.merge(Self.playbackContextParams(isLoggedIn: isLoggedIn)) { current, _ in current }
         return try await client.get(
             path: "x/player/wbi/playurl",
             params: params,

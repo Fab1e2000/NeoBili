@@ -1,40 +1,18 @@
 import Foundation
 
 public struct CastService: Sendable {
-    public var discoverDevicesOperation: @Sendable (TimeInterval) async throws -> [CastDevice] = { _ in
-        throw ServiceError.unconfigured("Cast.discoverDevices")
-    }
-    public var inspectDeviceOperation: @Sendable (URL) async throws -> CastDevice = { _ in
-        throw ServiceError.unconfigured("Cast.inspectDevice")
-    }
-    public var startCastingOperation: @Sendable (CastDevice, CastMediaRequest) async throws -> Void = { _, _ in
-        throw ServiceError.unconfigured("Cast.startCasting")
-    }
-    public var playOperation: @Sendable (CastDevice) async throws -> Void = { _ in
-        throw ServiceError.unconfigured("Cast.play")
-    }
-    public var pauseOperation: @Sendable (CastDevice) async throws -> Void = { _ in
-        throw ServiceError.unconfigured("Cast.pause")
-    }
-    public var stopOperation: @Sendable (CastDevice) async throws -> Void = { _ in
-        throw ServiceError.unconfigured("Cast.stop")
-    }
-    public var seekOperation: @Sendable (CastDevice, TimeInterval) async throws -> Void = { _, _ in
-        throw ServiceError.unconfigured("Cast.seek")
-    }
-    public var positionInfoOperation: @Sendable (CastDevice) async throws -> CastPlaybackPosition = { _ in
-        throw ServiceError.unconfigured("Cast.positionInfo")
-    }
-    public var transportStateOperation: @Sendable (CastDevice) async throws -> CastTransportState = { _ in
-        throw ServiceError.unconfigured("Cast.transportState")
-    }
-    public var volumeOperation: @Sendable (CastDevice) async throws -> Int = { _ in
-        throw ServiceError.unconfigured("Cast.volume")
-    }
-    public var setVolumeOperation: @Sendable (CastDevice, Int) async throws -> Void = { _, _ in
-        throw ServiceError.unconfigured("Cast.setVolume")
-    }
-    public var stopServerOperation: @Sendable () async -> Void = {}
+    public var discoverDevicesOperation: @Sendable (TimeInterval) async throws -> [CastDevice]
+    public var inspectDeviceOperation: @Sendable (URL) async throws -> CastDevice
+    public var startCastingOperation: @Sendable (CastDevice, CastMediaRequest) async throws -> Void
+    public var playOperation: @Sendable (CastDevice) async throws -> Void
+    public var pauseOperation: @Sendable (CastDevice) async throws -> Void
+    public var stopOperation: @Sendable (CastDevice) async throws -> Void
+    public var seekOperation: @Sendable (CastDevice, TimeInterval) async throws -> Void
+    public var positionInfoOperation: @Sendable (CastDevice) async throws -> CastPlaybackPosition
+    public var transportStateOperation: @Sendable (CastDevice) async throws -> CastTransportState
+    public var volumeOperation: @Sendable (CastDevice) async throws -> Int
+    public var setVolumeOperation: @Sendable (CastDevice, Int) async throws -> Void
+    public var stopServerOperation: @Sendable () async -> Void
 
     public func discoverDevices(timeout: TimeInterval = 3.0) async throws -> [CastDevice] {
         try await discoverDevicesOperation(timeout)

@@ -439,11 +439,6 @@ struct VideoPage: View {
             : collapseMotion.distance < collapseLayout.maximumDistance(for: collapsePhase)
     }
 
-    private func canContinueCollapseMomentum() -> Bool {
-        guard canInteractWithVideoCollapse else { return false }
-        return collapseLayout.maximumDistance(for: collapsePhase) > 0 && collapseMotion.distance > 0
-    }
-
     private var canInteractWithVideoCollapse: Bool {
         store.isExpanded && !store.isVideoPageInteractionInProgress
             && spacePath.isEmpty && !isFullScreen && store.route != nil
@@ -477,10 +472,6 @@ struct VideoPage: View {
         return { toggleCompactVideo() }
     }
 
-    private func finishVideoCollapse() {
-        // 松手后继续读取原生列表的减速偏移，不额外驱动减速或端点吸附。
-    }
-
     /// 简介和评论使用原生横向 ScrollView 分页，与选项栏共享选中状态。
     /// 容器不预留页码指示器区域，纵向滚动仍由各自列表持有。
     private var sectionPages: some View {
@@ -494,14 +485,11 @@ struct VideoPage: View {
 
     @ViewBuilder
     private var commentsSection: some View {
-        @Bindable var store = store
-
         if let commentsViewModel = store.commentsViewModel {
-            CommentsView(viewModel: commentsViewModel, scrollPosition: $store.commentsScroll,
+            CommentsView(viewModel: commentsViewModel,
                          initialOffset: store.commentScrollBox.offset,
                          onOffsetChanged: { store.commentScrollBox.offset = $0 },
-                         collapseConsume: consumeVideoScroll, collapseEnd: finishVideoCollapse,
-                         canCollapse: canConsumeVideoScroll, collapseCanContinue: canContinueCollapseMomentum)
+                         collapseConsume: consumeVideoScroll, canCollapse: canConsumeVideoScroll)
                 .environment(\.commentTimeJump, commentTimeJump)
                 .id(ObjectIdentifier(commentsViewModel))
         } else {
@@ -524,8 +512,7 @@ struct VideoPage: View {
                                     ?? viewModel?.detail.map(infoComponents)
                                     ?? loadingDescriptionComponents,
                                 showsRelated: store.offline == nil,
-                                consume: consumeVideoScroll, end: finishVideoCollapse,
-                                canConsume: canConsumeVideoScroll, canContinue: canContinueCollapseMomentum)
+                                consume: consumeVideoScroll, canConsume: canConsumeVideoScroll)
     }
 
     private var loadingDescriptionComponents: [VideoDescriptionComponent] {

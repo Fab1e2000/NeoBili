@@ -374,13 +374,13 @@ struct FavoriteFolderView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var model = FavoriteFolderListModel()
+    @State private var model = FavoriteFolderListModel(firstCursor: 1)
     @State private var refresh = ListRefreshController()
     @State private var filterMemo = FilteredVideosMemo<FavMedia>()
     @State private var menuRegistry = ResolvedMenuRegistry<Int>()
 
     private var visibleVideos: [FavMedia] {
-        filterMemo.videos(model.videos, revision: model.contentRevision,
+        filterMemo.videos(model.items, revision: model.contentRevision,
                           hidesPortraitVideos: hidesPortraitVideos, filtering: filtering)
     }
 
@@ -388,9 +388,9 @@ struct FavoriteFolderView: View {
         let visibleVideos = visibleVideos
         let paginationIDs = Set(visibleVideos.suffix(5).map(\.id))
         Group {
-            if visibleVideos.isEmpty, model.videos.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering) {
+            if visibleVideos.isEmpty, model.items.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering) {
                 LoadingTaskAnchor()
-            } else if let errorMessage = model.errorMessage, model.videos.isEmpty {
+            } else if let errorMessage = model.errorMessage, model.items.isEmpty {
                 ContentUnavailableView {
                     Label("内容加载失败", systemImage: "star.slash")
                 } description: {
@@ -400,8 +400,8 @@ struct FavoriteFolderView: View {
                 }
             } else if !model.isLoading, !model.hasMore, visibleVideos.isEmpty {
                 ContentUnavailableView(
-                    model.videos.isEmpty ? "收藏夹是空的" : "没有可显示的视频",
-                    systemImage: model.videos.isEmpty ? "star" : "rectangle.slash"
+                    model.items.isEmpty ? "收藏夹是空的" : "没有可显示的视频",
+                    systemImage: model.items.isEmpty ? "star" : "rectangle.slash"
                 )
             } else {
                 ScrollView {
@@ -419,7 +419,7 @@ struct FavoriteFolderView: View {
                             LoadingTaskAnchor()
                                 .padding(.vertical, 12)
                         }
-                        if let errorMessage = model.errorMessage, !model.videos.isEmpty {
+                        if let errorMessage = model.errorMessage, !model.items.isEmpty {
                             InlineLoadFailure(title: "无法加载更多收藏视频", message: errorMessage,
                                               isRetryDisabled: model.isLoading || model.isLoadingMore) {
                                 Task { await model.loadNextPage(services: services, folder: folder, refreshing: refresh.isRefreshing) }
@@ -430,7 +430,7 @@ struct FavoriteFolderView: View {
                         ResolvedMenuInstaller(registry: menuRegistry, menu: rowMenu)
                     }
                     // 删除看源列表的身份：过滤只改可见行，不触发补位。翻页是末尾追加，同样不动画。
-                    .removalFill(ids: model.videos.map(\.id), enabled: animatesExit, scope: .removalAndInlineRestore)
+                    .removalFill(ids: model.items.map(\.id), enabled: animatesExit, scope: .removalAndInlineRestore)
                     // 与推荐页一致：松手后旧卡片淡出，新内容到了再换入。
                     .opacity(animatesExit ? refresh.contentOpacity : 1)
                     .allowsHitTesting(refresh.contentOpacity == 1)
@@ -449,21 +449,21 @@ struct FavoriteFolderView: View {
         .navigationTitle(folder.title)
         .navigationBarTitleDisplayMode(.inline)
         .overlay {
-            if model.isLoading, model.videos.isEmpty { LoadingTaskAnchor() }
+            if model.isLoading, model.items.isEmpty { LoadingTaskAnchor() }
         }
         .task { await model.loadIfNeeded(services: services, folder: folder) }
         .listEntrance(ids: visibleVideos.map { "favorite:\($0.id)" }, generation: model.entranceGeneration, source: .favorites)
         .onDisappear { refresh.reset(discard: model.discardStagedPage) }
-        .resolvePortraitVideos(model.videos, batchID: model.entranceGeneration) {
-            guard model.hasMore, model.errorMessage == nil else { return model.videos }
+        .resolvePortraitVideos(model.items, batchID: model.entranceGeneration) {
+            guard model.hasMore, model.errorMessage == nil else { return model.items }
             await model.loadNextPage(services: services, folder: folder, refreshing: refresh.isRefreshing)
-            return model.videos
+            return model.items
         }
         .videoCardAnimationSource(.favorites)
         .safeAreaBar(edge: .bottom) {
             if model.isSelecting {
                 LibrarySelectionBar(count: model.selectedIDs.count,
-                    isBusy: model.isRemovingSelected || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
+                    isBusy: model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
                     done: { model.isSelecting = false; model.selectedIDs = [] }) {
                     Task { await model.removeSelected(services: services, account: account, feedback: feedback, folder: folder, refreshing: refresh.isRefreshing) }
                 }
@@ -484,7 +484,7 @@ struct FavoriteFolderView: View {
             isSelecting: model.isSelecting, isSelected: model.selectedIDs.contains(media.id)
         ) {
             if model.isSelecting {
-                guard !model.isRemovingSelected else { return }
+                guard !model.isRemovingBatch else { return }
                 if model.selectedIDs.contains(media.id) { model.selectedIDs.remove(media.id) }
                 else { model.selectedIDs.insert(media.id) }
                 return
@@ -525,7 +525,7 @@ struct FavoriteFolderView: View {
     }
 
     private func rowMenu(for id: Int) -> UIMenu {
-        let busy = model.isRemovingSelected || model.isLoading || model.isLoadingMore || model.removals.hasPending || refresh.isRefreshing
+        let busy = model.isRemovingBatch || model.isLoading || model.isLoadingMore || model.removals.hasPending || refresh.isRefreshing
         var actions: [UIAction] = []
         if !model.isSelecting {
             actions.append(menuRegistry.action("多选", systemImage: "checkmark.circle", enabled: !busy, id: id) { target in
@@ -534,11 +534,11 @@ struct FavoriteFolderView: View {
             })
         }
         actions.append(menuRegistry.action("稍后再看", systemImage: "flag", id: id) { target in
-            guard let media = model.videos.first(where: { $0.id == target }) else { return }
+            guard let media = model.items.first(where: { $0.id == target }) else { return }
             WatchLaterAction.add(aid: media.id, bvid: media.bvid, services: services, account: account, feedback: feedback)
         })
         actions.append(menuRegistry.action("取消收藏", systemImage: "star.slash", destructive: true, enabled: !busy, id: id) { target in
-            guard let media = model.videos.first(where: { $0.id == target }) else { return }
+            guard let media = model.items.first(where: { $0.id == target }) else { return }
             Task { await model.remove(media, services: services, account: account, feedback: feedback, folder: folder, refreshing: refresh.isRefreshing) }
         })
         return UIMenu(children: actions)
@@ -547,15 +547,15 @@ struct FavoriteFolderView: View {
     private var animatesExit: Bool { !reduceMotion && VideoCardAnimationSource.favorites.supportedPhases.contains(.exit) }
 
     private var canRefresh: Bool {
-        !refresh.isRefreshing && !model.isLoading && !model.isLoadingMore && !model.removals.hasPending && !model.isRemovingSelected
+        !refresh.isRefreshing && !model.isLoading && !model.isLoadingMore && !model.removals.hasPending && !model.isRemovingBatch
     }
 
     /// 手动下拉刷新：旧卡片淡出的同时取第一页，两者都结束后一次换入。
     private func startRefresh() {
         guard canRefresh else { return }
-        refresh.start(hasContent: !model.videos.isEmpty, animatesExit: animatesExit, source: .favorites,
+        refresh.start(hasContent: !model.items.isEmpty, animatesExit: animatesExit, source: .favorites,
                       fetch: { await model.stageReload(services: services, feedback: feedback, folder: folder) },
-                      commit: model.commitStagedReload,
+                      commit: { model.commitStagedPage() },
                       discard: model.discardStagedPage)
     }
 

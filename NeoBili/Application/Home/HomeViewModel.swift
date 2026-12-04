@@ -254,9 +254,6 @@ final class HomeViewModel {
         let minimumSeconds: Int
         let metadataRevision: Int
     }
-#if NEOBILI_REGRESSION
-    private(set) var feedRowsComputationCount = 0
-#endif
 
     /// Only pagination retains the cached packing. Replacements and removals
     /// clear it even if the new list has the same count and refresh boundary.
@@ -280,9 +277,6 @@ final class HomeViewModel {
         }
         if previous == nil, lastRefreshAt == videos.count { packing.append(.lastSeen) }
         let rows = packing.rows
-#if NEOBILI_REGRESSION
-        feedRowsComputationCount += 1
-#endif
         rowsCache = RowsCache(key: key, sourceCount: videos.count, packing: packing, rows: rows)
         return rows
     }

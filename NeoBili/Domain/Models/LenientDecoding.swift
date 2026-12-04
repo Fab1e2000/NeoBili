@@ -63,3 +63,18 @@ extension KeyedDecodingContainer {
         return nil
     }
 }
+
+/// A malformed optional field is discarded independently of its sibling fields.
+@propertyWrapper
+public struct LossyOptional<Value: Decodable & Sendable>: Decodable, Sendable {
+    public let wrappedValue: Value?
+
+    fileprivate init(_ value: Value?) { wrappedValue = value }
+    public init(from decoder: Decoder) throws { wrappedValue = try? Value(from: decoder) }
+}
+
+extension KeyedDecodingContainer {
+    public func decode<Value>(_ type: LossyOptional<Value>.Type, forKey key: Key) -> LossyOptional<Value> {
+        LossyOptional(try? decodeIfPresent(Value.self, forKey: key))
+    }
+}

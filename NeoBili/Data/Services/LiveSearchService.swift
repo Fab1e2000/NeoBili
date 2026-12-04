@@ -11,12 +11,8 @@ extension SearchService {
             }
             return payload.list
         },
-            searchVideosOperation: { keyword, page in
-                try await BiliAPI.searchVideos(keyword: keyword, page: page, client: client)
-            },
-            searchSuggestionsOperation: { term in
-                try await BiliAPI.searchSuggestions(term: term, client: client)
-            }
+            searchVideosOperation: client.searchVideos,
+            searchSuggestionsOperation: client.searchSuggestions
         )
     }
 }

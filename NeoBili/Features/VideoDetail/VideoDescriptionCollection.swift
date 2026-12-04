@@ -37,9 +37,7 @@ struct VideoDescriptionCollection: UIViewRepresentable {
     var manualPageRequest = 0
     var onReachEnd: @MainActor (Bool) async -> Void = { _ in }
     let consume: (CGFloat) -> CGFloat
-    let end: () -> Void
     let canConsume: (CGFloat) -> Bool
-    let canContinue: () -> Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -78,9 +76,6 @@ struct VideoDescriptionCollection: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UICollectionView, context: Context) {
-#if NEOBILI_REGRESSION
-        VideoPageListUpdateProbe.onUpdate?(.description)
-#endif
         let c = context.coordinator
         let imagePipelineChanged = c.environment.imagePipeline.cache !== context.environment.imagePipeline.cache
         c.environment = context.environment
@@ -88,7 +83,6 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         c.onSelect = onSelect
         c.onReachEnd = onReachEnd
         c.collapse.consume = consume
-        c.collapse.end = end
         c.collapse.canConsume = canConsume
         let stateChanged = c.scrollState !== scrollState
         if stateChanged { c.cancelPagination() }
@@ -221,9 +215,6 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         var scrollState: VideoDescriptionScrollState?
         var initialized = false
         var selected = true
-#if NEOBILI_REGRESSION
-        var onConfigureRelated: ((String) -> Void)?
-#endif
         var onSelect: ((VideoSummary) -> Void)?
         var manualPageRequest = 0
         var onReachEnd: (@MainActor (Bool) async -> Void)?
@@ -248,9 +239,6 @@ struct VideoDescriptionCollection: UIViewRepresentable {
                 return cell
             }
             let video = videos[path.item]
-#if NEOBILI_REGRESSION
-            onConfigureRelated?(video.bvid)
-#endif
             let cell = view.dequeueReusableCell(withReuseIdentifier: "video", for: path) as! PersistentFeedHostingCell
             let needsElevatedPreview = environment.colorScheme == .dark
             let pipelineID = ObjectIdentifier(environment.imagePipeline.cache)
@@ -536,9 +524,7 @@ struct VideoDescriptionContent: View {
     let components: [VideoDescriptionComponent]
     var showsRelated = true
     let consume: (CGFloat) -> CGFloat
-    let end: () -> Void
     let canConsume: (CGFloat) -> Bool
-    let canContinue: () -> Bool
     @State private var manualPageRequest = 0
     @Environment(\.videoFiltering) private var filtering
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
@@ -579,7 +565,7 @@ struct VideoDescriptionContent: View {
                                        if manual { await viewModel?.retryRelated(hasVisibleRows: hasVisibleRows) }
                                        else { await viewModel?.loadMoreRelated(hasVisibleRows: hasVisibleRows) }
                                    },
-                                   consume: consume, end: end, canConsume: canConsume, canContinue: canContinue)
+                                   consume: consume, canConsume: canConsume)
             // 列表延伸到顶部栏下方；固定顶部预留与可见裁切窗口由页面滚动协调器同步。
             .ignoresSafeArea(.container, edges: .top)
             .resolvePortraitVideos(all)

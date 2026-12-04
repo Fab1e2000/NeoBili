@@ -12,7 +12,6 @@ struct CommentCollectionView: UIViewRepresentable {
     var initialOffset: CGFloat = 0
     var onOffsetChanged: ((CGFloat) -> Void)? = nil
     var collapseConsume: ((CGFloat) -> CGFloat)? = nil
-    var collapseEnd: (() -> Void)? = nil
     var canCollapse: ((CGFloat) -> Bool)? = nil
     var animatesRemoval = false
     var thread: Comment? = nil
@@ -41,9 +40,6 @@ struct CommentCollectionView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UICollectionView, context: Context) {
-#if NEOBILI_REGRESSION
-        VideoPageListUpdateProbe.onUpdate?(.comments)
-#endif
         context.coordinator.updateComposerEdge(context.environment.commentComposerScrollEdge, for: view)
         context.coordinator.update(worker: self, environment: context.environment)
     }
@@ -265,10 +261,7 @@ struct CommentCollectionView: UIViewRepresentable {
 
         private func geometryEnvironment() -> CommentGeometryEnvironment {
             let width = collectionView?.bounds.width ?? 0
-            return CommentGeometryEnvironment(width: width > 0 ? width : 390, size: environment.dynamicTypeSize,
-                scale: max(1, environment.displayScale), bold: environment.legibilityWeight == .bold,
-                scheme: environment.colorScheme, theme: environment.appThemeColor,
-                includesTimes: environment.commentTimeJump != nil, allowsReply: environment.replyToComment != nil)
+            return environment.commentGeometry(width: width > 0 ? width : 390)
         }
 
         private func requestLayout(rebind: Bool = false) {
@@ -509,7 +502,6 @@ struct CommentCollectionView: UIViewRepresentable {
 
         private func configureCollapse() {
             collapse.consume = worker.collapseConsume
-            collapse.end = { [weak self] in self?.worker.collapseEnd?() }
             collapse.canConsume = { [weak self] distance in self?.worker.canCollapse?(distance) ?? false }
             collapse.configure(environment.videoScrollContext, page: .comments, ownsInsets: false)
             collapse.attach()

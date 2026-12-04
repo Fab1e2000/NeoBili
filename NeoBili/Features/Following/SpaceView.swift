@@ -136,7 +136,7 @@ private struct SpacePage: View {
         }
         .onAppear { OrientationController.enterPortrait() }
         .onDisappear {
-            videoRefresh.reset(discard: viewModel.discardVideosRefresh)
+            videoRefresh.reset(discard: { viewModel.videoPages.discardRefresh(cancellingLoad: false) })
             collectionRefresh.reset(discard: viewModel.collections.discardRefresh)
             dynamicRefresh.reset(discard: viewModel.dynamics.discardStagedRefresh)
         }
@@ -159,9 +159,9 @@ private struct SpacePage: View {
                 switch pageTab {
                 case .videos:
                     videoList
-                        .resolvePortraitVideos(viewModel.videos, batchID: viewModel.videosGeneration) {
+                        .resolvePortraitVideos(viewModel.videoPages.items, batchID: viewModel.videoPages.generation) {
                             await viewModel.loadReplacementPage()
-                            return viewModel.videos
+                            return viewModel.videoPages.items
                         }
                         .videoCardAnimationSource(.space)
                 case .collections:
@@ -237,7 +237,7 @@ private struct SpacePage: View {
 
     private func canRefresh(_ pageTab: Tab) -> Bool {
         switch pageTab {
-        case .videos: !viewModel.isLoadingVideos
+        case .videos: !viewModel.videoPages.isLoading
         case .collections: !viewModel.collections.list.isLoading
         case .dynamics: !viewModel.dynamics.isLoading
         }
@@ -248,10 +248,10 @@ private struct SpacePage: View {
         guard canRefresh(pageTab), !refreshController(for: pageTab).isRefreshing else { return }
         switch pageTab {
         case .videos:
-            videoRefresh.start(hasContent: !viewModel.videos.isEmpty, animatesExit: animatesExit(in: .videos), source: .space,
+            videoRefresh.start(hasContent: !viewModel.videoPages.items.isEmpty, animatesExit: animatesExit(in: .videos), source: .space,
                                fetch: { await viewModel.stageVideosRefresh() },
-                               commit: viewModel.commitVideosRefresh,
-                               discard: viewModel.discardVideosRefresh)
+                               commit: viewModel.videoPages.commitRefresh,
+                               discard: { viewModel.videoPages.discardRefresh(cancellingLoad: false) })
         case .collections:
             let model = viewModel.collections
             collectionRefresh.start(hasContent: !model.collections.isEmpty, animatesExit: false, source: .space,
@@ -353,20 +353,20 @@ private struct SpacePage: View {
 
     @ViewBuilder
     private var videoList: some View {
-        let visibleVideos = viewModel.videos.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: viewModel.filtering)
+        let visibleVideos = viewModel.videoPages.items.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: viewModel.filtering)
 
-        if let message = viewModel.videosError, !viewModel.videos.isEmpty {
+        if let message = viewModel.videoPages.errorMessage, !viewModel.videoPages.items.isEmpty {
             InlineLoadFailure(title: "投稿加载失败", message: message,
-                              isRetryDisabled: viewModel.isLoadingVideos) {
+                              isRetryDisabled: viewModel.videoPages.isLoading) {
                 Task { await viewModel.reloadVideos() }
             }
         }
 
-        if visibleVideos.isEmpty, viewModel.videos.hasPendingVideoDimensions(hidesPortraitVideos, filtering: viewModel.filtering) {
+        if visibleVideos.isEmpty, viewModel.videoPages.items.hasPendingVideoDimensions(hidesPortraitVideos, filtering: viewModel.filtering) {
             LoadingTaskAnchor().padding(.vertical, 40)
-        } else if viewModel.isLoadingVideos, viewModel.videos.isEmpty {
+        } else if viewModel.videoPages.isLoading, viewModel.videoPages.items.isEmpty {
             LoadingTaskAnchor().padding(.vertical, 40)
-        } else if let message = viewModel.videosError, viewModel.videos.isEmpty {
+        } else if let message = viewModel.videoPages.errorMessage, viewModel.videoPages.items.isEmpty {
             ContentUnavailableView {
                 Label("投稿加载失败", systemImage: "video.slash")
             } description: {
@@ -377,7 +377,7 @@ private struct SpacePage: View {
             .padding(.vertical, 20)
         } else if visibleVideos.isEmpty {
             ContentUnavailableView(
-                viewModel.videos.isEmpty ? "没有投稿" : "没有可显示的视频",
+                viewModel.videoPages.items.isEmpty ? "没有投稿" : "没有可显示的视频",
                 systemImage: "video.slash"
             )
                 .padding(.vertical, 20)
@@ -412,7 +412,7 @@ private struct SpacePage: View {
                 .videoTransitionSource(video.bvid, in: videoTransition)
                 .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
                 .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
-                .task(id: viewModel.videosGeneration) {
+                .task(id: viewModel.videoPages.generation) {
                     await viewModel.loadMoreVideosIfNeeded(
                         current: video,
                         hidingKnownPortraitVideos: hidesPortraitVideos
@@ -422,7 +422,7 @@ private struct SpacePage: View {
                 .task { await preparation.prefetchWhenSettled(bvid: video.bvid) }
             }
 
-            if viewModel.isLoadingMoreVideos {
+            if viewModel.videoPages.isLoadingMore {
                 LoadingTaskAnchor().padding()
             }
         }

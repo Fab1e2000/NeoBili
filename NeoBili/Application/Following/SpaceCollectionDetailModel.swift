@@ -5,7 +5,7 @@ import NeoBiliDomain
 final class SpaceCollectionDetailModel {
     let collection: SpaceCollectionSummary
     let filtering: VideoFilterDependencies
-    let list: SpaceCollectionPagination<SpaceCollectionArchive>
+    let list: SpacePagination<SpaceCollectionArchive>
 
     private let mid: Int
     private let services: ApplicationServices
@@ -21,7 +21,7 @@ final class SpaceCollectionDetailModel {
         mid = collection.mid > 0 ? collection.mid : hostMID
         let newestFirst = true
         sortReverse = newestFirst
-        list = SpaceCollectionPagination(order: Self.archiveOrder(newestFirst: newestFirst))
+        list = SpacePagination(order: Self.archiveOrder(newestFirst: newestFirst))
     }
 
     func loadIfNeeded() async {
@@ -58,7 +58,7 @@ final class SpaceCollectionDetailModel {
 
     func loadReplacementPage() async { await list.loadMore(fetchPage) }
 
-    private func fetchPage(_ page: Int, loadedCount: Int) async throws -> SpaceCollectionPagination<SpaceCollectionArchive>.Page {
+    private func fetchPage(_ page: Int, loadedCount: Int) async throws -> SpacePagination<SpaceCollectionArchive>.Page {
         let result: SpaceCollectionArchivePage
         switch collection.kind {
         case .season:
@@ -69,6 +69,6 @@ final class SpaceCollectionDetailModel {
                 mid: mid, seriesID: collection.collectionID, page: page, sortReverse: sortReverse)
         }
         return .init(items: result.archives, rawItemCount: result.rawItemCount, number: result.pageNumber,
-                     hasMore: result.hasMore(after: loadedCount + result.rawItemCount, requestedPage: page))
+                     hasMore: result.rawItemCount > 0 && result.hasMore(after: loadedCount + result.rawItemCount, requestedPage: page))
     }
 }

@@ -179,9 +179,6 @@ struct HomeFeedCollection: UIViewRepresentable {
         // flattening, deduplication, dictionary construction and snapshot reads.
         private var appliedRows: [HomeFeedRow]?
         private var inputIsPacked = false
-        #if NEOBILI_REGRESSION
-        private(set) var rowPreparationCount = 0
-        #endif
         private var latestIDs: [String] = []
         private var earlierIDs: [String] = []
         private var hasMarker = false
@@ -206,9 +203,6 @@ struct HomeFeedCollection: UIViewRepresentable {
         private var lastObservationSample: CFTimeInterval = 0
         private var pendingObservationSample: Task<Void, Never>?
         private static let observationInterval: CFTimeInterval = 0.1
-        #if NEOBILI_REGRESSION
-        private(set) var observationSampleCount = 0
-        #endif
 
         func attach(_ view: UICollectionView) {
             collectionView = view
@@ -300,9 +294,6 @@ struct HomeFeedCollection: UIViewRepresentable {
             guard let dataSource else { return }
             guard appliedRows != rows || needsReconfigureAll else { return }
             defer { appliedRows = rows }
-            #if NEOBILI_REGRESSION
-            rowPreparationCount += 1
-            #endif
             if !needsReconfigureAll, inputIsPacked, let previous = appliedRows,
                let additions = appendedItems(from: previous, to: rows) {
                 appendPage(additions, to: dataSource)
@@ -653,9 +644,6 @@ struct HomeFeedCollection: UIViewRepresentable {
             pendingObservationSample?.cancel()
             pendingObservationSample = nil
             lastObservationSample = CACurrentMediaTime()
-            #if NEOBILI_REGRESSION
-            observationSampleCount += 1
-            #endif
             let timestamp = Int(Date().timeIntervalSince1970 * 1000)
             updateInlinePreview()
             guard exposureEnabled, contentOpacity > 0.99, let collectionView,

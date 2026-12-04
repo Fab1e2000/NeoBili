@@ -30,9 +30,9 @@ public struct AccountSessionClient {
     public var clear: @MainActor () async -> Void
     public var profile: @MainActor () async throws -> AccountProfilePayload
     /// 兼容补授权操作；生产适配器提示使用当前账号的短信验证码。
-    public var exchangeAppCredential: @MainActor () async throws -> Void = {}
+    public var exchangeAppCredential: @MainActor () async throws -> Void
 
-    public var saveAppAuthorization: @MainActor (String, Int) async throws -> Void = { _, _ in throw BiliAPIError.missingAccessKey }
+    public var saveAppAuthorization: @MainActor (String, Int) async throws -> Void
 
     public var saveSMS: (@MainActor (SMSLoginModels.Credentials, UUID, Bool) async throws -> Void)? = nil
 

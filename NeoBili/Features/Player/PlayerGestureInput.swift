@@ -23,9 +23,6 @@ struct PlayerGestureInput: UIViewRepresentable {
     func makeUIView(context: Context) -> PlayerGestureInputView { PlayerGestureInputView() }
 
     func updateUIView(_ view: PlayerGestureInputView, context: Context) {
-#if NEOBILI_REGRESSION
-        view.configurationUpdateCount += 1
-#endif
         view.onTap = onTap
         view.onDoubleTap = onDoubleTap
         view.onLongPressChanged = onLongPressChanged
@@ -50,9 +47,6 @@ final class PlayerGestureInputView: UIView, UIGestureRecognizerDelegate {
     var onLongPressChanged: (Bool) -> Void = { _ in }
     var onDrag: (PlayerGestureDrag, Bool) -> Void = { _, _ in }
     var onCancel: () -> Void = {}
-#if NEOBILI_REGRESSION
-    fileprivate(set) var configurationUpdateCount = 0
-#endif
     private var holding = false
 
     init() {

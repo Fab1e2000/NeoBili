@@ -51,23 +51,12 @@ actor LocalMediaProxyServer {
         }
 
         let boundPort: UInt16 = try await withCheckedThrowingContinuation { continuation in
-            final class ResumeGuard: @unchecked Sendable {
-                private let lock = NSLock()
-                private var resumed = false
-                func claim() -> Bool {
-                    lock.lock()
-                    defer { lock.unlock() }
-                    guard !resumed else { return false }
-                    resumed = true
-                    return true
-                }
-            }
-            let guardBox = ResumeGuard()
-
+            let resumed = Atomic(false)
+            let claim: @Sendable () -> Bool = { !resumed.exchange(true, ordering: .sequentiallyConsistent) }
             newListener.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    if guardBox.claim() {
+                    if claim() {
                         if let rawPort = newListener.port?.rawValue, rawPort > 0 {
                             continuation.resume(returning: rawPort)
                         } else {
@@ -75,11 +64,11 @@ actor LocalMediaProxyServer {
                         }
                     }
                 case .failed(let error):
-                    if guardBox.claim() {
+                    if claim() {
                         continuation.resume(throwing: CastError.proxyStartFailed(error.localizedDescription))
                     }
                 case .cancelled:
-                    if guardBox.claim() {
+                    if claim() {
                         continuation.resume(throwing: CastError.proxyStartFailed("本地服务已取消"))
                     }
                 default:
@@ -276,21 +265,8 @@ actor LocalMediaProxyServer {
         guard await send(Data(header.utf8), over: connection) else { return }
         guard !isHead else { return }
 
-        final class CancellationState: @unchecked Sendable {
-            private let lock = NSLock()
-            private var cancelled = false
-            func cancel() {
-                lock.lock()
-                cancelled = true
-                lock.unlock()
-            }
-            var isCancelled: Bool {
-                lock.lock()
-                defer { lock.unlock() }
-                return cancelled
-            }
-        }
-        let state = CancellationState()
+        let cancelled = Atomic(false)
+        let isCancelled: @Sendable () -> Bool = { cancelled.load(ordering: .sequentiallyConsistent) }
         let box = SendableConnectionBox(connection)
 
         await withTaskCancellationHandler {
@@ -303,14 +279,14 @@ actor LocalMediaProxyServer {
                             audioURL: audioURL,
                             headers: headers,
                             startPosition: startPosition,
-                            isCancelled: { state.isCancelled },
+                            isCancelled: isCancelled,
                             onChunk: { chunk in
-                                guard !state.isCancelled else { return false }
+                                guard !isCancelled() else { return false }
                                 let frame = Self.makeHTTPChunk(chunk)
                                 return Self.sendSync(frame, over: box.connection)
                             }
                         )
-                        if !state.isCancelled {
+                        if !isCancelled() {
                             _ = Self.sendSync(Data("0\r\n\r\n".utf8), over: box.connection)
                         }
                     } catch {
@@ -319,7 +295,7 @@ actor LocalMediaProxyServer {
                 }
             }
         } onCancel: {
-            state.cancel()
+            cancelled.store(true, ordering: .sequentiallyConsistent)
         }
     }
 

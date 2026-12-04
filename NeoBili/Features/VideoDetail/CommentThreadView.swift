@@ -89,11 +89,7 @@ struct CommentThreadView: View {
         .onChange(of: viewModel.deletedIDs.contains(root.id), initial: true) { _, deleted in
             if deleted { dismiss() }
         }
-        .onChange(of: viewModel.actionMessage) { _, message in
-            guard let message else { return }
-            feedback.show(message)
-            viewModel.actionMessage = nil
-        }
+        .commentActionFeedback(viewModel, using: feedback)
         .actionFeedbackOverlay()
     }
 }
@@ -136,9 +132,6 @@ final class CommentThreadRows {
     private var indices: [Int: Int] = [:]
     private(set) var revision = 0
     private(set) var change: CommentsViewModel.RowChange?
-#if NEOBILI_REGRESSION
-    private(set) var projectionCount = 0
-#endif
 
     func rows(root: Comment, model: CommentsViewModel) -> [CommentRowModel] {
         let current = model.currentRoot(root)
@@ -149,9 +142,6 @@ final class CommentThreadRows {
         if current != result.first?.comment { changed.insert(root.id) }
 
         func project(_ comment: Comment, parent: Comment?) -> CommentRowModel {
-#if NEOBILI_REGRESSION
-            projectionCount += 1
-#endif
             return model.rowModel(for: comment, root: parent, showsReplies: false)
         }
 

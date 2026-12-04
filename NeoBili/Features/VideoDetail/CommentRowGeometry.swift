@@ -511,3 +511,11 @@ struct CommentRowGeometry: Sendable {
                                      message: body, previews: previews, scale: e.scale)
     }
 }
+
+extension EnvironmentValues {
+    @MainActor func commentGeometry(width: CGFloat) -> CommentGeometryEnvironment {
+        CommentGeometryEnvironment(width: width, size: dynamicTypeSize, scale: max(1, displayScale),
+            bold: legibilityWeight == .bold, scheme: colorScheme, theme: appThemeColor,
+            includesTimes: commentTimeJump != nil, allowsReply: replyToComment != nil)
+    }
+}

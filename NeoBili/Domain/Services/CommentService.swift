@@ -1,13 +1,13 @@
 import Foundation
 
 public struct CommentService: Sendable {
-    public var shootDanmakuOperation: @Sendable (Int, String, String, TimeInterval, Int) async throws -> Int? = { _, _, _, _, _ in throw ServiceError.unconfigured("Comment.shootDanmaku") }
-    public var commentsOperation: @Sendable (Int, Int, Int, CommentSort) async throws -> CommentPage = { _, _, _, _ in throw ServiceError.unconfigured("Comment.comments") }
-    public var sendCommentOperation: @Sendable (Int, Int, String, Int, Int) async throws -> CommentSubmission = { _, _, _, _, _ in throw ServiceError.unconfigured("Comment.sendComment") }
-    public var commentRepliesOperation: @Sendable (Int, Int, Int, Int) async throws -> CommentReplyPage = { _, _, _, _ in throw ServiceError.unconfigured("Comment.commentReplies") }
-    public var likeCommentOperation: @Sendable (Int, Int, Int, Bool) async throws -> Void = { _, _, _, _ in throw ServiceError.unconfigured("Comment.likeComment") }
+    public var shootDanmakuOperation: @Sendable (Int, String, String, TimeInterval, Int) async throws -> Int?
+    public var commentsOperation: @Sendable (Int, Int, Int, CommentSort) async throws -> CommentPage
+    public var sendCommentOperation: @Sendable (Int, Int, String, Int, Int) async throws -> CommentSubmission
+    public var commentRepliesOperation: @Sendable (Int, Int, Int, Int) async throws -> CommentReplyPage
+    public var likeCommentOperation: @Sendable (Int, Int, Int, Bool) async throws -> Void
 
-    public var deleteCommentOperation: @Sendable (Int, Int, Int, UUID) async throws -> Void = { _, _, _, _ in throw ServiceError.unconfigured("Comment.deleteComment") }
+    public var deleteCommentOperation: @Sendable (Int, Int, Int, UUID) async throws -> Void
 
     public func deleteComment(oid: Int, type: Int, rpid: Int, expectedSessionID: UUID) async throws {
         try await deleteCommentOperation(oid, type, rpid, expectedSessionID)

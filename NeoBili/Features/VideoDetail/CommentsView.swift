@@ -21,7 +21,7 @@ struct CommentsList: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             CommentSortHeader(viewModel: viewModel)
             if let message = viewModel.errorMessage, !rows.isEmpty, viewModel.didFailReload {
-                loadError(message)
+                CommentListLoadFailure(viewModel: viewModel, message: message)
             }
             ForEach(rows, id: \.comment.id) { row in
                 let comment = row.comment
@@ -31,8 +31,6 @@ struct CommentsList: View {
                 CommentRow(model: row, actions: actions)
                     .equatable()
                     .removalFillTransition()
-                    .padding(.horizontal, CommentLayout.pageHorizontalInset)
-                    .padding(.vertical, CommentLayout.rowVerticalPadding)
                     .task(id: paginationIDs.contains(comment.id)) {
                         guard paginationIDs.contains(comment.id) else { return }
                         await viewModel.loadMoreIfNeeded(current: comment)
@@ -45,23 +43,14 @@ struct CommentsList: View {
                     .padding()
             }
             if let message = viewModel.errorMessage, !rows.isEmpty, !viewModel.didFailReload {
-                loadError(message)
+                CommentListLoadFailure(viewModel: viewModel, message: message)
             }
         }
         .commentMenuHost(viewModel: viewModel)
         .removalFill(ids: rows.map(\.comment.id), enabled: !reduceMotion)
         .commentThreadHost(viewModel: viewModel)
         .commentLinkHost()
-        // 和视频页一样走非模态浮层，别用 alert 去和 fullScreenCover 抢 present。
-        .onChange(of: viewModel.actionMessage) { _, message in
-            guard let message else { return }
-            feedback.show(message)
-            viewModel.actionMessage = nil
-        }
-    }
-
-    private func loadError(_ message: String) -> some View {
-        CommentListLoadFailure(viewModel: viewModel, message: message)
+        .commentActionFeedback(viewModel, using: feedback)
     }
 }
 
@@ -70,17 +59,13 @@ struct CommentsList: View {
 /// 行只在值快照变化时重新配置。
 struct CommentsView: View {
     let viewModel: CommentsViewModel
-    /// 保留给页面级滚动状态的调用方；集合视图自己持有实际滚动位置。
-    @Binding var scrollPosition: ScrollPosition
     var initialOffset: CGFloat = 0
     var onOffsetChanged: ((CGFloat) -> Void)? = nil
     @Environment(\.videoScrollContext) private var geometry
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var collapseConsume: ((CGFloat) -> CGFloat)? = nil
-    var collapseEnd: (() -> Void)? = nil
     var canCollapse: ((CGFloat) -> Bool)? = nil
-    var collapseCanContinue: (() -> Bool)? = nil
 
     var body: some View {
         GeometryReader { viewport in
@@ -92,7 +77,6 @@ struct CommentsView: View {
                 initialOffset: initialOffset,
                 onOffsetChanged: onOffsetChanged,
                 collapseConsume: collapseConsume,
-                collapseEnd: collapseEnd,
                 canCollapse: canCollapse,
                 animatesRemoval: !reduceMotion,
                 composerBottomInset: viewport.safeAreaInsets.bottom
@@ -113,12 +97,7 @@ struct CommentsView: View {
         .task(id: ObjectIdentifier(viewModel)) { await viewModel.loadInitial() }
         .commentThreadHost(viewModel: viewModel, showsLoadingSkeleton: true)
         .commentLinkHost()
-        // 和视频页一样走非模态浮层，别用 alert 去和 fullScreenCover 抢 present。
-        .onChange(of: viewModel.actionMessage) { _, message in
-            guard let message else { return }
-            feedback.show(message)
-            viewModel.actionMessage = nil
-        }
+        .commentActionFeedback(viewModel, using: feedback)
         .commentComposer(viewModel: viewModel, usesNativeScrollEdge: true)
     }
 }
@@ -173,7 +152,7 @@ struct VideoCommentsLoadingView: View {
             }
             .frame(maxWidth: .infinity, minHeight: geometry?.minimumContentHeight ?? 0, alignment: .top)
             .background {
-                PausedVideoCollapseScroll(consume: consume, end: {}, canConsume: canConsume)
+                PausedVideoCollapseScroll(consume: consume, canConsume: canConsume)
                     .allowsHitTesting(false)
             }
             // Keep the reservation inside the content: a scroll margin also
@@ -203,6 +182,16 @@ struct CommentsPlaceholder: View {
             }
         } else if viewModel.comments.isEmpty {
             ContentUnavailableView("还没有评论", systemImage: "bubble.left")
+        }
+    }
+}
+
+extension View {
+    func commentActionFeedback(_ viewModel: CommentsViewModel, using feedback: ActionFeedback) -> some View {
+        onChange(of: viewModel.actionMessage) { _, message in
+            guard let message else { return }
+            feedback.show(message)
+            viewModel.actionMessage = nil
         }
     }
 }

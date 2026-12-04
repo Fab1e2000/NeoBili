@@ -55,7 +55,7 @@ struct VideoDescriptionComponents<ActionBar: View> {
                 let currentIndex = currentEpisodeIndex(season)
                 result.append(VideoDescriptionComponent("season", revision: [title, total, AnyHashable(currentIndex)],
                                                         bottomSpacing: 14) {
-                    UgcSeasonRow(title: title, total: total, currentIndex: currentIndex, onTap: onShowSeason)
+                    VideoPickerRow(content: .season(title), total: total, currentIndex: currentIndex, onTap: onShowSeason)
                         .padding(.horizontal, contentInset)
                 })
             }
@@ -68,7 +68,7 @@ struct VideoDescriptionComponents<ActionBar: View> {
             let total = detail.pages.count
             result.append(VideoDescriptionComponent("parts", revision: [currentName, total, AnyHashable(currentIndex)],
                                                     bottomSpacing: 14) {
-                VideoPartsRow(currentPartName: currentName, total: total, currentIndex: currentIndex, onTap: onShowParts)
+                VideoPickerRow(content: .part(currentName), total: total, currentIndex: currentIndex, onTap: onShowParts)
                     .padding(.horizontal, contentInset)
             })
         }
@@ -102,11 +102,11 @@ enum OfflineDescriptionComponents {
             components.append(VideoDescriptionComponent("parts", revision: [video.id, entries.count]) {
                 Group {
                     if video.groupID.hasPrefix("season:") {
-                        UgcSeasonRow(title: video.groupTitle, total: entries.count, currentIndex: index) {
+                        VideoPickerRow(content: .season(video.groupTitle), total: entries.count, currentIndex: index) {
                             onShowParts()
                         }
                     } else {
-                        VideoPartsRow(currentPartName: video.displayTitle, total: entries.count, currentIndex: index) {
+                        VideoPickerRow(content: .part(video.displayTitle), total: entries.count, currentIndex: index) {
                             onShowParts()
                         }
                     }

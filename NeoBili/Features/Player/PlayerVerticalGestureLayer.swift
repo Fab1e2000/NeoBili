@@ -113,18 +113,12 @@ struct PlayerVerticalGestureLayer: View {
         }
     }
 
-#if NEOBILI_REGRESSION
-    static var onFeedbackGeometryRead: (() -> Void)?
-#endif
 
     private struct FeedbackPlacement: ViewModifier {
         let geometry: GeometryProxy
         let minimumTopInset: CGFloat
 
         func body(content: Content) -> some View {
-#if NEOBILI_REGRESSION
-            let _ = PlayerVerticalGestureLayer.onFeedbackGeometryRead?()
-#endif
             content
                 .environment(\.colorScheme, .dark)
                 .padding(.top, max(minimumTopInset, geometry.safeAreaInsets.top)

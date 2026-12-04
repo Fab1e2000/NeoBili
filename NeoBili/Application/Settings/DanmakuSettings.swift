@@ -13,8 +13,4 @@ enum DanmakuSettings {
     static let defaultOpacity = 1.0
     static let defaultBlockTop = false
     static let defaultBlockBottom = true
-
-    static func isEnabled(_ defaults: UserDefaults = .standard, key: String) -> Bool {
-        defaults.object(forKey: key) as? Bool ?? defaultValue
-    }
 }
