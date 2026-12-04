@@ -145,8 +145,7 @@ final class HomeFeedGapTests: XCTestCase {
             let host = UIHostingController(rootView: GapHarness(model: model)
                 .environment(AccountStore(monitorNetwork: false))
                 .environment(NowPlayingStore()).environment(ActionFeedback())
-                .environment(\.colorScheme, scheme).environment(\.dynamicTypeSize, textSize)
-                .environment(\.videoCardAnimationOverrides, .init(enter: false, exit: false)))
+                .environment(\.colorScheme, scheme).environment(\.dynamicTypeSize, textSize))
             window.frame = CGRect(origin: .zero, size: size)
             window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
             window.rootViewController = host

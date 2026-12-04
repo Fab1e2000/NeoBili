@@ -4,7 +4,6 @@ import UIKit
 
 extension EnvironmentValues {
     @Entry var commentMenuRegistry: CommentMenuRegistry?
-    @Entry var commentCardAnimations = CardAnimationSettings.defaultValue
     @Entry var openCommentAuthor: EnvironmentAction<CommentMember>? = nil
 }
 

@@ -9,7 +9,6 @@ final class FollowingNavigationDependenciesTests: XCTestCase {
     func testFollowingThroughAllUpsAndSpaceToDynamicDetailUsesInjectedGraph() async throws {
         let suite = "following-navigation.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defaults.set(false, forKey: CardAnimationSettings.masterKey)
         addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
         let stores = ApplicationStores(likes: VideoLikeStore(),
             followingRead: FollowingReadStore(defaults: defaults), searchHistory: SearchHistory(defaults: defaults))

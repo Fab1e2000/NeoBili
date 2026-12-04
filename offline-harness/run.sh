@@ -52,7 +52,6 @@ harness_compile \
 "$BUILD_DIR/playback-watch-progress"
 
 harness_compile \
-    "$APP/Application/Settings/CardAnimationSettings+Preferences.swift" \
     "$HARNESS/src/CardAnimationRegression.swift" \
     -o "$BUILD_DIR/card-animation"
 "$BUILD_DIR/card-animation"
@@ -98,14 +97,14 @@ harness_compile \
 # 主题图标请求循环（真实控制器 + 桩端点）：成功提交后不得因上报滞后
 # 无限重提交。
 harness_compile \
+    "$APP/Core/UI/AppTheme.swift" \
     "$APP/Core/UI/ThemeIconController.swift" \
     "$HARNESS/src/ThemeIconRegression.swift" \
     -o "$BUILD_DIR/theme-icon"
 "$BUILD_DIR/theme-icon"
 
-# 播放器控件位置设置对象：沿用旧键、只写入改动项、恢复默认。
+# 横屏控件避开安全区，内嵌控件使用独立的默认边距。
 harness_compile \
-    "$APP/Application/Settings/PlayerChromePreferences.swift" \
     "$HARNESS/src/PlayerChromePreferencesRegression.swift" \
     -o "$BUILD_DIR/player-chrome-preferences"
 "$BUILD_DIR/player-chrome-preferences"

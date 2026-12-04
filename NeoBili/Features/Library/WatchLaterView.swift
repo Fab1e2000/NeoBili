@@ -12,7 +12,6 @@ struct WatchLaterView: View {
     @Environment(\.videoFiltering) private var filtering
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var animations = VideoCardAnimationPreferences(source: .watchLater)
 
     private let isTabRoot: Bool
     private let onLayout: (([String: CGRect]) -> Void)?
@@ -79,6 +78,7 @@ struct WatchLaterView: View {
                                         onRefresh: startRefresh)
                     }
                 }
+                .scrollEdgeEffectHidden(!model.isSelecting, for: .bottom)
                 .scrollBounceBehavior(.always, axes: .vertical)
                 .accessibilityAction(named: "刷新稍后再看", startRefresh)
                 .background(Color(uiColor: .systemGroupedBackground))
@@ -110,7 +110,7 @@ struct WatchLaterView: View {
             }
         }
 
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaBar(edge: .bottom) {
             if model.isSelecting {
                 LibrarySelectionBar(count: model.selectedIDs.count,
                     isBusy: model.isRemoving || isLoading || refresh.isRefreshing, done: endSelection) {
@@ -130,7 +130,7 @@ struct WatchLaterView: View {
         .accessibilityIdentifier("watchlater.select")
     }
 
-    private var animatesExit: Bool { !reduceMotion && animations.isEnabled(phase: .exit) }
+    private var animatesExit: Bool { !reduceMotion && VideoCardAnimationSource.watchLater.supportedPhases.contains(.exit) }
 
     private var canRefresh: Bool { !refresh.isRefreshing && !isLoading && !model.isRemoving }
 

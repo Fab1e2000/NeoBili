@@ -493,7 +493,6 @@ final class HomeViewModel {
 
     /// 复刻 PiliPlus 的保留刷新：新内容放在上面，旧内容接在提示卡之后。
     /// 旧列表超过 200 条时只保留前 50 条，避免连续刷新让内存无限增长。
-    /// 两项都可以在推荐流设置里关掉：不保留就整页换新，不提示就不插提示卡。
     private func applyRefresh(_ batch: RecommendationBatch) {
         applyPageMetadata(batch)
         var refreshedIDs: Set<String> = []
@@ -501,8 +500,7 @@ final class HomeViewModel {
         guard !newVideos.isEmpty else { return }
         appRefreshCursor = batch.refreshCursor ?? 0
 
-        let keepsLastData = defaults.object(forKey: RecommendationFilter.keepLastDataKey) as? Bool ?? true
-        guard keepsLastData, !videos.isEmpty else {
+        guard !videos.isEmpty else {
             videoIDs = refreshedIDs
             videos = newVideos
             rowsCache = nil
@@ -516,8 +514,7 @@ final class HomeViewModel {
         videoIDs = refreshedIDs
         videos = newVideos + previousVideos
         rowsCache = nil
-        let showsTip = defaults.object(forKey: RecommendationFilter.lastSeenTipKey) as? Bool ?? true
-        lastRefreshAt = previousVideos.isEmpty || !showsTip ? nil : newVideos.count
+        lastRefreshAt = previousVideos.isEmpty ? nil : newVideos.count
     }
 
     /// 分页只追加尚未出现的视频，避免重复 bvid 破坏 SwiftUI 卡片标识。

@@ -4,7 +4,6 @@ import Foundation
 /// Local experiment preferences never replace the application's own identity.
 public enum RecommendationExperiment {
     static let buvidKey = DiagnosticsPreferences.buvidKey
-    static let loggingKey = DiagnosticsPreferences.loggingKey
 
     public static func configure(environment: [String: String], defaults: UserDefaults = .standard) {
         #if DEBUG
@@ -12,9 +11,6 @@ public enum RecommendationExperiment {
         if let value = environment["NEOBILI_EXPERIMENT_BUVID"],
            (16...128).contains(value.count), value.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) {
             defaults.set(value, forKey: buvidKey)
-        }
-        if environment["NEOBILI_RECOMMENDATION_LOGGING"] == "1" {
-            defaults.set(true, forKey: loggingKey)
         }
         #endif
     }
@@ -25,6 +21,9 @@ public actor RecommendationDiagnostics {
     private let directory: URL
     private let limit: Int
     private let enabled: @Sendable () -> Bool
+    #if DEBUG
+    private static let logsThisLaunch = ProcessInfo.processInfo.environment["NEOBILI_RECOMMENDATION_LOGGING"] == "1"
+    #endif
     private var writeFailed = false
     private static let paths: Set<String> = [
         "/x/v2/feed/index", "/x/web-interface/wbi/index/top/feed/rcmd",
@@ -42,17 +41,19 @@ public actor RecommendationDiagnostics {
         "force_host", "https_url_req", "voice_balance", "disable_rcmd", "recsys_mode", "fourk"
     ]
     public init(directory: URL? = nil, limit: Int = 2 * 1024 * 1024,
-         enabled: @escaping @Sendable () -> Bool = {
-             #if DEBUG
-             !AppNetwork.isRegression && UserDefaults.standard.bool(forKey: DiagnosticsPreferences.loggingKey)
-             #else
-             false
-             #endif
-         }) {
+         enabled: (@Sendable () -> Bool)? = nil) {
         self.directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("RecommendationDiagnostics", isDirectory: true)
         self.limit = limit
-        self.enabled = enabled
+        self.enabled = enabled ?? {
+            #if PERFORMANCE_DEMO
+            !AppNetwork.isRegression && UserDefaults.standard.bool(forKey: DiagnosticsPreferences.loggingKey)
+            #elseif DEBUG
+            !AppNetwork.isRegression && Self.logsThisLaunch
+            #else
+            false
+            #endif
+        }
     }
     func begin(_ request: URLRequest, attempt: Int) -> String? {
         guard enabled(), let url = request.url, Self.paths.contains(url.path),

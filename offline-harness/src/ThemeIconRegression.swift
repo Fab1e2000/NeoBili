@@ -1,18 +1,11 @@
 import Foundation
 
-// 主题图标请求循环的宿主机回归。swiftc 直接编译生产 ThemeIconController.swift，
-// 这里只有 AppTheme 的形状桩（它的 SwiftUI Color 与图标请求无关）。
+// 使用生产主题与控制器，系统图标接口由测试端点提供。
 //
 // 核心回归：请求成功提交后，即使系统上报的图标名滞后（部分系统上
 // alternateIconName 在成功 setAlternateIconName 之后仍返回旧值），
 // 也必须立即结束，不得把「上报不一致」当成重试理由无限重复提交——
 // 每次提交都是一次跨进程图标更换，无界循环会持续烧 CPU 导致发热。
-
-struct AppTheme {
-    static let defaultID = "pink"
-    let id: String
-    static func selected(_ id: String) -> AppTheme { AppTheme(id: id) }
-}
 
 @MainActor
 private final class IconSystem {
@@ -60,6 +53,9 @@ private final class IconSystem {
 @main @MainActor
 enum ThemeIconRegression {
     static func main() async {
+        precondition(AppTheme.presets.map(\.id) == ["pink", "ruby", "orange", "amber", "jade", "blue", "violet", "graphite"])
+        precondition(AppTheme.presets.map(\.hex) == [0xFB7AB3, 0xC43C51, 0xE77D22, 0xBA871B, 0x249B80, 0x3478D5, 0x8A62C9, 0x7C8087])
+        precondition(AppTheme.selected("rose").id == AppTheme.defaultID)
         await alreadyMatchingIconMakesNoRequest()
         await laggingReporterFinishesAfterOneSubmission()
         await themeChangeMidFlightIsAppliedNext()
@@ -73,9 +69,9 @@ enum ThemeIconRegression {
     /// 已一致的图标不再发起系统请求。
     private static func alreadyMatchingIconMakesNoRequest() async {
         let system = IconSystem()
-        system.reportedName = "NeoBiliIcon-rose"
+        system.reportedName = "NeoBiliIcon-ruby"
         let controller = ThemeIconController(endpoint: system.endpoint())
-        await runWithWatchdog("already-matching fast path") { await controller.apply(themeID: "rose") }
+        await runWithWatchdog("already-matching fast path") { await controller.apply(themeID: "ruby") }
         precondition(system.submissions.isEmpty, "A matching reported icon must not trigger a system request")
         precondition(controller.errorMessage == nil)
     }
@@ -87,8 +83,8 @@ enum ThemeIconRegression {
         system.laggingReporter = true
         system.reportedName = "NeoBiliIcon-old"
         let controller = ThemeIconController(endpoint: system.endpoint())
-        await runWithWatchdog("lagging-reporter apply") { await controller.apply(themeID: "rose") }
-        precondition(system.submissions.count == 1 && system.submissions[0] == "NeoBiliIcon-rose",
+        await runWithWatchdog("lagging-reporter apply") { await controller.apply(themeID: "ruby") }
+        precondition(system.submissions.count == 1 && system.submissions[0] == "NeoBiliIcon-ruby",
                      "An accepted request must not be resubmitted when the reported name lags")
         precondition(controller.errorMessage == nil)
     }
@@ -98,16 +94,16 @@ enum ThemeIconRegression {
         let system = IconSystem()
         system.holdSubmissions = true
         let controller = ThemeIconController(endpoint: system.endpoint())
-        let first = Task { await controller.apply(themeID: "rose") }
+        let first = Task { await controller.apply(themeID: "ruby") }
         await waitUntil("first submission pending") { system.submissions.count == 1 }
-        await controller.apply(themeID: "sky")
+        await controller.apply(themeID: "blue")
         precondition(system.submissions.count == 1, "A queued second apply must not submit while the first is in flight")
         system.releaseAll(success: true)
         await waitUntil("second submission pending") { system.submissions.count == 2 }
         system.releaseAll(success: true)
         await runWithWatchdog("mid-flight handoff") { await first.value }
-        precondition(system.submissions == ["NeoBiliIcon-rose", "NeoBiliIcon-sky"])
-        precondition(system.reportedName == "NeoBiliIcon-sky" && controller.errorMessage == nil)
+        precondition(system.submissions == ["NeoBiliIcon-ruby", "NeoBiliIcon-blue"])
+        precondition(system.reportedName == "NeoBiliIcon-blue" && controller.errorMessage == nil)
     }
 
     /// 失败上报错误文案，不重试、不风暴。
@@ -115,7 +111,7 @@ enum ThemeIconRegression {
         let system = IconSystem()
         system.failNext = 100
         let controller = ThemeIconController(endpoint: system.endpoint())
-        await runWithWatchdog("failure path") { await controller.apply(themeID: "rose") }
+        await runWithWatchdog("failure path") { await controller.apply(themeID: "ruby") }
         precondition(system.submissions.count == 1, "A failed request must surface an error, not retry in a loop")
         precondition(controller.errorMessage != nil)
     }
@@ -126,14 +122,14 @@ enum ThemeIconRegression {
         let system = IconSystem()
         system.holdSubmissions = true
         let controller = ThemeIconController(endpoint: system.endpoint())
-        let first = Task { await controller.apply(themeID: "rose") }
+        let first = Task { await controller.apply(themeID: "ruby") }
         await waitUntil("first submission pending") { system.submissions.count == 1 }
-        await controller.apply(themeID: "sky")
+        await controller.apply(themeID: "blue")
         system.releaseAll(success: false)
         await waitUntil("retry for new theme pending") { system.submissions.count == 2 }
         system.releaseAll(success: true)
         await runWithWatchdog("retry-after-failure") { await first.value }
-        precondition(system.submissions == ["NeoBiliIcon-rose", "NeoBiliIcon-sky"])
+        precondition(system.submissions == ["NeoBiliIcon-ruby", "NeoBiliIcon-blue"])
         precondition(controller.errorMessage == nil)
     }
 
@@ -141,7 +137,7 @@ enum ThemeIconRegression {
         let system = IconSystem()
         system.supports = false
         let controller = ThemeIconController(endpoint: system.endpoint())
-        await runWithWatchdog("unsupported path") { await controller.apply(themeID: "rose") }
+        await runWithWatchdog("unsupported path") { await controller.apply(themeID: "ruby") }
         precondition(system.submissions.isEmpty)
         precondition(controller.errorMessage != nil)
     }
@@ -149,9 +145,9 @@ enum ThemeIconRegression {
     /// 回到默认主题 = 请求主图标（nil），仅一次。
     private static func defaultThemeRequestsPrimaryIconOnce() async {
         let system = IconSystem()
-        system.reportedName = "NeoBiliIcon-rose"
+        system.reportedName = "NeoBiliIcon-ruby"
         let controller = ThemeIconController(endpoint: system.endpoint())
-        await runWithWatchdog("primary-icon reset") { await controller.apply(themeID: "pink") }
+        await runWithWatchdog("primary-icon reset") { await controller.apply(themeID: "rose") }
         precondition(system.submissions.count == 1 && system.submissions[0] == nil)
         precondition(system.reportedName == nil && controller.errorMessage == nil)
     }

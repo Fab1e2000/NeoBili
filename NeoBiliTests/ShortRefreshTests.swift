@@ -37,7 +37,7 @@ final class ShortRefreshTests: XCTestCase {
         XCTAssertFalse(state.finish(cancelled: false))
     }
 
-    func testThresholdUsesChosenValueAndClampsInvalidStorage() {
+    func testExplicitThresholdIsBoundedAndProductionThresholdIsFortyPoints() {
         var state = ShortPullState()
         state.begin(atTop: true)
         state.update(x: 0, y: 70, threshold: 100)

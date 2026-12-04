@@ -25,12 +25,12 @@ final class OtherPagePerformanceTests: XCTestCase {
         XCTAssertEqual(afterDwell, 1)
     }
 
-    func testScrollPrefetchIsOffUnlessEnabled() async {
+    func testScrollPrefetchIsOffByDefault() async {
         let calls = PreparationCalls()
         let cache = VideoPreparationCache(detailLoader: { _ in
             await calls.record()
             throw URLError(.cancelled)
-        }, scrollPrefetchEnabled: { false })
+        })
         await cache.prefetchWhenSettled(bvid: "settled")
         let count = await calls.count
         XCTAssertEqual(count, 0)

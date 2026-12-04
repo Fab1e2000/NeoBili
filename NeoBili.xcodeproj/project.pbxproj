@@ -911,7 +911,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = CF57E3CE003F57057CDC98F7 /* Regression.xcconfig */;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "NeoBiliIcon-rose NeoBiliIcon-ruby NeoBiliIcon-coral NeoBiliIcon-orange NeoBiliIcon-amber NeoBiliIcon-olive NeoBiliIcon-lime NeoBiliIcon-leaf NeoBiliIcon-forest NeoBiliIcon-jade NeoBiliIcon-teal NeoBiliIcon-cyan NeoBiliIcon-sky NeoBiliIcon-blue NeoBiliIcon-cobalt NeoBiliIcon-indigo NeoBiliIcon-violet NeoBiliIcon-lavender NeoBiliIcon-orchid NeoBiliIcon-berry NeoBiliIcon-cocoa NeoBiliIcon-slate NeoBiliIcon-graphite";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "NeoBiliIcon-ruby NeoBiliIcon-orange NeoBiliIcon-amber NeoBiliIcon-jade NeoBiliIcon-blue NeoBiliIcon-violet NeoBiliIcon-graphite";
 				ASSETCATALOG_COMPILER_APPICON_NAME = NeoBiliIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "$(NEOBILI_CODE_SIGN_IDENTITY)";
@@ -938,7 +938,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 2F97654CD063B68F1B420F87 /* Signing.xcconfig */;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "NeoBiliIcon-rose NeoBiliIcon-ruby NeoBiliIcon-coral NeoBiliIcon-orange NeoBiliIcon-amber NeoBiliIcon-olive NeoBiliIcon-lime NeoBiliIcon-leaf NeoBiliIcon-forest NeoBiliIcon-jade NeoBiliIcon-teal NeoBiliIcon-cyan NeoBiliIcon-sky NeoBiliIcon-blue NeoBiliIcon-cobalt NeoBiliIcon-indigo NeoBiliIcon-violet NeoBiliIcon-lavender NeoBiliIcon-orchid NeoBiliIcon-berry NeoBiliIcon-cocoa NeoBiliIcon-slate NeoBiliIcon-graphite";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "NeoBiliIcon-ruby NeoBiliIcon-orange NeoBiliIcon-amber NeoBiliIcon-jade NeoBiliIcon-blue NeoBiliIcon-violet NeoBiliIcon-graphite";
 				ASSETCATALOG_COMPILER_APPICON_NAME = NeoBiliIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "$(NEOBILI_CODE_SIGN_IDENTITY)";
@@ -1136,7 +1136,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 2F97654CD063B68F1B420F87 /* Signing.xcconfig */;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "NeoBiliIcon-rose NeoBiliIcon-ruby NeoBiliIcon-coral NeoBiliIcon-orange NeoBiliIcon-amber NeoBiliIcon-olive NeoBiliIcon-lime NeoBiliIcon-leaf NeoBiliIcon-forest NeoBiliIcon-jade NeoBiliIcon-teal NeoBiliIcon-cyan NeoBiliIcon-sky NeoBiliIcon-blue NeoBiliIcon-cobalt NeoBiliIcon-indigo NeoBiliIcon-violet NeoBiliIcon-lavender NeoBiliIcon-orchid NeoBiliIcon-berry NeoBiliIcon-cocoa NeoBiliIcon-slate NeoBiliIcon-graphite";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "NeoBiliIcon-ruby NeoBiliIcon-orange NeoBiliIcon-amber NeoBiliIcon-jade NeoBiliIcon-blue NeoBiliIcon-violet NeoBiliIcon-graphite";
 				ASSETCATALOG_COMPILER_APPICON_NAME = NeoBiliIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "$(NEOBILI_CODE_SIGN_IDENTITY)";

@@ -2,6 +2,7 @@
 import XCTest
 import ImageIO
 import SwiftUI
+import UIKit
 @testable import NeoBili
 
 @MainActor
@@ -98,6 +99,75 @@ final class ImageViewerLoadingTests: XCTestCase {
         await retry.value
         XCTAssertEqual(model.files[0], originalURL)
         XCTAssertFalse(model.originalFailures.contains(0))
+    }
+
+    func testOriginalButtonDoesNotShadeTheImageAcrossTheBottom() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let previousWindow = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.effectiveGeometry.coordinateSpace.bounds
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
+        }
+        let image = ViewerImage(url: URL(string: "https://i0.hdslb.com/bfs/new_dyn/solid-preview.jpg"))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        var lightSample: Data?
+        for (name, style, color): (String, UIUserInterfaceStyle, UIColor) in [
+            ("light", .light, .white), ("dark", .dark, .black)
+        ] {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let source = UIGraphicsImageRenderer(size: window.bounds.size, format: format).image { context in
+                color.setFill()
+                context.fill(CGRect(origin: .zero, size: window.bounds.size))
+            }
+            try XCTUnwrap(source.pngData()).write(to: file)
+            let model = ImageViewerModel(images: [image]) { _ in file }
+            await model.load(0)
+            XCTAssertEqual(model.previews[0], file)
+            XCTAssertTrue(model.canLoadOriginal(0))
+            let host = UIHostingController(rootView: ImageViewerPage(model: model, index: 0, active: true, nearby: true))
+            host.safeAreaRegions = []
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            try await TestWindowTransition.wait(for: host)
+            func originalButton() -> NSObject? {
+                accessibilityItem(in: window) {
+                    $0.accessibilityLabel == "查看原图" && $0.accessibilityTraits.contains(.button)
+                }
+            }
+            try await waitUntil { originalButton() != nil }
+            window.layoutIfNeeded()
+            let screenshot = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+            }
+            let attachment = XCTAttachment(image: screenshot)
+            attachment.name = "image-viewer-original-button-\(name)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+
+            let button = try XCTUnwrap(originalButton())
+            XCTAssertFalse(button.accessibilityTraits.contains(.notEnabled))
+            let buttonFrame = window.convert(button.accessibilityFrame, from: window.screen.coordinateSpace)
+            XCTAssertTrue(window.bounds.contains(buttonFrame))
+            let left = window.bounds.minX + 20
+            XCTAssertLessThan(left, buttonFrame.minX)
+            let rendered = try XCTUnwrap(screenshot.cgImage)
+            func sample(y: CGFloat) throws -> Data {
+                let pixel = try XCTUnwrap(rendered.cropping(to: CGRect(x: floor(left), y: floor(y), width: 1, height: 1)))
+                return try XCTUnwrap(UIImage(cgImage: pixel).pngData())
+            }
+            let middle = try sample(y: window.bounds.midY)
+            XCTAssertEqual(try sample(y: buttonFrame.midY), middle, "The image beside the original button must stay unchanged")
+            if style == .light { lightSample = middle }
+            else { XCTAssertNotEqual(middle, try XCTUnwrap(lightSample), "The fixtures must render different images") }
+        }
     }
 
     func testOnlyPublicBiliImageURLsReceivePreviewTransform() {

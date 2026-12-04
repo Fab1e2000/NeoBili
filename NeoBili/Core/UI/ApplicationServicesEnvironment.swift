@@ -9,11 +9,6 @@ extension EnvironmentValues {
         set { injectedCommentEmoteStore = newValue }
     }
     /// A hierarchy may replace services without changing other windows or tests.
-    @Entry private var injectedPlayerChromePreferences: PlayerChromePreferences?
-    @MainActor var playerChromePreferences: PlayerChromePreferences {
-        get { injectedPlayerChromePreferences ?? .shared }
-        set { injectedPlayerChromePreferences = newValue }
-    }
     @Entry private var injectedPlaybackModePreferences: PlaybackModePreferences?
     @MainActor var playbackModePreferences: PlaybackModePreferences {
         get { injectedPlaybackModePreferences ?? .shared }

@@ -24,7 +24,7 @@ struct StallEvent: Codable, Sendable {
 @MainActor
 final class StallMonitor {
     static let enabledKey = "neobili.stallMonitor.enabled"
-    static let defaultEnabled = true
+    static let defaultEnabled = false
     nonisolated static let thresholdMs = 100
     static let shared = StallMonitor(record: persist)
 

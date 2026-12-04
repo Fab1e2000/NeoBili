@@ -169,6 +169,13 @@ final class OfflineCacheDesignTests: XCTestCase {
         segment.selectedSegmentIndex = 0
         segment.sendActions(for: .valueChanged)
         try await Task.sleep(for: .milliseconds(100))
+        let cachePage = try XCTUnwrap(tabs.selectedViewController?.view)
+        let scroll = try XCTUnwrap(scrollViews(cachePage).first)
+        XCTAssertTrue(scroll.bottomEdgeEffect.isHidden)
+        XCTAssertTrue(try element("管理", in: cachePage).accessibilityActivate())
+        try await waitForState("bottom scroll edge in manage mode") { !scroll.bottomEdgeEffect.isHidden }
+        XCTAssertTrue(try element("完成", in: cachePage).accessibilityActivate())
+        try await waitForState("bottom scroll edge after managing") { scroll.bottomEdgeEffect.isHidden }
         XCTAssertTrue(try element("把周末交给山野", in: window).accessibilityActivate())
         try await Task.sleep(for: .milliseconds(350))
         navigation.openDownloads()
@@ -280,6 +287,7 @@ final class OfflineCacheDesignTests: XCTestCase {
         }
         XCTAssertTrue(try element("把周末交给山野", in: window).accessibilityActivate())
         try await waitForState("three-item deletion button") { (try? self.element("删除 3 项", in: window)) != nil }
+        add(ScrollIndicatorSnapshot.attachment(window: window, name: "native-management-selection"))
         XCTAssertTrue(try element("删除 3 项", in: window).accessibilityActivate())
         try await waitForState("deletion confirmation sheet") { window.rootViewController?.presentedViewController != nil }
         let beforeConfirmation = await recorder.videos

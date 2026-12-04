@@ -225,9 +225,8 @@ private struct CommentReplyPreview: View {
     @Environment(\.openCommentThread) private var openCommentThread
     @Environment(\.removalFillTracksIdentity) private var tracksIdentity
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.commentCardAnimations) private var cardAnimations
 
-    private var animatesPreviewRemoval: Bool { tracksIdentity && cardAnimations && !reduceMotion }
+    private var animatesPreviewRemoval: Bool { tracksIdentity && !reduceMotion }
 
     var body: some View {
         Group {

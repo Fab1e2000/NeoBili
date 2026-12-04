@@ -46,7 +46,6 @@ private struct LiveFeedPage: View {
     @Environment(\.videoTransitionNamespace) private var videoTransition
     @Environment(\.tabContentOpacity) private var tabContentOpacity
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var animations = VideoCardAnimationPreferences(source: .live)
 
     /// 暂存刷新由统一控制器持有任务；页面只提供取回、提交与丢弃。
     @State private var refresh = ListRefreshController()
@@ -74,7 +73,7 @@ private struct LiveFeedPage: View {
         model.rooms.map { "live:\($0.roomID)" }
     }
 
-    private var animatesExit: Bool { !reduceMotion && animations.isEnabled(phase: .exit) }
+    private var animatesExit: Bool { !reduceMotion && VideoCardAnimationSource.live.supportedPhases.contains(.exit) }
 
     var body: some View {
         feed

@@ -15,8 +15,7 @@ private struct PortraitVideoResolution<Video: VideoDimensionProviding>: ViewModi
     @Environment(\.videoFiltering) private var filtering
     @Environment(\.hidesPortraitVideos) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    // 保留内部可见性，让同文件的 resolvePortraitVideos 使用合成成员初始化器。
-    var animations = CardAnimationPreferences()
+    @Environment(\.videoCardAnimationSource) private var source
     let videos: [Video]
     let batchID: Int
     let providesEntrance: Bool
@@ -37,7 +36,7 @@ private struct PortraitVideoResolution<Video: VideoDimensionProviding>: ViewModi
     }
 
     private var animatesEntrance: Bool {
-        providesEntrance && !reduceMotion && animations.isEnabled(category: .video, phase: .enter)
+        providesEntrance && !reduceMotion && source?.supportedPhases.contains(.enter) == true
     }
 
     func body(content: Content) -> some View {

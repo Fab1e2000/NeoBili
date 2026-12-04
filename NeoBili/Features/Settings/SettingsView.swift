@@ -4,8 +4,6 @@ import SwiftUI
 /// 设置目录只负责导航与摘要；存储键和默认值由各设置类型维护。
 struct SettingsView: View {
     @AppStorage(AppTheme.storageKey) private var themeID = AppTheme.defaultID
-    @AppStorage(AppTextSize.storageKey) private var textSizeIndex = AppTextSize.defaultIndex
-    @AppStorage(CardAnimationSettings.masterKey) private var cardAnimationsEnabled = CardAnimationSettings.defaultValue
     @AppStorage(MainTabSettings.orderKey) private var tabOrder = MainTabSettings.stored(MainTabSettings.defaultOrder)
     @AppStorage(MainTabSettings.hiddenKey) private var hiddenTabs: String?
     @AppStorage(PortraitVideoFilterSettings.storageKey) private var hidesPortraitVideos = PortraitVideoFilterSettings.defaultValue
@@ -64,12 +62,10 @@ struct SettingsView: View {
     private func summary(for destination: SettingsDestination) -> String? {
         switch destination {
         case .theme: AppTheme.selected(themeID).name
-        case .display: DisplaySettingsView.label(for: textSizeIndex)
         case .fontStyle: AppFontStyle.stored().title
         case .language: language.title
         case .tabBar: MainTabSettings.visible(order: tabOrder, hidden: hiddenTabs).map(\.title).joined(separator: " · ")
         case .contentFilter: contentFilterSummary
-        case .cardAnimations: cardAnimationsEnabled ? String(localized: "开启") : String(localized: "setting.off", defaultValue: "关闭")
         default: nil
         }
     }
@@ -78,7 +74,6 @@ struct SettingsView: View {
     private func destinationView(_ destination: SettingsDestination) -> some View {
         switch destination {
         case .theme: ThemeSettingsView()
-        case .display: DisplaySettingsView()
         case .fontStyle: FontStyleSettingsView()
         case .language: LanguageSettingsView()
         case .tabBar: TabBarSettingsView()
@@ -87,14 +82,12 @@ struct SettingsView: View {
         case .playback: PlaybackSettingsView()
         case .danmaku: DanmakuSettingsView()
         case .deviceIdentity: DeviceIdentitySettingsView()
-        case .cardAnimations: CardAnimationSettingsView()
-        case .playerGestures: PlayerGestureSettingsView()
-        case .playerChrome: PlayerChromeSettingsView()
-        case .scrolling: InteractionSettingsView()
         case .account: AccountSettingsView()
         case .about: AboutSettingsView()
+        #if PERFORMANCE_DEMO
         case .stalls: StallDiagnosticsView()
         case .diagnostics: RecommendationDiagnosticsView()
+        #endif
         }
     }
 }

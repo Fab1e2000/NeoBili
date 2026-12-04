@@ -1,5 +1,6 @@
 @testable import NeoBiliDomain
 import SwiftUI
+import UIKit
 import XCTest
 @testable import NeoBili
 
@@ -161,7 +162,10 @@ final class CommentFeatureLayoutTests: XCTestCase {
         for _ in 0..<60 where model.allReplies(for: root).count < 2 { try await Task.sleep(for: .milliseconds(20)) }
         window.layoutIfNeeded()
         let list = try XCTUnwrap(descendants(host.view).compactMap { $0 as? CommentCollectionScrollView }.first)
+        let edge = try composerEdge(targeting: list, in: host.view)
         XCTAssertNil(list.refreshControl)
+        XCTAssertEqual(list.topEdgeEffect.style, .soft)
+        XCTAssertFalse(list.bottomEdgeEffect.isHidden)
         XCTAssertEqual(list.selfSizingInvalidation, .disabled)
         XCTAssertEqual(pages, [1, 2])
         XCTAssertEqual(model.allReplies(for: root).map(\.id), [10, 11])
@@ -169,12 +173,14 @@ final class CommentFeatureLayoutTests: XCTestCase {
         XCTAssertTrue(cells.contains { $0.commentID == root.id })
         XCTAssertTrue(cells.contains { $0.commentID == 10 })
         let initialInset = list.adjustedContentInset.bottom
-        model.commentDraft(root: root.id).text = "第一行\n第二行\n第三行"
-        try await Task.sleep(for: .milliseconds(250))
-        window.layoutIfNeeded()
-        XCTAssertGreaterThan(list.adjustedContentInset.bottom, initialInset)
-        let input = try XCTUnwrap(descendants(host.view).first { $0 is UITextView || $0 is UITextField })
-        XCTAssertGreaterThan(list.convert(list.bounds, to: window).maxY, input.convert(input.bounds, to: window).minY)
+        XCTAssertEqual(list.verticalScrollIndicatorInsets.bottom, initialInset, accuracy: 1)
+        model.commentDraft(root: root.id).text = "第一行\n第二行\n第三行\n第四行"
+        try await waitForCommentLayout("four-line reply draft inset", in: window) {
+            list.adjustedContentInset.bottom > initialInset + 1
+        }
+        XCTAssertEqual(list.verticalScrollIndicatorInsets.bottom, list.adjustedContentInset.bottom, accuracy: 1)
+        XCTAssertTrue(try composerEdge(targeting: list, in: host.view) === edge)
+        try assertComposerOverlapsListButLeavesLastCommentVisible(edge: edge, list: list, window: window)
 
         let markers = descendants(list).compactMap { $0 as? ResolvedMenuMarkerView<CommentMenuTarget> }
         let target = try XCTUnwrap(markers.first { $0.id?.comment.id == root.id }?.id)
@@ -185,6 +191,171 @@ final class CommentFeatureLayoutTests: XCTestCase {
         XCTAssertTrue(model.comments.isEmpty)
         XCTAssertTrue(model.rootRowModels.isEmpty)
         XCTAssertEqual(model.displayCount, 0)
+    }
+
+    func testVideoCommentComposerKeepsKeyboardFocusAndUsesASeparateReplyScrollEdge() async throws {
+        let root = try comment(1, replies: true)
+        let rows = try [root] + (2...24).map { try comment($0) }
+        let replies = try [comment(30), comment(31)]
+        let session = UUID()
+        let services = ApplicationServices(session: .init(currentID: { session },
+            homeAccount: { .init(accountID: nil, hasAppCredential: false) }))
+        let model = CommentsViewModel(oid: 1, type: 1, services: services, fetchReplies: { _, _, _, _ in
+            .init(page: .init(num: 1, size: 20, count: replies.count), replies: replies)
+        }, fetchComments: { _, _, _, _ in
+            .init(page: .init(num: 1, size: rows.count, count: rows.count), replies: rows)
+        })
+        await model.loadInitial()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = .dark
+        let host = UIHostingController(rootView: AuthorNavigationFixture(model: model, probe: AuthorNavigationProbe())
+            .environment(AccountStore(monitorNetwork: false)).environment(ActionFeedback()).environment(NowPlayingStore())
+            .environment(\.applicationServices, services)
+            .environment(\.dynamicTypeSize, .accessibility1))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+        try await TestWindowTransition.wait(for: host)
+        try await waitForCommentLayout("video comments and the first comment's controls", in: window) {
+            self.commentList(in: host.view)?.visibleCells.contains {
+                ($0 as? NativeCommentCell)?.commentID == root.id
+            } == true
+        }
+        let list = try XCTUnwrap(commentList(in: host.view))
+        XCTAssertNotNil(list.refreshControl)
+        XCTAssertFalse(list.bottomEdgeEffect.isHidden)
+        XCTAssertGreaterThan(list.contentSize.height, list.bounds.height)
+        let videoEdge = try composerEdge(targeting: list, in: host.view)
+        let composer = try XCTUnwrap(videoEdge.view)
+        let input = try composerInput(for: videoEdge)
+        func composerBottom() -> CGFloat { composer.convert(composer.bounds, to: window).maxY }
+        let composerBottomBeforeKeyboard = composerBottom()
+        let firstCell = try XCTUnwrap(list.visibleCells.compactMap { $0 as? NativeCommentCell }
+            .first { $0.commentID == root.id })
+        let reply = try XCTUnwrap(accessibilityItem(in: firstCell) {
+            $0.accessibilityLabel == "回复评论" && $0.accessibilityTraits.contains(.button)
+        })
+
+        let keyboardShown = expectation(description: "The comment composer brings up the keyboard")
+        keyboardShown.assertForOverFulfill = false
+        let keyboardObserver = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
+        ) { _ in keyboardShown.fulfill() }
+        defer { NotificationCenter.default.removeObserver(keyboardObserver) }
+        let keyboard = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 216))
+        (input as? UITextView)?.inputView = keyboard
+        (input as? UITextField)?.inputView = keyboard
+        input.reloadInputViews()
+        XCTAssertTrue(reply.accessibilityActivate())
+        await fulfillment(of: [keyboardShown], timeout: 5)
+        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertLessThan(composerBottom(), composerBottomBeforeKeyboard - 100)
+        XCTAssertEqual(model.commentDraft(root: 0).target?.parent, root.id)
+
+        let initialInset = list.adjustedContentInset.bottom
+        let draft = "第一行\n第二行\n第三行\n第四行"
+        (input as? UITextView)?.insertText(draft)
+        (input as? UITextField)?.insertText(draft)
+        try await waitForCommentLayout("the focused composer grows with a four-line draft", in: window) {
+            model.commentDraft(root: 0).text == draft && list.adjustedContentInset.bottom > initialInset + 1
+        }
+        XCTAssertTrue(try composerInput(for: videoEdge) === input)
+        XCTAssertTrue(input.isFirstResponder)
+        let startOffset = -list.adjustedContentInset.top
+        let endOffset = list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom
+        let middleOffset = (startOffset + endOffset) / 2
+        list.setContentOffset(CGPoint(x: 0, y: middleOffset), animated: false)
+        window.layoutIfNeeded()
+        let attachment = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        })
+        attachment.name = "comment-composer-focused-dark-accessibility1"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        try assertComposerOverlapsListButLeavesLastCommentVisible(edge: videoEdge, list: list, window: window)
+
+        let dismissInput = try XCTUnwrap(accessibilityItem(in: window) { $0.accessibilityLabel == "收起评论输入" })
+        XCTAssertTrue(dismissInput.accessibilityActivate())
+        try await waitForCommentLayout("the keyboard closes and the composer returns to the bottom", in: window) {
+            !input.isFirstResponder && abs(composerBottom() - composerBottomBeforeKeyboard) < 1
+        }
+        list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top), animated: false)
+        let findReplies = {
+            accessibilityItem(in: list) {
+                $0.accessibilityTraits.contains(.button) && $0.accessibilityLabel?.hasPrefix("查看全部") == true
+            }
+        }
+        try await waitForCommentLayout("reply sheet entry is visible again", in: window) { findReplies() != nil }
+        XCTAssertTrue(try XCTUnwrap(findReplies()).accessibilityActivate())
+        try await waitForCommentLayout("reply sheet and its own collection", in: window) {
+            host.presentedViewController.flatMap { self.commentList(in: $0.view) } != nil
+        }
+        let replyList: CommentCollectionScrollView
+        let replyEdge: UIScrollEdgeElementContainerInteraction
+        do {
+            let sheet = try XCTUnwrap(host.presentedViewController)
+            try await TestWindowTransition.wait(for: sheet)
+            replyList = try XCTUnwrap(commentList(in: sheet.view))
+            replyEdge = try composerEdge(targeting: replyList, in: sheet.view)
+            XCTAssertFalse(replyEdge === videoEdge)
+            XCTAssertTrue(videoEdge.scrollView === list)
+            XCTAssertNil(replyList.refreshControl)
+            sheet.dismiss(animated: true)
+        }
+        try await waitForCommentLayout("reply sheet dismisses and releases its scroll edge", in: window) {
+            host.presentedViewController == nil && replyList.window == nil
+                && replyEdge.view == nil && replyEdge.scrollView == nil
+        }
+        XCTAssertTrue(try composerEdge(targeting: list, in: host.view) === videoEdge)
+        XCTAssertEqual(model.commentDraft(root: 0).text, draft)
+    }
+
+    private func assertComposerOverlapsListButLeavesLastCommentVisible(
+        edge: UIScrollEdgeElementContainerInteraction, list: UIScrollView, window: UIWindow,
+        file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let input = try composerInput(for: edge)
+        let inputTop = input.convert(input.bounds, to: window).minY
+        XCTAssertGreaterThan(list.convert(list.bounds, to: window).maxY, inputTop, file: file, line: line)
+        let bottomOffset = max(-list.adjustedContentInset.top,
+                               list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
+        list.setContentOffset(CGPoint(x: 0, y: bottomOffset), animated: false)
+        window.layoutIfNeeded()
+        let contentBottom = list.convert(CGPoint(x: 0, y: list.contentSize.height), to: window).y
+        XCTAssertLessThanOrEqual(contentBottom, inputTop + 1, file: file, line: line)
+    }
+
+    private func composerEdge(targeting list: UIScrollView, in view: UIView) throws -> UIScrollEdgeElementContainerInteraction {
+        let edges = descendants(view).flatMap(\.interactions)
+            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
+            .filter { $0.scrollView === list && $0.edge == .bottom }
+        XCTAssertEqual(edges.count, 1, "The comment list must have exactly one bottom edge registered by its composer")
+        return try XCTUnwrap(edges.first)
+    }
+
+    private func composerInput(for edge: UIScrollEdgeElementContainerInteraction) throws -> UIView {
+        let container = try XCTUnwrap(edge.view)
+        return try XCTUnwrap(descendants(container).first { $0 is UITextView || $0 is UITextField },
+                             "The registered container must host the actual input")
+    }
+
+    private func commentList(in view: UIView) -> CommentCollectionScrollView? {
+        descendants(view).compactMap { $0 as? CommentCollectionScrollView }.first
+    }
+
+    private func waitForCommentLayout(_ event: String, in window: UIWindow, until condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("Timed out waiting for \(event)")
+                throw URLError(.timedOut)
+            }
+            try await Task.sleep(for: .milliseconds(20))
+            window.layoutIfNeeded()
+        }
     }
 
     private func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }

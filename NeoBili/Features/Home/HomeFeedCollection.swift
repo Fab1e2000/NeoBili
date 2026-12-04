@@ -123,7 +123,7 @@ struct HomeFeedCollection: UIViewRepresentable {
         var feedback: ActionFeedback?
         var namespace: Namespace.ID?
         var animationSource: VideoCardAnimationSource?
-        var animationOverrides = VideoCardAnimationOverrides()
+        var dynamicTypeSize: DynamicTypeSize = .large
         var services: ApplicationServices = .live
         var imagePipeline: BiliImagePipeline = .live
         var hidesPortraitVideos = false
@@ -135,7 +135,7 @@ struct HomeFeedCollection: UIViewRepresentable {
             var feedback: ObjectIdentifier?
             var namespace: Namespace.ID?
             var animationSource: VideoCardAnimationSource?
-            var animationOverrides: VideoCardAnimationOverrides
+            var dynamicTypeSize: DynamicTypeSize
             var hidesPortraitVideos: Bool
         }
 
@@ -145,7 +145,7 @@ struct HomeFeedCollection: UIViewRepresentable {
                       feedback: feedback.map(ObjectIdentifier.init),
                       namespace: namespace,
                       animationSource: animationSource,
-                      animationOverrides: animationOverrides,
+                      dynamicTypeSize: dynamicTypeSize,
                       hidesPortraitVideos: hidesPortraitVideos)
         }
     }
@@ -201,7 +201,6 @@ struct HomeFeedCollection: UIViewRepresentable {
         private let configuredEntrances = NSMapTable<UICollectionViewCell, ConfiguredEntrance>.weakToStrongObjects()
         private let imagePrefetcher = HomeFeedImagePrefetcher()
         /// App 的文字档位，决定标题预排版用的字号。
-        private var dynamicTypeSize: DynamicTypeSize = .large
         var removalAnimationDuration: Double?
         /// 滚动回调里的曝光与内联预览采样按固定间隔合并；滚动停止时再补一次最终位置。
         private var lastObservationSample: CFTimeInterval = 0
@@ -242,16 +241,16 @@ struct HomeFeedCollection: UIViewRepresentable {
             ]
         }
 
-        func layoutSection(at index: Int, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
+        func layoutSection(at index: Int, environment layoutEnvironment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
             let sectionID = dataSource?.sectionIdentifier(for: index)
             let isMarker = sectionID == .marker
             let isLarge = sectionID.map(largeSections.contains) ?? false
-            let width = environment.container.effectiveContentSize.width
+            let width = layoutEnvironment.container.effectiveContentSize.width
             // 卡片行高度固定（4:3 封面加文字区），不必逐个测量。分隔条的高度也由布局直接给定
             // （见 `HomeCardLayout.lastSeenHeight`）：让格子自己量高度，会在它进出屏幕和安全区时
             // 重新测量，布局反复失效，最终被 UIKit 断言终止。
             let height: NSCollectionLayoutDimension = isMarker
-                ? .absolute(HomeCardLayout.lastSeenHeight(for: width, dynamicTypeSize: dynamicTypeSize))
+                ? .absolute(HomeCardLayout.lastSeenHeight(for: width, dynamicTypeSize: environment.dynamicTypeSize))
                 : .absolute(isLarge ? HomeCardLayout.largeCardHeight(for: width) : HomeCardLayout.cardHeight(for: width))
             let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: height)
             let group: NSCollectionLayoutGroup
@@ -277,18 +276,18 @@ struct HomeFeedCollection: UIViewRepresentable {
                 feedback: values[ActionFeedback.self],
                 namespace: values.videoTransitionNamespace,
                 animationSource: values.videoCardAnimationSource,
-                animationOverrides: values.videoCardAnimationOverrides,
+                dynamicTypeSize: values.dynamicTypeSize,
                 services: values.applicationServices,
                 imagePipeline: values.imagePipeline,
                 hidesPortraitVideos: hidesPortraitVideos
             )
             if updated.signature != environment.signature { needsReconfigureAll = true }
+            let sizeChanged = updated.dynamicTypeSize != environment.dynamicTypeSize
             environment = updated
-            if dynamicTypeSize != values.dynamicTypeSize, hasMarker {
+            if sizeChanged, hasMarker {
                 // 分隔条的高度随字号变化，字号变了要让布局重新取高度。
                 collectionView?.collectionViewLayout.invalidateLayout()
             }
-            dynamicTypeSize = values.dynamicTypeSize
             let clock = values.videoEntranceClocks.first?.clock
             if clock !== self.clock {
                 self.clock = clock
@@ -488,11 +487,11 @@ struct HomeFeedCollection: UIViewRepresentable {
                 .environment(environment.feedback)
                 .environment(\.videoTransitionNamespace, environment.namespace)
                 .environment(\.videoCardAnimationSource, environment.animationSource)
-                .environment(\.videoCardAnimationOverrides, environment.animationOverrides)
                 .environment(\.hidesPortraitVideos, environment.hidesPortraitVideos)
                 .environment(\.imagePipeline, environment.imagePipeline)
                 .environment(\.applicationServices, environment.services)
                 .appTextSize()
+                .dynamicTypeSize(environment.dynamicTypeSize)
             if let cell = cell as? PersistentFeedHostingCell {
                 cell.setContent(AnyView(content))
             } else {
@@ -544,7 +543,7 @@ struct HomeFeedCollection: UIViewRepresentable {
 
         private func prepareTitles(for rows: some Sequence<HomeFeedItem>) {
             guard let collectionView else { return }
-            let fontSize = PreparedTitle.fontSize(for: dynamicTypeSize)
+            let fontSize = PreparedTitle.fontSize(for: environment.dynamicTypeSize)
             let scale = collectionView.traitCollection.displayScale
             let width = HomeCardLayout.titleWidth(for: collectionView.bounds.width)
             for row in rows {

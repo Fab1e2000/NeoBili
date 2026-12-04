@@ -17,7 +17,7 @@ struct CommentCollectionView: UIViewRepresentable {
     var animatesRemoval = false
     var thread: Comment? = nil
     var showsReplySkeleton = false
-    var threadBottomInset: CGFloat = 0
+    var composerBottomInset: CGFloat = 0
     @Environment(AccountStore.self) private var account: AccountStore?
 
     func makeCoordinator() -> Coordinator { Coordinator(worker: self) }
@@ -36,6 +36,7 @@ struct CommentCollectionView: UIViewRepresentable {
         view.delegate = context.coordinator
         view.prefetchDataSource = context.coordinator
         context.coordinator.attach(view)
+        context.coordinator.updateComposerEdge(context.environment.commentComposerScrollEdge, for: view)
         return view
     }
 
@@ -43,10 +44,12 @@ struct CommentCollectionView: UIViewRepresentable {
 #if NEOBILI_REGRESSION
         VideoPageListUpdateProbe.onUpdate?(.comments)
 #endif
+        context.coordinator.updateComposerEdge(context.environment.commentComposerScrollEdge, for: view)
         context.coordinator.update(worker: self, environment: context.environment)
     }
 
     static func dismantleUIView(_ view: UICollectionView, coordinator: Coordinator) {
+        coordinator.updateComposerEdge(nil, for: view)
         coordinator.detach()
     }
 
@@ -89,6 +92,7 @@ struct CommentCollectionView: UIViewRepresentable {
 
         private var worker: CommentCollectionView
         private weak var collectionView: UICollectionView?
+        private weak var composerEdge: CommentComposerScrollEdge?
         private var dataSource: UICollectionViewDiffableDataSource<Int, ItemID>?
         private var rows: [CommentRowModel] = []
         private var indices: [Int: Int] = [:]
@@ -112,7 +116,7 @@ struct CommentCollectionView: UIViewRepresentable {
         private var chromeMeasurer: UIHostingController<AnyView>?
         private var lastScrollRevision: Int
         private var restoredOffset = false
-        private var lastInsetInputs: (content: CGFloat, minimum: CGFloat)?
+        private var lastInsetInputs: (content: CGFloat, minimum: CGFloat, composer: CGFloat)?
         private let prefetch = CommentPrefetchController()
         private var menuCoordinator: ResolvedMenuInstaller<CommentMenuTarget>.Coordinator?
         private let menuHost = ResolvedMenuInstaller<CommentMenuTarget>.Host()
@@ -158,6 +162,13 @@ struct CommentCollectionView: UIViewRepresentable {
                 return view.dequeueConfiguredReusableCell(using: chrome, for: path, item: id)
             }
             dataSource?.apply(Self.emptySnapshot(), animatingDifferences: false)
+        }
+
+        func updateComposerEdge(_ edge: CommentComposerScrollEdge?, for view: UICollectionView) {
+            guard composerEdge !== edge else { return }
+            composerEdge?.removeCollection(view)
+            composerEdge = edge
+            edge?.setCollection(view)
         }
 
         private static func emptySnapshot() -> NSDiffableDataSourceSnapshot<Int, ItemID> {
@@ -218,9 +229,11 @@ struct CommentCollectionView: UIViewRepresentable {
             if worker.thread == nil {
                 updateMinimumHeightInset()
                 configureCollapse()
-            } else if let view = collectionView, abs(view.contentInset.bottom - worker.threadBottomInset) > 0.5 {
-                view.contentInset.bottom = worker.threadBottomInset
-                view.verticalScrollIndicatorInsets.bottom = worker.threadBottomInset
+            } else if let view = collectionView, abs(view.contentInset.bottom - worker.composerBottomInset) > 0.5 {
+                view.contentInset.bottom = worker.composerBottomInset
+            }
+            if let view = collectionView, abs(view.verticalScrollIndicatorInsets.bottom - worker.composerBottomInset) > 0.5 {
+                view.verticalScrollIndicatorInsets.bottom = worker.composerBottomInset
             }
         }
 
@@ -505,10 +518,12 @@ struct CommentCollectionView: UIViewRepresentable {
         private func updateMinimumHeightInset() {
             guard worker.thread == nil, let view = collectionView else { return }
             let content = layout?.contentHeight ?? view.contentSize.height
+            let composer = worker.composerBottomInset
             if let lastInsetInputs, abs(lastInsetInputs.content - content) <= 0.5,
-               abs(lastInsetInputs.minimum - minimumContentHeight) <= 0.5 { return }
-            lastInsetInputs = (content, minimumContentHeight)
-            let needed = max(0, minimumContentHeight - content)
+               abs(lastInsetInputs.minimum - minimumContentHeight) <= 0.5,
+               abs(lastInsetInputs.composer - composer) <= 0.5 { return }
+            lastInsetInputs = (content, minimumContentHeight, composer)
+            let needed = composer + max(0, minimumContentHeight - content)
             if abs(view.contentInset.bottom - needed) > 0.5 { view.contentInset.bottom = needed }
         }
 

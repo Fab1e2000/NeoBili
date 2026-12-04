@@ -64,7 +64,9 @@ struct NeoBiliApp: App {
                 Color.clear
             } else {
                 RootView()
+                    #if PERFORMANCE_DEMO
                     .modifier(StallMonitoringLifecycle())
+                    #endif
                     .onChange(of: scenePhase) { _, phase in
                         if phase == .background {
                             AppRecommendationSession.shared.didEnterBackground()
@@ -83,6 +85,7 @@ struct NeoBiliApp: App {
     }
 }
 
+#if PERFORMANCE_DEMO
 // Keep defaults observation local to monitoring. Rebuilding the entire WindowGroup
 // for a preference notification also reinitializes the root's model arguments.
 private struct StallMonitoringLifecycle: ViewModifier {
@@ -99,3 +102,4 @@ private struct StallMonitoringLifecycle: ViewModifier {
             }
     }
 }
+#endif

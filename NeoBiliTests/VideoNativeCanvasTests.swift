@@ -132,6 +132,12 @@ final class VideoNativeCanvasTests: XCTestCase {
             let attachment = XCTAttachment(image: image)
             attachment.name = "production-comments-top-\(Int(distance))"; attachment.lifetime = .keepAlways; add(attachment)
         }
+
+        model.distance = 498
+        try await Task.sleep(for: .milliseconds(100))
+        window.layoutIfNeeded()
+        try await verifyCommentComposerEdge(in: window, hostView: host.view, scroll: scroll,
+                                            lastCommentID: XCTUnwrap(comments.last?.id))
     }
 
     func testProductionDescriptionIndicatorFollowsCollapseAndExpansionAtLargeTextSize() async throws {
@@ -157,6 +163,55 @@ final class VideoNativeCanvasTests: XCTestCase {
             XCTAssertLessThan(indicator.maxY, window.bounds.maxY)
             add(ScrollIndicatorSnapshot.attachment(window: window, name: "description-indicator-\(Int(distance))-dark-large"))
         }
+    }
+
+    private func verifyCommentComposerEdge(in window: UIWindow, hostView: UIView, scroll: UICollectionView,
+                                           lastCommentID: Int) async throws {
+        let interactions = descendants(hostView).flatMap(\.interactions)
+            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
+            .filter { $0.edge == .bottom && $0.scrollView === scroll }
+        XCTAssertEqual(interactions.count, 1, "The video comment list needs one bottom edge container")
+        let container = try XCTUnwrap(interactions.first?.view)
+        let input = try XCTUnwrap(descendants(container).first { $0 is UITextView || $0 is UITextField })
+        let effect = scroll.bottomEdgeEffect
+        XCTAssertEqual(effect.style, .soft)
+        XCTAssertFalse(effect.isHidden)
+
+        let bottomOffset = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+        let startOffset = scroll.contentOffset.y
+        let middleOffset = startOffset + (bottomOffset - startOffset) / 2
+        XCTAssertGreaterThan(middleOffset, startOffset)
+        scroll.setContentOffset(CGPoint(x: 0, y: middleOffset), animated: false)
+        try await Task.sleep(for: .milliseconds(150))
+        window.layoutIfNeeded()
+        let viewport = scroll.convert(scroll.bounds, to: window)
+        let inputFrame = input.convert(input.bounds, to: window)
+        let capturedOffset = scroll.contentOffset
+        XCTAssertGreaterThan(viewport.maxY, inputFrame.minY, "The scroll view must extend behind the composer")
+        XCTAssertEqual(capturedOffset.y, middleOffset, accuracy: 1)
+
+        add(ScrollIndicatorSnapshot.attachment(window: window, name: "video-comment-composer-edge-visible"))
+        do {
+            let wasHidden = effect.isHidden
+            defer { effect.isHidden = wasHidden }
+            effect.isHidden = true
+            try await Task.sleep(for: .milliseconds(150))
+            window.layoutIfNeeded()
+            XCTAssertEqual(scroll.contentOffset, capturedOffset)
+            XCTAssertEqual(scroll.convert(scroll.bounds, to: window), viewport)
+            XCTAssertEqual(input.convert(input.bounds, to: window), inputFrame)
+            add(ScrollIndicatorSnapshot.attachment(window: window, name: "video-comment-composer-edge-hidden"))
+        }
+
+        scroll.setContentOffset(CGPoint(x: 0, y: bottomOffset), animated: false)
+        try await Task.sleep(for: .milliseconds(150))
+        window.layoutIfNeeded()
+        let lastRow = try XCTUnwrap(scroll.visibleCells.compactMap { $0 as? NativeCommentCell }
+            .first { $0.commentID == lastCommentID })
+        XCTAssertLessThanOrEqual(lastRow.convert(lastRow.bounds, to: window).maxY,
+                                 input.convert(input.bounds, to: window).minY + 1,
+                                 "The last comment must clear the input at the bottom of the list")
+        add(ScrollIndicatorSnapshot.attachment(window: window, name: "video-comment-composer-last-row"))
     }
 
     private func darkPixelCount(_ image: UIImage, in region: CGRect) throws -> Int {

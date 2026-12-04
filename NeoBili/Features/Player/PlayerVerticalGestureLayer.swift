@@ -20,8 +20,6 @@ struct PlayerVerticalGestureLayer: View {
     var onSeekChanged: (Double) -> Void = { _ in }
     var onSeekEnded: (Double) -> Void = { _ in }
     var onSeekCancelled: () -> Void = {}
-    @AppStorage(PlayerGestureSettings.leftKey) private var left = 0.33
-    @AppStorage(PlayerGestureSettings.rightKey) private var right = 0.67
     @AppStorage(PlayerGestureSettings.reverseKey) private var reversed = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var output = PlayerGestureOutput()
@@ -153,9 +151,8 @@ struct PlayerVerticalGestureLayer: View {
                 zone = .seek
                 onSeekChanged(state.target)
             } else if dy > 2 * dx {
-                let bounds = PlayerGestureSettings.boundaries(left: left, right: right)
                 let x = drag.startLocation.x / max(size.width, 1)
-                zone = x < bounds.0 ? .brightness : (x > bounds.1 ? .volume : .fullscreen)
+                zone = x < PlayerGestureSettings.defaultLeft ? .brightness : (x > PlayerGestureSettings.defaultRight ? .volume : .fullscreen)
                 value = zone == .brightness ? output.brightness : output.volume
                 if zone == .volume { output.beginVolumeGesture() }
             } else {

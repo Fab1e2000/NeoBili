@@ -87,7 +87,6 @@ final class LivePageLayoutTests: XCTestCase {
             let suiteName = "NeoBili.LivePageLayoutTests.\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
             defer { defaults.removePersistentDomain(forName: suiteName) }
-            defaults.set(false, forKey: CardAnimationSettings.masterKey)
             let account = try await makeAccount(loggedIn: loggedIn, defaults: defaults)
             let model = LiveFeedModel { _, page in
                 if fails { throw LivePageFixtureError.unavailable }

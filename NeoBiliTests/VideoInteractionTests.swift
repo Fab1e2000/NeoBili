@@ -227,14 +227,4 @@ final class VideoInteractionTests: XCTestCase {
         """#.utf8)
         XCTAssertTrue(try JSONDecoder().decode(Comment.self, from: json).emotes.isEmpty)
     }
-
-    // MARK: - 文字大小
-
-    /// 档位数和系统「文字大小」那七个刻度一致，越界要被夹住而不是崩溃。
-    func testTextSizeStepsAreClamped() {
-        XCTAssertEqual(AppTextSize.steps.count, 7)
-        XCTAssertEqual(AppTextSize.size(at: AppTextSize.defaultIndex), .large)
-        XCTAssertEqual(AppTextSize.size(at: -5), .xSmall)
-        XCTAssertEqual(AppTextSize.size(at: 99), .xxxLarge)
-    }
 }

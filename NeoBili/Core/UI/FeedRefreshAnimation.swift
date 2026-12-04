@@ -21,7 +21,7 @@ struct FeedFadeInRow<Content: View>: View {
     let category: CardAnimationCategory
     @ViewBuilder var content: Content
 
-    private var animations = CardAnimationPreferences()
+    @Environment(\.videoCardAnimationSource) private var source
     @Environment(\.videoEntranceID) private var videoID
     @Environment(\.videoEntranceClocks) private var entranceClocks
     @State private var legacyStart: TimeInterval?
@@ -37,7 +37,7 @@ struct FeedFadeInRow<Content: View>: View {
     }
 
     private var animatable: Bool {
-        !reduceMotion && animations.isEnabled(category: category, phase: .enter)
+        !reduceMotion && CardAnimationSettings.supports(category: category, phase: .enter, source: source)
     }
 
     var body: some View {
@@ -128,7 +128,7 @@ struct TimedFeedEntrance<Content: View>: View {
     let reduceMotion: Bool
     let category: CardAnimationCategory
     @ViewBuilder var content: Content
-    private var animations = CardAnimationPreferences()
+    @Environment(\.videoCardAnimationSource) private var source
 
     init(start: TimeInterval?, reduceMotion: Bool,
          category: CardAnimationCategory = .video, @ViewBuilder content: () -> Content) {
@@ -140,7 +140,7 @@ struct TimedFeedEntrance<Content: View>: View {
 
     var body: some View {
         TimedVideoEntrance(start: start,
-                           enabled: !reduceMotion && animations.isEnabled(category: category, phase: .enter)) {
+                           enabled: !reduceMotion && CardAnimationSettings.supports(category: category, phase: .enter, source: source)) {
             content
         }
         .environment(\.videoEntranceProvided, true)

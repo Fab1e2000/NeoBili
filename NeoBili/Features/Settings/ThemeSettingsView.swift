@@ -4,7 +4,7 @@ struct ThemeSettingsView: View {
     @Environment(\.appThemeColor) private var themeColor
     @Environment(ThemeIconController.self) private var themeIcon
     @AppStorage(AppTheme.storageKey) private var themeID = AppTheme.defaultID
-    private let columns = [GridItem(.adaptive(minimum: 82), spacing: 12)]
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
 
     var body: some View {
         ScrollView {

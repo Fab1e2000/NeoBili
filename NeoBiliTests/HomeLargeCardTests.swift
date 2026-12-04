@@ -234,8 +234,7 @@ final class HomeLargeCardTests: XCTestCase {
             rows: HomeFeedRow.group(videos.map(HomeFeedItem.video)), viewModel: model,
             hidesPortraitVideos: false, isRefreshing: false, isInteractionEnabled: true,
             refreshDistance: 100, controller: HomeFeedScrollController(), onRefresh: {}, onOpenLastSeen: {})
-            .environment(AccountStore(monitorNetwork: false)).environment(NowPlayingStore()).environment(ActionFeedback())
-            .environment(\.videoCardAnimationOverrides, VideoCardAnimationOverrides(enter: false, exit: false)))
+            .environment(AccountStore(monitorNetwork: false)).environment(NowPlayingStore()).environment(ActionFeedback()))
         window.rootViewController = host
         window.makeKeyAndVisible()
         window.layoutIfNeeded()

@@ -24,11 +24,11 @@
 | 01 | 保存并应用设备编号；同一配置重启仍与设备登记对应。 | `DeviceIdentityPreferences` 的自定义值、随机回退和设备缓存键，`DeviceIdentitySettingsView` 负责输入。 |
 | 02 | 建立、恢复并结束账号会话；一次性验证码、安全验证、异步结果与会话标识正确对应。 | `SMSLoginModel` 的登录流程，`AccountStore` 与 `AccountSessionClient` 的恢复、续期、凭据写入和旧会话废弃。 |
 | 03 | 保存最低时长、画幅及推荐过滤规则；输入合法化后冷启动还原。 | `ContentFilterSettingsView` 写入 `VideoDurationFilterSettings` 等偏好；最低时长键为 `neobili.minimumVideoMinutes`，存储单位与消费单位在设置边界转换。 |
-| 04 | 保存详情直接播放、小窗、默认画质、预取、循环、手势和控件位置；逐项设置后其他值仍按各自的键读取。 | `DetailPlaybackSettings`、`PlaybackWindowSettings`、`PlaybackQuality`、`VideoPreparationCache.scrollPrefetchKey`、`PlaybackModePreferences` 和手势/控件偏好各自定义读写与默认值。 |
+| 04 | 详情直接播放、小窗、默认画质、循环和反转上下滑可独立保存。播放器手势保持三等分，横屏控件避开安全区，滚动列表时关闭播放地址预取。 | `DetailPlaybackSettings`、`PlaybackWindowSettings`、`PlaybackQuality`、`PlaybackModePreferences`、`PlayerGestureSettings`、`PlayerChromeSettings.defaults(for:)` 与 `VideoPreparationCache` 的预取策略。 |
 | 05 | 保存弹幕字号、透明度、彩色和顶部/底部屏蔽；重开后可独立读取。 | `DanmakuSettings` 独立外观键与 `DanmakuSettingsView` 预览组装。 |
-| 06 | 保存常规外观、标签栏、浏览和推荐源偏好；运行时或下次启动应用到壳层。 | `SettingsCatalog` 页面入口、`MainTabSettings`、`RecommendationSourcePreference`、语言和动画偏好、`RootView` 注入。 |
+| 06 | 八色主题与图标同步，系统字号最高到 xxxLarge，动效遵循系统减弱动态效果。字体、语言、标签和推荐来源可分别选择。 | `SettingsCatalog` 页面入口、`MainTabSettings`、`RecommendationSourcePreference`、`AppTheme`、`appTextSize()`、卡片支持阶段与系统动效环境值。 |
 | 07 | 按偏好过滤列表；最低时长设为 10 分钟时，9 分钟条目隐藏，10 和 11 分钟保留，未知时长处理完后再展示。 | `FilteredVideosMemo` 和 `VideoFiltering` 的留存判定、补查、修订号及列表消费者；搜索入口为 `SearchResultsView`。 |
-| 08 | 展示推荐、搜索、动态和空间可浏览的结果；刷新或分页失败可重试。 | `HomeViewModel`、`SearchViewModel`、`FollowingViewModel`、`SpaceViewModel` 的加载器、游标、去重、搜索历史及刷新提交。 |
+| 08 | 展示推荐、搜索、动态和空间可浏览的结果。推荐刷新保留去重的旧卡片并提示上次位置，刷新或分页失败可重试。 | `HomeViewModel`、`SearchViewModel`、`FollowingViewModel`、`SpaceViewModel` 的加载器、游标、去重、搜索历史及刷新提交。 |
 | 09 | 列出推荐和关注的直播间；可从头像或房间卡进入正确房间。 | `LiveFeedModel`、`FollowedLiveDirectory` 的房间标识、分页和关注目录，根路由接收 room ID。 |
 | 10 | 打开正确视频、简介和选集，关联视频及返回保持对应分 P。 | `VideoDetailViewModel` 的详情加载和 `NowPlayingStore` 的路由、选集、`PlaybackNavigationHistory` 以及预取和待呈现状态。 |
 | 11 | 手机点播独立定位；准备好后可拖动及跳章，续播及切清晰度保留对应媒体位置。 | `PlayerViewModel` 管理音视频轨道、时钟和 seek，`PlaybackProgressStore` 存位置，`VideoScrubber` 和 `MPVPlayerSession` 各自消费或执行定位。 |

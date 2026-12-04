@@ -15,6 +15,7 @@ struct CastPlaybackOverlay: View {
     let onExitCast: () -> Void
 
     @Environment(\.playbackModePreferences) private var modePreferences
+    @Environment(\.appThemeColor) private var accent
     @State private var scrubPosition: TimeInterval = 0
 
     private var supportsSeeking: Bool {
@@ -58,7 +59,9 @@ struct CastPlaybackOverlay: View {
                 )
 
                 VStack(spacing: isCompactHeight ? 6 : 12) {
-                    topBar(compact: isCompactHeight)
+                    GlassEffectContainer(spacing: 6) {
+                        topBar(compact: isCompactHeight)
+                    }
 
                     Spacer(minLength: 0)
 
@@ -130,9 +133,7 @@ struct CastPlaybackOverlay: View {
                     Label("切换设备", systemImage: "tv.badge.wifi")
                         .font(.app(.caption))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(.white.opacity(0.16), in: Capsule())
+                        .castGlassCapsule(compact: false, horizontalPadding: 11)
                 }
             }
             .buttonStyle(.plain)
@@ -144,11 +145,10 @@ struct CastPlaybackOverlay: View {
                 Text("退出投屏")
                     .font(.app(compact ? .caption2 : .caption))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, compact ? 9 : 11)
-                    .padding(.vertical, compact ? 5 : 6)
-                    .background(.red.opacity(0.76), in: Capsule())
+                    .castGlassCapsule(compact: compact, horizontalPadding: compact ? 9 : 11, tint: .red)
             }
             .buttonStyle(.plain)
+            .layoutPriority(1)
         }
         .frame(height: compact ? 34 : 44)
     }
@@ -158,15 +158,17 @@ struct CastPlaybackOverlay: View {
         Button(action: control.onToggle) {
             Text(control.title)
                 .font(.app(compact ? .caption2 : .caption, weight: .semibold))
-                .foregroundStyle(control.isActive ? Color.white : Color.white.opacity(0.45))
-                .lineLimit(1)
-                .padding(.horizontal, compact ? 8 : 10)
-                .padding(.vertical, compact ? 5 : 6)
-                .background(.white.opacity(control.isActive ? 0.24 : 0.12), in: Capsule())
+                .foregroundStyle(.white)
+                .castGlassCapsule(
+                    compact: compact,
+                    horizontalPadding: compact ? 8 : 10,
+                    tint: control.isActive ? accent : nil
+                )
         }
         .buttonStyle(.plain)
         .disabled(!control.isEnabled || castSession.isSwitchingStream || castSession.phase == .connecting)
         .accessibilityLabel(control.isActive ? "关闭 Hi-Res 音质" : "开启 Hi-Res 音质")
+        .accessibilityValue(control.isActive ? "已开启" : "已关闭")
         .accessibilityIdentifier("cast.audioQuality")
     }
 
@@ -209,10 +211,7 @@ struct CastPlaybackOverlay: View {
             Text(currentTitle)
                 .font(.app(compact ? .caption2 : .caption, weight: .semibold))
                 .foregroundStyle(.white)
-                .lineLimit(1)
-                .padding(.horizontal, compact ? 8 : 10)
-                .padding(.vertical, compact ? 5 : 6)
-                .background(.white.opacity(0.16), in: Capsule())
+                .castGlassCapsule(compact: compact, horizontalPadding: compact ? 8 : 10)
         }
         .accessibilityLabel("播放模式")
         .accessibilityValue(currentTitle)
@@ -237,10 +236,7 @@ struct CastPlaybackOverlay: View {
             Text(control.title)
                 .font(.app(compact ? .caption2 : .caption, weight: .semibold))
                 .foregroundStyle(.white.opacity(control.isEnabled ? 1 : 0.55))
-                .lineLimit(1)
-                .padding(.horizontal, compact ? 8 : 10)
-                .padding(.vertical, compact ? 5 : 6)
-                .background(.white.opacity(0.16), in: Capsule())
+                .castGlassCapsule(compact: compact, horizontalPadding: compact ? 8 : 10)
         }
         .disabled(!control.isEnabled || castSession.isSwitchingStream || castSession.phase == .connecting)
         .accessibilityLabel(control.accessibilityLabel)
@@ -302,7 +298,7 @@ struct CastPlaybackOverlay: View {
                     ProgressView()
                         .tint(.white)
                         .frame(width: playDiameter, height: playDiameter)
-                        .background(.white.opacity(0.15), in: Circle())
+                        .playerGlassSurface(in: Circle())
                 } else {
                     PlayerGlassCircleLabel(
                         symbol: castSession.transportState.isPlaying ? "pause.fill" : "play.fill",
@@ -387,5 +383,16 @@ struct CastPlaybackOverlay: View {
             return String(format: "%d:%02d:%02d", h, m, s)
         }
         return String(format: "%02d:%02d", m, s)
+    }
+}
+
+private extension View {
+    func castGlassCapsule(compact: Bool, horizontalPadding: CGFloat, tint: Color? = nil) -> some View {
+        lineLimit(1)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, compact ? 5 : 6)
+            .glassEffect(.clear.tint(tint).interactive(), in: Capsule())
+            .frame(minHeight: compact ? 34 : 44)
+            .contentShape(Rectangle())
     }
 }

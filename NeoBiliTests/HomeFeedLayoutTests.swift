@@ -103,7 +103,6 @@ final class HomeFeedLayoutTests: XCTestCase {
         let suite = "neobili.home-pagination.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(true, forKey: RecommendationFilter.keepLastDataKey)
         let session = UUID()
         let initial = (1...201).map(video)
         let fresh = video(300)
@@ -352,8 +351,8 @@ final class HomeFeedLayoutTests: XCTestCase {
             let suite = "home-retention.\(UUID())"
             let defaults = UserDefaults(suiteName: suite)!
             defer { defaults.removePersistentDomain(forName: suite) }
-            defaults.set(true, forKey: RecommendationFilter.keepLastDataKey)
-            defaults.set(true, forKey: RecommendationFilter.lastSeenTipKey)
+            defaults.set(false, forKey: "neobili.rcmd.keepLastData")
+            defaults.set(false, forKey: "neobili.rcmd.lastSeenTip")
             var calls = 0
             let model = HomeViewModel(defaults: defaults, fetchRecommendations: { request in
                 calls += 1
@@ -369,17 +368,4 @@ final class HomeFeedLayoutTests: XCTestCase {
         }
     }
 
-    func testRefreshWithoutKeepingLastDataReplacesFeed() async {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
-        defaults.set(false, forKey: RecommendationFilter.keepLastDataKey)
-        var requests = 0
-        let model = HomeViewModel(defaults: defaults, fetchRecommendations: { request in
-            requests += 1
-            return RecommendationBatch(videos: [self.video(requests)], nextRequest: request.next(appCursor: request.pageIndex + 1))
-        })
-        await model.loadInitial()
-        await model.refresh()
-        XCTAssertEqual(model.videos.map(\.aid), [2])
-        XCTAssertNil(model.lastRefreshAt)
-    }
 }

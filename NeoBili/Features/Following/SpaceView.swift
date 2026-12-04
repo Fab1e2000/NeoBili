@@ -28,9 +28,6 @@ private struct SpacePage: View {
     @Environment(\.videoTransitionNamespace) private var videoTransition
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var videoAnimations = VideoCardAnimationPreferences(source: .space)
-    @AppStorage(CardAnimationSettings.masterKey) private var cardAnimationsEnabled = CardAnimationSettings.defaultValue
-    @AppStorage(CardAnimationSettings.dynamicExitKey) private var dynamicExitEnabled = CardAnimationSettings.defaultValue
     /// 每个分页单独管理刷新。
     @State private var videoRefresh = ListRefreshController()
     @State private var collectionRefresh = ListRefreshController()
@@ -232,9 +229,9 @@ private struct SpacePage: View {
     private func animatesExit(in pageTab: Tab) -> Bool {
         guard !reduceMotion else { return false }
         switch pageTab {
-        case .videos: return videoAnimations.isEnabled(phase: .exit)
+        case .videos: return VideoCardAnimationSource.space.supportedPhases.contains(.exit)
         case .collections: return false
-        case .dynamics: return cardAnimationsEnabled && dynamicExitEnabled
+        case .dynamics: return true
         }
     }
 

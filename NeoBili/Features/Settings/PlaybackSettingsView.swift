@@ -5,7 +5,7 @@ struct PlaybackSettingsView: View {
     @AppStorage(DetailPlaybackSettings.storageKey) private var detailAutoPlay = DetailPlaybackSettings.defaultValue
     @AppStorage(PlaybackWindowSettings.storageKey) private var miniPlayerEnabled = PlaybackWindowSettings.defaultValue
     @AppStorage(PlaybackQuality.videoStorageKey) private var preferredQuality = PlaybackQuality.defaultVideoQuality
-    @AppStorage(VideoPreparationCache.scrollPrefetchKey) private var prefetchesOnScroll = false
+    @AppStorage(PlayerGestureSettings.reverseKey) private var reversed = false
 
     var body: some View {
         Form {
@@ -19,7 +19,9 @@ struct PlaybackSettingsView: View {
             Section("播放方式") {
                 Toggle("详情页直接播放", isOn: $detailAutoPlay)
                 Toggle("缩略播放器", isOn: $miniPlayerEnabled)
-                Toggle("滑过视频时预取播放地址", isOn: $prefetchesOnScroll)
+            }
+            Section("手势") {
+                Toggle("反转上下滑", isOn: $reversed)
             }
         }
         .settingsPage("播放与画质")

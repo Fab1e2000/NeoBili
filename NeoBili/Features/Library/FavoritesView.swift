@@ -16,7 +16,6 @@ struct FavoritesView: View {
     @Environment(AccountStore.self) private var account
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var animations = VideoCardAnimationPreferences(source: .favorites)
     @State private var folders: [FavFolder] = []
     @State private var folderRemovals = ListRemovalState<Int>()
     @State private var isLoading = false
@@ -57,6 +56,7 @@ struct FavoritesView: View {
                     onEdit: { folderEditorMode = .edit($0) },
                     onDelete: { folderPendingDeletion = $0 }
                 )
+                .scrollEdgeEffectHidden(true, for: .bottom)
             }
         }
         // 左缘一小条是触控死区：点击不生效，避免滑动返回时误触条目。
@@ -190,7 +190,7 @@ struct FavoritesView: View {
         }
     }
 
-    private var animatesExit: Bool { !reduceMotion && animations.isEnabled(phase: .exit) }
+    private var animatesExit: Bool { !reduceMotion && VideoCardAnimationSource.favorites.supportedPhases.contains(.exit) }
 
     private var loadContext: LoadContext {
         let accountID = account.accountID
@@ -373,7 +373,6 @@ struct FavoriteFolderView: View {
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var animations = VideoCardAnimationPreferences(source: .favorites)
 
     @State private var model = FavoriteFolderListModel()
     @State private var refresh = ListRefreshController()
@@ -439,6 +438,7 @@ struct FavoriteFolderView: View {
                         ListPullRefresh(enabled: canRefresh, onRefresh: startRefresh)
                     }
                 }
+                .scrollEdgeEffectHidden(!model.isSelecting, for: .bottom)
                 .scrollBounceBehavior(.always, axes: .vertical)
                 .accessibilityAction(named: "刷新收藏夹内容", startRefresh)
                 .background(Color(uiColor: .systemGroupedBackground))
@@ -460,7 +460,7 @@ struct FavoriteFolderView: View {
             return model.videos
         }
         .videoCardAnimationSource(.favorites)
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaBar(edge: .bottom) {
             if model.isSelecting {
                 LibrarySelectionBar(count: model.selectedIDs.count,
                     isBusy: model.isRemovingSelected || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
@@ -544,7 +544,7 @@ struct FavoriteFolderView: View {
         return UIMenu(children: actions)
     }
 
-    private var animatesExit: Bool { !reduceMotion && animations.isEnabled(phase: .exit) }
+    private var animatesExit: Bool { !reduceMotion && VideoCardAnimationSource.favorites.supportedPhases.contains(.exit) }
 
     private var canRefresh: Bool {
         !refresh.isRefreshing && !model.isLoading && !model.isLoadingMore && !model.removals.hasPending && !model.isRemovingSelected

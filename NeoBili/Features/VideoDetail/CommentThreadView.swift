@@ -51,7 +51,6 @@ struct CommentThreadView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(CardAnimationSettings.masterKey) private var cardAnimations = CardAnimationSettings.defaultValue
 
     init(root: Comment, viewModel: CommentsViewModel, showsLoadingSkeleton: Bool = false) {
         self.root = root
@@ -67,13 +66,13 @@ struct CommentThreadView: View {
                 // Bridge the composer's safe area to UIKit in the same layout pass.
                 CommentCollectionView(viewModel: viewModel, rows: rows, rowsRevision: projection.revision, scrollRevision: 0,
                                       threadChange: projection.change,
-                                      animatesRemoval: cardAnimations && !reduceMotion, thread: root,
-                                      showsReplySkeleton: showsLoadingSkeleton, threadBottomInset: viewport.safeAreaInsets.bottom)
+                                      animatesRemoval: !reduceMotion, thread: root,
+                                      showsReplySkeleton: showsLoadingSkeleton, composerBottomInset: viewport.safeAreaInsets.bottom)
                     .ignoresSafeArea(edges: .bottom)
             }
             .commentMenuHost(viewModel: viewModel, nativeList: true)
             .background(Color(uiColor: .systemBackground))
-            .commentComposer(viewModel: viewModel, root: root)
+            .commentComposer(viewModel: viewModel, root: root, usesNativeScrollEdge: true)
             .commentAuthorHost()
             .navigationTitle("回复")
             .navigationBarTitleDisplayMode(.inline)

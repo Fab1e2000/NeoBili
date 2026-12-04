@@ -121,37 +121,29 @@ struct PlayerGlassChrome<MenuContent: View>: View {
     var onMenuInteraction: () -> Void = {}
     @ViewBuilder var menuContent: () -> MenuContent
     @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
-    /// 控件位置设置，全屏横屏与非全屏各一组。
-    @Environment(\.playerChromePreferences) private var chromePreferences
 
     var body: some View {
-        // 边距和间距来自设置页（PlayerChromePreferences）。在 body 里读取，
-        // 设置变化时由这一层重算，不依赖 GeometryReader 闭包里的依赖追踪。
-        let fullScreenValues = chromePreferences.fullScreen
-        let inlineValues = chromePreferences.inline
+        let fullScreenValues = PlayerChromeSettings.defaults(for: .fullScreen)
+        let inlineValues = PlayerChromeSettings.defaults(for: .inline)
         GeometryReader { geometry in
             // 横屏全屏：控件铺到视频两侧黑边上，左右默认跟随系统横屏安全区，正好避开屏幕圆角和
             // 灵动岛；上下默认各 4pt，右上角与右下角的按钮到边缘一样远。
-            // 其余（视频页上的小窗、竖屏全屏）：在安全区内再按设置留边。
-            // 边距可以是负数（最小 -8）：点按区域有一截在边缘外，看得见的玻璃正好贴边。
+            // 其余（视频页上的小窗、竖屏全屏）：在安全区内留边。
             let usesScreenEdges = isFullScreen && geometry.size.width > geometry.size.height
-            let vertical = PlayerChromeSettings.verticalInsetRange
-            let inlineSide = CGFloat(PlayerChromeSettings.clamp(inlineValues.horizontalInset,
-                                                                to: PlayerChromeSettings.horizontalInsetRange(for: .inline)))
             let leading = usesScreenEdges
                 ? PlayerChromeSettings.fullScreenHorizontalInset(fullScreenValues, safeArea: safeAreaInsets.leading)
-                : safeAreaInsets.leading + inlineSide
+                : safeAreaInsets.leading + inlineValues.horizontalInset
             let trailing = usesScreenEdges
                 ? PlayerChromeSettings.fullScreenHorizontalInset(fullScreenValues, safeArea: safeAreaInsets.trailing)
-                : safeAreaInsets.trailing + inlineSide
+                : safeAreaInsets.trailing + inlineValues.horizontalInset
             let top = usesScreenEdges
                 // 玻璃不进顶部安全区；横屏时顶部安全区是 0，玻璃可以贴到屏幕上缘。
-                ? max(CGFloat(PlayerChromeSettings.clamp(fullScreenValues.topInset, to: vertical)),
-                      safeAreaInsets.top - CGFloat(PlayerChromeSettings.tapAreaMargin))
-                : safeAreaInsets.top + CGFloat(PlayerChromeSettings.clamp(inlineValues.topInset, to: vertical))
+                ? max(fullScreenValues.topInset,
+                      safeAreaInsets.top - PlayerChromeSettings.tapAreaMargin)
+                : safeAreaInsets.top + inlineValues.topInset
             let bottom = usesScreenEdges
-                ? CGFloat(PlayerChromeSettings.clamp(fullScreenValues.bottomInset, to: vertical))
-                : safeAreaInsets.bottom + CGFloat(PlayerChromeSettings.clamp(inlineValues.bottomInset, to: vertical))
+                ? fullScreenValues.bottomInset
+                : safeAreaInsets.bottom + inlineValues.bottomInset
             let bounds = CGRect(x: leading, y: top,
                                 width: max(0, geometry.size.width - leading - trailing),
                                 height: max(0, geometry.size.height - top - bottom))
@@ -163,9 +155,7 @@ struct PlayerGlassChrome<MenuContent: View>: View {
                                             hasSendDanmaku: onSendDanmaku != nil && !hasError,
                                             videoQualityWidth: preferredWidth(videoQualityControl),
                                             audioQualityWidth: preferredHiResWidth(hiResControl),
-                                            spacing: CGFloat(PlayerChromeSettings.clamp(
-                                                usesScreenEdges ? fullScreenValues.spacing : inlineValues.spacing,
-                                                to: PlayerChromeSettings.spacingRange)))
+                                            spacing: usesScreenEdges ? fullScreenValues.spacing : inlineValues.spacing)
             GlassEffectContainer(spacing: 6) {
                 ZStack {
                     if !layout.back.isEmpty { backButton.chromeFrame(layout.back) }

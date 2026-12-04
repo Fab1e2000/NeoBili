@@ -14,7 +14,6 @@ struct HistoryView: View {
     @Environment(\.videoFiltering) private var filtering
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var animations = VideoCardAnimationPreferences(source: .history)
 
     @State private var model = HistoryListModel()
     @State private var refresh = ListRefreshController()
@@ -80,6 +79,7 @@ struct HistoryView: View {
                         ListPullRefresh(enabled: canRefresh, onRefresh: startRefresh)
                     }
                 }
+                .scrollEdgeEffectHidden(!model.isSelecting, for: .bottom)
                 .scrollBounceBehavior(.always, axes: .vertical)
                 .accessibilityAction(named: "刷新历史记录", startRefresh)
                 .background(Color(uiColor: .systemGroupedBackground))
@@ -111,7 +111,7 @@ struct HistoryView: View {
             return model.items
         }
         .videoCardAnimationSource(.history)
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaBar(edge: .bottom) {
             if model.isSelecting {
                 LibrarySelectionBar(count: model.selectedIDs.count,
                     isBusy: model.isRemovingSelected || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
@@ -198,7 +198,7 @@ struct HistoryView: View {
         return UIMenu(children: actions)
     }
 
-    private var animatesExit: Bool { !reduceMotion && animations.isEnabled(phase: .exit) }
+    private var animatesExit: Bool { !reduceMotion && VideoCardAnimationSource.history.supportedPhases.contains(.exit) }
 
     private var canRefresh: Bool {
         !refresh.isRefreshing && !model.isLoading && !model.isLoadingMore && !model.removals.hasPending && !model.isRemovingSelected
