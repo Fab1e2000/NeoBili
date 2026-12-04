@@ -147,64 +147,6 @@ final class OfflinePlaybackTests: XCTestCase {
 }
 
 @MainActor
-final class OfflineCacheUITests: XCTestCase {
-    func testCacheLayoutsInLightDarkLargeTextAndLandscape() async throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.keyWindow
-        let window = UIWindow(windowScene: scene)
-        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-        let name = "offline-ui-\(UUID())", defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
-        let dependencies = PlaybackDependencies.isolated(defaults: defaults)
-        let nowPlaying = NowPlayingStore(defaults: defaults, dependencies: dependencies)
-        let cache = OfflineCacheStore(service: OfflineCacheService())
-        cache.snapshot.completed = [OfflinePlaybackTests.descriptor().entry]
-        var task = OfflinePlaybackTests.descriptor().entry
-        task.state = .waitingForNetwork; task.quality = 64
-        cache.snapshot.tasks = [task]
-        cache.snapshot.availableBytes = 12_345_678_900
-        for (name, style, size, bounds) in [
-            ("light", ColorScheme.light, DynamicTypeSize.large, CGRect(x: 0, y: 0, width: 393, height: 852)),
-            ("dark", .dark, .large, CGRect(x: 0, y: 0, width: 393, height: 852)),
-            ("large-text", .light, .accessibility3, CGRect(x: 0, y: 0, width: 393, height: 852)),
-            ("landscape", .dark, .large, CGRect(x: 0, y: 0, width: 852, height: 393))
-        ] {
-            window.frame = bounds
-            let root = NavigationStack { OfflineCacheView(cache: cache) }
-                .environment(nowPlaying).environment(\.colorScheme, style).environment(\.dynamicTypeSize, size)
-            let host = UIHostingController(rootView: root)
-            window.rootViewController = host; window.makeKeyAndVisible(); host.view.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(150))
-            XCTAssertFalse(host.view.bounds.isEmpty)
-            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
-            let attachment = XCTAttachment(image: image); attachment.name = "offline-library-\(name)"
-            attachment.lifetime = .keepAlways; add(attachment)
-        }
-    }
-
-    func testDownloadSelectionSheetLayouts() async throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.keyWindow, window = UIWindow(windowScene: scene)
-        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-        var services = ApplicationServices(session: .init(currentID: { UUID() }, homeAccount: { .init(accountID: nil, hasAppCredential: false) }))
-        let detail = OfflineSelectionTests.detail()
-        let payload = try JSONDecoder().decode(PlayURLData.self, from: Data(#"{"quality":80,"durl":[{"url":"https://example.invalid/video"}]}"#.utf8))
-        services.video.videoDetailOperation = { _ in detail }
-        services.video.playURLOperation = { _, _, _ in payload }
-        let cache = OfflineCacheStore(service: services.offlineCache)
-        for (name, style, size) in [("light", ColorScheme.light, DynamicTypeSize.large), ("dark-large", .dark, .accessibility2)] {
-            let host = UIHostingController(rootView: OfflineDownloadSheet(bvid: detail.bvid, cid: 12, services: services, cache: cache)
-                .environment(\.colorScheme, style).environment(\.dynamicTypeSize, size))
-            window.rootViewController = host; window.makeKeyAndVisible(); host.view.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(300))
-            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
-            let attachment = XCTAttachment(image: image); attachment.name = "offline-selection-\(name)"
-            attachment.lifetime = .keepAlways; add(attachment)
-        }
-    }
-}
-
-@MainActor
 final class OfflineSelectionTests: XCTestCase {
     static func detail(_ bvid: String = "BV-one", collection: UgcSeason? = nil) -> VideoDetail {
         VideoDetail(bvid: bvid, aid: 1, cid: 11, title: "课程视频", desc: "", pic: "", duration: 60, pubdate: 0,

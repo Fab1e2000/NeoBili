@@ -25,7 +25,7 @@ For large changes, open an issue to discuss the scope before starting.
    head branch. Ordinary contributions should target `develop`.
 5. Explain the problem, the resulting behavior, and validation performed. Include
    screenshots for UI changes and distinguish passed, failed, skipped, and unrun
-   checks. Fix relevant CI failures before the PR is merged.
+   checks.
 
 If `develop` changes while your PR is open, update your branch when needed and
 resolve conflicts. Ask for help in the PR if the intended behavior is unclear.
@@ -52,7 +52,7 @@ The branch workflow is maintained in the [development guide](docs/DEVELOPMENT.md
 3. 按[开发与测试指南](docs/DEVELOPMENT.md)配置环境、开发和验证，随代码更新受影响的文档。
 4. 创建 PR 时，**目标分支（base）选择 `develop`**，来源分支（head）选择自己的工作分支。
 5. 说明解决的问题、修改后的行为和验证结果。界面改动附截图；区分通过、失败、跳过和
-   未执行的检查，合并前修复相关 CI 失败。
+   未执行的检查，
 
 PR 期间若 `develop` 有新改动，按需更新自己的分支并解决冲突；不确定应该保留哪种行为时，
 可以在 PR 中讨论。

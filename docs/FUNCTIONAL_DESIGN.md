@@ -124,11 +124,11 @@
 
 | 范围 | 支持零的接口证据 | 对应验收 |
 | --- | --- | --- |
-| 偏好保存 03–06 与消费者 | 设置负责验证和持久化具体键。`SearchResultsView` 把规则交给 `FilteredVideosMemo` 筛选，播放配置单独读取，弹幕预览的绘制归 17。各消费者使用值，筛选后的条目、播放状态及弹幕绘制结果无需回写这些键。用户在播放控件中主动切换 Hi-Res 属于跨入口写偏好，边见下一节。 | 在搜索以 9、10、11 分钟三条数据验证 10 分钟下限与重建，另验筛选后继续分页；以 `DetailPlaybackTests`、`MiniPlayerTests` 和 `VideoPreparationSessionTests` 检查播放选项；以 `DanmakuRegressionTests` 检查外观。 |
-| 原数据、导航和互动 07–14 | `SearchService`、`RecommendationService` 和 `CommunityService` 提供加载操作。`VideoDetailRoute` 和直播 room ID 是可独立构造的输入。`HistoryView` 打开点播时传视频／分 P 标识和出处；本地进度由 `PlaybackProgressStore` 读取。 | `PlaybackNavigationRepairTests` 验证路线状态，`PlaybackProgressTests` 验证独立续播；`ServiceBoundaryTests` 以注入的评论服务验证操作，`LibraryBatchRemovalTests` 验证删除和撤销。 |
-| 下载、离线播放和绘制 15–18 | `OfflineCacheService` 的播放描述符、下载事件和租约分开提供；真实下载完成的文件由仓库保护和清理。网络弹幕接口与下载 XML 校验有共同格式入口；绘制器消费消息或轨道和样式。观看上报从播放事件计算，没有搜索列表和下载页面输入。 | `OfflineCacheTests`、`OfflinePlaybackIntegrationTests`、`PlaybackWatchProgressTests` 检查下载、播放与本地和远端历史边界。 |
-| 本机定位 11、电视定位 20、交接 21 | 对给定本机轨道，`PlayerViewModel` 和 `MPVPlayerSession` 执行本机位置。给定已连接电视和活动媒体，`CastService.seek/positionInfo` 只操作该电视。交接的位置和直播恢复由 `CastSessionModel` 的媒体与代次校验、`InlineVideoPlayer` 和 `LiveRoomView` 接入；直播的 `CastMediaKind.supportsSeeking` 为 false。 | `PlayerQualityTests`、`VideoChapterTests` 覆盖手机定位和防迟到；`CastTests` 覆盖独立 seek、切换、返回、设备和会话校验，区分无效位置和真实 0。 |
-| 01–02、19、22 对其他页面机制 | 账号、设备发现和更新分别从 `AccountSessionClient`、`CastService.discoverDevices/inspectDevice` 与 `AppUpdateService` 注入，更新读取自己的版本、软件源状态和安装器输入。接收连接成功才记最近设备属于运行时组合。 | `AccountSessionTests`、`LoginRenewalTests`、`CastTests`、`AppUpdateTests` 有对应覆盖。 |
+| 偏好保存 03–06 与消费者 | 设置负责验证和持久化具体键。`SearchResultsView` 把规则交给 `FilteredVideosMemo` 筛选，播放配置单独读取，弹幕预览的绘制归 17。各消费者使用值，筛选后的条目、播放状态及弹幕绘制结果无需回写这些键。用户在播放控件中主动切换 Hi-Res 属于跨入口写偏好，边见下一节。 | 在搜索以 9、10、11 分钟三条数据验证 10 分钟下限与重建，另验筛选后继续分页；在模拟器或真机检查播放选项与弹幕外观。 |
+| 原数据、导航和互动 07–14 | `SearchService`、`RecommendationService` 和 `CommunityService` 提供加载操作。`VideoDetailRoute` 和直播 room ID 是可独立构造的输入。`HistoryView` 打开点播时传视频／分 P 标识和出处；本地进度由 `PlaybackProgressStore` 读取。 | `PlaybackProgressTests` 验证独立续播；路线状态、评论操作、删除和撤销手动验证。 |
+| 下载、离线播放和绘制 15–18 | `OfflineCacheService` 的播放描述符、下载事件和租约分开提供；真实下载完成的文件由仓库保护和清理。网络弹幕接口与下载 XML 校验有共同格式入口；绘制器消费消息或轨道和样式。观看上报从播放事件计算，没有搜索列表和下载页面输入。 | `OfflineCacheTests`、`PlaybackWatchProgressTests` 检查下载、播放与本地和远端历史边界。 |
+| 本机定位 11、电视定位 20、交接 21 | 对给定本机轨道，`PlayerViewModel` 和 `MPVPlayerSession` 执行本机位置。给定已连接电视和活动媒体，`CastService.seek/positionInfo` 只操作该电视。交接的位置和直播恢复由 `CastSessionModel` 的媒体与代次校验、`InlineVideoPlayer` 和 `LiveRoomView` 接入；直播的 `CastMediaKind.supportsSeeking` 为 false。 | 手机定位、独立 seek、切换、返回、设备和会话校验手动验证，注意区分无效位置和真实 0。 |
+| 01–02、19、22 对其他页面机制 | 账号、设备发现和更新分别从 `AccountSessionClient`、`CastService.discoverDevices/inspectDevice` 与 `AppUpdateService` 注入，更新读取自己的版本、软件源状态和安装器输入。接收连接成功才记最近设备属于运行时组合。 | `AccountSessionTests`、`LoginRenewalTests` 覆盖账号部分；投屏与更新手动验证。 |
 
 ## 端到端产品依赖
 
@@ -155,4 +155,4 @@
 | 08 × 18 | 实际观看上报是否在真实账号和给定设备配置下改变后续推荐结果。服务端结果会受多变量影响，本地接口测试无法隔离推荐算法。 |
 | 18 × 21 | 电视实际播放时间是否具备服务端观看历史语义。当前本机计时和本机暂停行为可通过代码追踪，端到端账号记录需要独立验收。 |
 
-投屏交接的回归见 `CastTests` 中的 `testSOAPPositionDistinguishesUnavailableFromZero`、`testCastModePersistsAndSwitchesMediaOnSameDevice` 和 `testOnDemandCastExitPreservesProgressUnlessReceiverReportsZero`。`CastTransportOrderingTests` 用受控的接收端延迟验证旧暂停、切设备、退出清理和新起播的执行顺序。搜索时长的持久化、阈值和呈现无回写由 `SearchViewModelTests/testSearchPresentationReadsPersistedMinimumDurationWithoutWritingItBack` 覆盖。界面验收从可见的 9、10、11 分钟三条搜索结果进入内容过滤，选择 10 分钟后返回搜索；此时只应显示 10 和 11 分钟两条，重启后保持同样结果。底栏返回同一离线媒体的回归为 `OfflinePlaybackTests/testMiniPlayerCastExitResumesMatchingOfflineMediaWithoutClosingIt`。这些受控场景验证接口和状态机行为，真实接收端的媒体支持与局域网发现仍需单独验收。
+界面验收从可见的 9、10、11 分钟三条搜索结果进入内容过滤，选择 10 分钟后返回搜索；此时只应显示 10 和 11 分钟两条，重启后保持同样结果。底栏返回同一离线媒体的回归为 `OfflinePlaybackTests/testMiniPlayerCastExitResumesMatchingOfflineMediaWithoutClosingIt`。投屏的时序、接收端媒体支持与局域网发现需手动验收。

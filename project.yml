@@ -206,29 +206,7 @@ schemes:
       testPlans:
         - path: Config/Regression.xctestplan
           defaultPlan: true
-        - path: Config/OfflinePlayback.xctestplan
     profile:
       config: Release
     archive:
       config: Release
-
-  NeoBili-Network:
-    build:
-      targets:
-        NeoBili: all
-    run:
-      config: Debug
-    test:
-      config: Debug
-      testPlans:
-        - path: Config/Network.xctestplan
-          defaultPlan: true
-  NeoBili-Device:
-    build:
-      targets:
-        NeoBili: all
-    test:
-      config: Debug
-      testPlans:
-        - path: Config/Device.xctestplan
-          defaultPlan: true

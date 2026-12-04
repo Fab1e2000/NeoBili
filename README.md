@@ -109,11 +109,10 @@ https://n015.top/neobili/apps.json
 ```sh
 bash scripts/simulator.sh list
 bash scripts/simulator.sh run
-bash scripts/verify.sh quick
-bash scripts/verify.sh full
+bash scripts/simulator.sh test
 ```
 
-模拟器选择、数据隔离、CI、性能分析及显式联网/真机验收统一见
+模拟器选择、测试、部署与发布见
 [开发与测试指南](docs/DEVELOPMENT.md)。Agent 从 [AGENTS.md](AGENTS.md) 开始。
 修改工程配置时编辑 `project.yml`，再运行 `xcodegen generate`。
 
@@ -128,8 +127,7 @@ NeoBili/
   Data/             # Network, identity and media adapters
   Platform/         # Player and system integration
   Core/             # Shared UI, formatting and diagnostics
-NeoBiliTests/       # Simulator regression tests
-offline-harness/   # Host-side deterministic checks
+NeoBiliTests/       # Core logic tests
 docs/              # Development guides and topic-based research
 scripts/           # Build, validation and deployment commands
 ```

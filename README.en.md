@@ -116,12 +116,11 @@ Run (`⌘R`) uses Debug; Test (`⌘U`) uses the isolated Regression configuratio
 ```sh
 bash scripts/simulator.sh list
 bash scripts/simulator.sh run
-bash scripts/verify.sh quick
-bash scripts/verify.sh full
+bash scripts/simulator.sh test
 ```
 
 The [development and testing guide](docs/DEVELOPMENT.md) defines simulator selection,
-data isolation, CI, profiling, and explicit network/device validation (Chinese).
+testing, deployment, and releases (Chinese).
 Agent entry point: [AGENTS.md](AGENTS.md). Change `project.yml` and run `xcodegen generate`
 when editing project configuration.
 
@@ -136,8 +135,7 @@ NeoBili/
   Data/             # Network, identity and media adapters
   Platform/         # Player and system integration
   Core/             # Shared UI, formatting and diagnostics
-NeoBiliTests/       # Simulator regression tests
-offline-harness/   # Host-side deterministic checks
+NeoBiliTests/       # Core logic tests
 docs/              # Development guides and topic-based research
 scripts/           # Build, validation and deployment commands
 ```
