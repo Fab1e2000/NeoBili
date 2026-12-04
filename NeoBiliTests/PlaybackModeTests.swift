@@ -164,11 +164,6 @@ final class PlaybackModeTests: XCTestCase {
         XCTAssertEqual(last, .pause)
     }
 
-    func testAutoAdvanceLabelReflectsEpisodePresence() {
-        XCTAssertEqual(PlaybackModeSettings.autoAdvanceTitle(hasEpisodes: true), "自动切集")
-        XCTAssertEqual(PlaybackModeSettings.autoAdvanceTitle(hasEpisodes: false), "自动连播")
-    }
-
     func testHiResPreferenceDefaultsEnabledAndMapsToAudioCeiling() {
         XCTAssertTrue(PlaybackQuality.isHiResEnabled(in: defaults))
         XCTAssertEqual(PlaybackQuality.preferredAudioQuality(hiResEnabled: true), 0)

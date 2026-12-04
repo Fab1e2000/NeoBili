@@ -1,0 +1,42 @@
+name: Generated Xcode project
+on:
+  pull_request:
+    paths:
+      - 'project.yml'
+      - 'Config/**'
+      - 'NeoBili/**'
+      - 'NeoBiliTests/**'
+      - 'NeoBili.xcodeproj/**'
+      - '.github/workflows/project.yml'
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Regenerate with XcodeGen 2.48.0
+        run: |
+          git clone --quiet --depth 1 --branch 2.48.0 https://github.com/yonaskolb/XcodeGen.git "$RUNNER_TEMP/XcodeGen"
+          swift run --package-path "$RUNNER_TEMP/XcodeGen" xcodegen generate
+      - name: Verify generated project and property lists
+        run: |
+          git diff --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
+      - name: Verify UI and application imports
+        shell: bash
+        run: |
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          for mode in RELEASE DEBUG NEOBILI_REGRESSION PERFORMANCE_DEMO; do
+            flags=()
+            if [[ "$mode" != RELEASE ]]; then flags+=(-D DEBUG); fi
+            if [[ "$mode" == NEOBILI_REGRESSION || "$mode" == PERFORMANCE_DEMO ]]; then flags+=(-D "$mode"); fi
+            find NeoBili/Application NeoBili/Features NeoBili/Core/UI -name '*.swift' -print0 |
+              xargs -0 xcrun swiftc -frontend -emit-imported-modules -module-name NeoBili -sdk "$sdk" \
+                -target arm64-apple-ios26.0-simulator "${flags[@]}" > "$RUNNER_TEMP/imports.txt"
+            if grep -Fxq NeoBiliData "$RUNNER_TEMP/imports.txt"; then
+              echo "::error::Application, Features or Core/UI imports NeoBiliData ($mode)"
+              exit 1
+            fi
+          done

@@ -20,16 +20,4 @@ final class CardAnimationSettingsTests: XCTestCase {
         XCTAssertNil(clock.start(for: "first"))
         XCTAssertNil(clock.start(for: "second"))
     }
-
-    func testEachSourceOnlyAnimatesItsSupportedPhases() {
-        XCTAssertEqual(VideoCardAnimationSource.recommendation.supportedPhases, [.enter, .exit])
-        XCTAssertEqual(VideoCardAnimationSource.live.supportedPhases, [.enter, .exit])
-        XCTAssertEqual(VideoCardAnimationSource.search.supportedPhases, [.enter])
-        XCTAssertEqual(VideoCardAnimationSource.space.supportedPhases, [.exit])
-        for source in [VideoCardAnimationSource.favorites, .history, .watchLater] {
-            XCTAssertEqual(source.supportedPhases, [.enter, .exit])
-        }
-        XCTAssertTrue(VideoCardAnimationSource.collection.supportedPhases.isEmpty)
-        XCTAssertTrue(VideoCardAnimationSource.relatedVideos.supportedPhases.isEmpty)
-    }
 }

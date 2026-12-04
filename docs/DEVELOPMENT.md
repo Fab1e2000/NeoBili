@@ -2,11 +2,7 @@
 
 ## 迭代与审查
 
-1. 从用户要完成的操作或报告的故障出发，明确怎样判断改动生效。
-2. 沿用现有结构完成改动，只整理当前需求涉及的代码。
-3. 检查本次差异，按[测试](#测试)验证受影响行为；行为或使用方式变化时同步文档。代码改动验证完成后按[真机与签名](#真机与签名)部署。
-
-大功能完成或重大版本发布前，回看累计改动，修复能说明触发条件和影响的问题。
+每次改动选一个用户能观察到的结果，按下表验证。修故障时优先用原来的触发步骤复验。应用代码验证后按[真机与签名](#真机与签名)部署。
 
 ## 分支与合并
 
@@ -24,58 +20,21 @@
 
 ## 测试
 
-```sh
-bash scripts/simulator.sh list
-bash scripts/simulator.sh run
-bash scripts/simulator.sh test
-bash scripts/simulator.sh test AccountSessionTests
-```
+| 改动 | 完成时做什么 |
+| --- | --- |
+| 文档、发布说明 | 核对内容与链接。 |
+| 脚本、工作流 | 用样例跑受影响的命令或检查工作流语法。 |
+| 界面、手势 | 编译受影响的 target，交互和视觉效果交给实际体验验收。 |
+| 业务逻辑、故障修复 | 跑相关测试类，例如 `bash scripts/simulator.sh test AccountSessionTests`。容易复发且已有测试覆盖不到时，补一个能复现问题的用例。 |
+| 跨模块改动 | 选择覆盖实际风险的测试类，可在同一条 `test` 命令后列出多个类。 |
 
-脚本默认选择名为 `iPhone 18 Pro` 的模拟器，可用 `NEOBILI_SIMULATOR_ID`（UDID）或
-`NEOBILI_SIMULATOR_NAME` 指定。日志与结果保存在 `DerivedData/Validation/`。
+相关测试已经编译目标时即可交付体验。推送和打标签复用候选代码的验证结果；合并或后续修改改变行为时，只补验受影响部分。需要全套时可手动运行 `bash scripts/simulator.sh test`。
 
-测试只覆盖容易出错且难以手点发现的核心逻辑：账号与登录续期、网络协议与签名、播放进度、
-离线缓存、推荐过滤和设置兼容。界面、手势与性能在模拟器或真机上直接验证。
-改到核心逻辑时运行相关测试，发版前运行全部。不为小改动强制新增用例。
-
-`⌘U` 使用 `Regression` 配置：独立应用标识、内存凭据、拦截默认网络请求。新增网络通道须遵守
-同样的隔离；账号测试使用独立内存凭据，不写生产 Keychain。
-
-## 官方推荐请求对比
-
-先录官方 App 的操作样本，按操作分别保存 `.flows`；原始抓包包含凭据，留在仓库外。
-分组边界必须由实际手机操作确认，不能仅按 flush 或时间给旧样本补标签。
-建议最少四组，固定同一账号，其余条件每次只改一项：
-
-1. `cold`：彻底关闭官方 App 后打开首页，记录首次请求；随后下拉两次并翻两页，分别保存为 `pull`、`page`。
-2. `watch_return`：打开一条视频，真实播放约 20 秒后返回首页再下拉；与直接返回/下拉比较。
-3. `settings`：切换首页自动播放/静音/弹幕设置（以官方实际提供为准），每次切换后下拉；记录每个设置值，随后恢复。
-4. `warm_network`：后台/前台一次并下拉；再切换 Wi-Fi/蜂窝并下拉。分别标记 warm、wifi、cellular。
-
-不要求退出正常账号。`login_event` 的登录生命周期、广告与 ticket 过期可能仍无法在这四组中
-确认；需要发生对应真实事件再补样本，不把缺失证据当成常量。地区头需要跨网络对比及字段格式
-研究，屏幕尺寸/方向可补横竖屏样本。抓包用于校验已实现的真实观看上报；新增协议以明确用户授权为前提。验证时区分累计观看
-时间和播放位置、播放 session 和 App 请求头会话；不得复制官方 token、ticket 或会话。设备编号默认使用自身编号；经设备所有者明确授权的本地 Debug 对照实验可通过启动环境注入官方编号，保存在独立实验设置中，可恢复自身编号，禁止硬编码或进入分发构建。
-移动心跳成功仅代表接口接受，兴趣是否更新必须用真实播放后刷新进行验收。
-
-设备编号可在“设置 → 高级 → 设备编号”填写并保存自己的 BUVID，重启后生效；留空则使用首次生成后保存的随机编号。普通构建不再提供系统派生/随机模式选择。自定义编号按 BUVID 隔离访客登记、fingerprint 和 ticket，登录凭据继续复用；清空后恢复原随机编号及其缓存。既有系统编号保留但不作为普通应用默认身份。私人官方编号不写入源码或分发包。
-Regression 不自动启用实验，测试通过注入策略使用隔离存储。不要将实验宏加入正式 Release workflow。
-
-```sh
-python3 scripts/analyze-feed-capture.py --group cold=/private/cold.flows \
-  --group pull=/private/pull.flows --group page=/private/page.flows \
-  --output DerivedData/Validation/feed-differences.json
-```
-
-工具需要现有 `mitmdump`，只重放 `/x/v2/feed/index`，不联网请求。输出协议白名单字段，
-账号、设备、票据、广告及未知字段只输出本次分析内的相同/不同编号和长度；不会输出 token、
-Cookie 或原始值的持久化哈希。原始重放错误输出不转发。相同编号不能跨分析运行比较。
-按操作看差异后，再区分固定版本配置、设置状态、账号设备、会话、网络及服务端动态值。
-样本不变只是观察结果；只有明确协议/功能证据支持的固定配置才写死。
+`bash scripts/simulator.sh run` 可构建并启动模拟器。需要选设备时用 `list` 查看，再设置 `NEOBILI_SIMULATOR_ID` 或 `NEOBILI_SIMULATOR_NAME`。测试结果在 `DerivedData/Validation/`。`⌘U` 使用 Regression 配置，隔离应用标识、凭据和默认网络请求。
 
 ## 工作流
 
-没有 PR 构建或自动回归，合入前在本机运行测试。仅有两个用于发版的工作流：
+只有涉及源码、工程配置、测试目录或检查工作流本身的 PR 才核对工程生成结果与模块导入。
 
 | 工作流 | 位置 | 触发 | 结果 | 密钥 |
 | --- | --- | --- | --- | --- |
@@ -114,21 +73,9 @@ personal access token，仅选择 NeoBili 仓库并授予 Contents 的读写权�
 
 ## 发布
 
-重大版本先按[迭代与审查](#迭代与审查)回看累计改动，再进入以下发布步骤。
-
-1. 在待合并分支更新 `project.yml` 的版本和递增的构建号，运行 `xcodegen generate`，
-   同时提交生成的 `Info.plist` 与工程变化；编写 `docs/releases/vX.Y.Z.md`。
-2. 本机运行全部测试，推送 `develop`，通过发布 PR 合入 `main`。
-3. 在测试通过的 `main` 提交创建并推送 `vX.Y.Z` 标签。Xcode Cloud 的 Release 工作流校验标签和
-   `CFBundleShortVersionString` 一致，构建 IPA、做 ad-hoc 签名、生成校验和与 **Release 草稿**。
-   安装包没有 Apple 开发者证书；ad-hoc 签名是为了让 SideStore、Sideloadly 能用用户自己的 Apple ID 重签。
-4. 检查草稿的目标提交、版本说明及附件。发布草稿是独立动作，不能把创建草稿当作已发布。
-5. 草稿公开后，[SideStore 工作流](../.github/workflows/sidestore.yml)读取 IPA 大小、版本说明和
-   发布标签内 `Info.plist` 声明的权限，更新 `main` 与 `develop` 上的 `sidestore/apps.json`。
-   用户添加的地址是 `https://n015.top/neobili/apps.json`。工作流把 IPA、与项目首页共用的
-   [应用图标](../design/app-icon-2026/Cards-production.png)和软件源文件上传到 `n015.top`。
-   草稿附件不能公开下载，所以公开之前不要改这份文件。需要补写时，在 Actions 里手动运行
-   SideStore source，并填入已公开的标签。
+1. 在 `develop` 更新 `project.yml` 中的版本和构建号，运行 `xcodegen generate`，提交生成结果和 `docs/releases/vX.Y.Z.md`。按[测试](#测试)确认候选改动已验证。
+2. 将发布提交合入 `main`，在该提交创建并推送 `vX.Y.Z` 标签。Xcode Cloud 自动构建 IPA 和校验和，上传到 GitHub Release 草稿。
+3. 核对草稿的版本说明和附件后公开。SideStore 工作流自动上传分发文件，并同步两个分支的清单。等待工作流成功即可；失败时可用已公开的标签重跑。
 
 ### 软件源上传失败时从本机补传
 
@@ -163,3 +110,35 @@ GitHub 到 `n015.top` 的上传可能超时（工作流每次限时 10 分钟，
 不创建公开版本，也不更新软件源。具体命令和行为以
 [`ci_scripts/release.py`](../ci_scripts/release.py) 与
 [`.github/workflows/sidestore.yml`](../.github/workflows/sidestore.yml) 为准。
+
+## 官方推荐请求对比
+
+先录官方 App 的操作样本，按操作分别保存 `.flows`；原始抓包包含凭据，留在仓库外。
+分组边界必须由实际手机操作确认，不能仅按 flush 或时间给旧样本补标签。
+建议最少四组，固定同一账号，其余条件每次只改一项：
+
+1. `cold`：彻底关闭官方 App 后打开首页，记录首次请求；随后下拉两次并翻两页，分别保存为 `pull`、`page`。
+2. `watch_return`：打开一条视频，真实播放约 20 秒后返回首页再下拉；与直接返回/下拉比较。
+3. `settings`：切换首页自动播放/静音/弹幕设置（以官方实际提供为准），每次切换后下拉；记录每个设置值，随后恢复。
+4. `warm_network`：后台/前台一次并下拉；再切换 Wi-Fi/蜂窝并下拉。分别标记 warm、wifi、cellular。
+
+不要求退出正常账号。`login_event` 的登录生命周期、广告与 ticket 过期可能仍无法在这四组中
+确认；需要发生对应真实事件再补样本，不把缺失证据当成常量。地区头需要跨网络对比及字段格式
+研究，屏幕尺寸/方向可补横竖屏样本。抓包用于校验已实现的真实观看上报；新增协议以明确用户授权为前提。验证时区分累计观看
+时间和播放位置、播放 session 和 App 请求头会话；不得复制官方 token、ticket 或会话。设备编号默认使用自身编号；经设备所有者明确授权的本地 Debug 对照实验可通过启动环境注入官方编号，保存在独立实验设置中，可恢复自身编号，禁止硬编码或进入分发构建。
+移动心跳成功仅代表接口接受，兴趣是否更新必须用真实播放后刷新进行验收。
+
+设备编号可在“设置 → 高级 → 设备编号”填写并保存自己的 BUVID，重启后生效；留空则使用首次生成后保存的随机编号。普通构建不再提供系统派生/随机模式选择。自定义编号按 BUVID 隔离访客登记、fingerprint 和 ticket，登录凭据继续复用；清空后恢复原随机编号及其缓存。既有系统编号保留但不作为普通应用默认身份。私人官方编号不写入源码或分发包。
+Regression 不自动启用实验，测试通过注入策略使用隔离存储。不要将实验宏加入正式 Release workflow。
+
+```sh
+python3 scripts/analyze-feed-capture.py --group cold=/private/cold.flows \
+  --group pull=/private/pull.flows --group page=/private/page.flows \
+  --output DerivedData/Validation/feed-differences.json
+```
+
+工具需要现有 `mitmdump`，只重放 `/x/v2/feed/index`，不联网请求。输出协议白名单字段，
+账号、设备、票据、广告及未知字段只输出本次分析内的相同/不同编号和长度；不会输出 token、
+Cookie 或原始值的持久化哈希。原始重放错误输出不转发。相同编号不能跨分析运行比较。
+按操作看差异后，再区分固定版本配置、设置状态、账号设备、会话、网络及服务端动态值。
+样本不变只是观察结果；只有明确协议/功能证据支持的固定配置才写死。
