@@ -73,16 +73,21 @@ Cookie 或原始值的持久化哈希。原始重放错误输出不转发。相�
 按操作看差异后，再区分固定版本配置、设置状态、账号设备、会话、网络及服务端动态值。
 样本不变只是观察结果；只有明确协议/功能证据支持的固定配置才写死。
 
-## CI
+## 工作流
 
-没有 PR 自动回归，合入前在本机运行测试。Xcode Cloud 只保留 `Release` 工作流
-（Xcode 27.2；`NeoBili-Release` scheme；Build 动作，Any iOS Device），产出 ad-hoc 签名的侧载 IPA、
-SHA256SUMS.txt 与 GitHub Release 草稿。
+没有 PR 构建或自动回归，合入前在本机运行测试。仅有两个用于发版的工作流：
+
+| 工作流 | 位置 | 触发 | 结果 | 密钥 |
+| --- | --- | --- | --- | --- |
+| `Release` | Xcode Cloud | `v` 开头的标签、手动启动 | ad-hoc 签名的 IPA、SHA256SUMS.txt、GitHub Release 草稿 | `NEOBILI_RELEASE_TOKEN` |
+| [`SideStore source`](../.github/workflows/sidestore.yml) | GitHub Actions | Release 公开、手动运行 | 上传软件源到 `n015.top`，写回 `sidestore/apps.json` | `NEOBILI_BLOG_KEY` |
+
+`Release` 使用 Xcode 27.2、`NeoBili-Release` scheme、Build 动作（Any iOS Device）。
 
 `Release` 使用 `v` 开头的 Tag Changes 和 Manual Start，关闭 Auto-cancel Builds。
 只在该工作流的 Environment 中配置 secret `NEOBILI_RELEASE_TOKEN`：GitHub fine-grained
 personal access token，仅选择 NeoBili 仓库并授予 Contents 的读写权限。不要配置成产品共享
-变量，也不要放入 Build 工作流。令牌到期后在 Release 的环境设置中更新。
+变量。令牌到期后在 Release 的环境设置中更新。
 
 [发布脚本](../ci_scripts/release.py)在编译前检查版本、标签对应提交、说明文件和草稿状态。
 构建失败时停止上传。成功后复制 App、恢复仓库中的构建号、移除描述文件并做 ad-hoc 签名，
@@ -109,11 +114,11 @@ personal access token，仅选择 NeoBili 仓库并授予 Contents 的读写权�
 
 ## 发布
 
-重大版本先完成[集中审查与按需重构](#集中审查与按需重构)，再进入以下发布步骤。
+重大版本先按[迭代与审查](#迭代与审查)回看累计改动，再进入以下发布步骤。
 
 1. 在待合并分支更新 `project.yml` 的版本和递增的构建号，运行 `xcodegen generate`，
    同时提交生成的 `Info.plist` 与工程变化；编写 `docs/releases/vX.Y.Z.md`。
-2. 功能/修复 PR 经本机测试验证后合入 `develop`，再通过发布 PR 合入 `main`。
+2. 本机运行全部测试，推送 `develop`，通过发布 PR 合入 `main`。
 3. 在测试通过的 `main` 提交创建并推送 `vX.Y.Z` 标签。Xcode Cloud 的 Release 工作流校验标签和
    `CFBundleShortVersionString` 一致，构建 IPA、做 ad-hoc 签名、生成校验和与 **Release 草稿**。
    安装包没有 Apple 开发者证书；ad-hoc 签名是为了让 SideStore、Sideloadly 能用用户自己的 Apple ID 重签。
@@ -124,6 +129,35 @@ personal access token，仅选择 NeoBili 仓库并授予 Contents 的读写权�
    [应用图标](../design/app-icon-2026/Cards-production.png)和软件源文件上传到 `n015.top`。
    草稿附件不能公开下载，所以公开之前不要改这份文件。需要补写时，在 Actions 里手动运行
    SideStore source，并填入已公开的标签。
+
+### 软件源上传失败时从本机补传
+
+GitHub 到 `n015.top` 的上传可能超时（工作流每次限时 10 分钟，共三次），此时 `apps.json` 不会更新。
+有服务器登录权限（SSH 别名 `blog`）的维护者可从本机补传。先确认该次工作流已结束或取消，避免同时写入。
+
+1. 下载并校验安装包，用可续传方式传到服务器的临时位置：
+
+   ```sh
+   gh release download vX.Y.Z --dir DerivedData/Release
+   (cd DerivedData/Release && shasum -a 256 -c SHA256SUMS.txt)
+   rsync --partial DerivedData/Release/NeoBili-vX.Y.Z-unsigned.ipa blog:neobili.upload
+   ```
+
+2. 在服务器上用 `sha256sum` 核对临时文件，再交给部署密钥使用的同一接收脚本安装：
+
+   ```sh
+   ssh blog 'SSH_ORIGINAL_COMMAND="put-ipa vX.Y.Z" /usr/local/bin/neobili-sidestore-receive < neobili.upload && rm neobili.upload'
+   ```
+
+3. 在最新的 `main` 上生成软件源并上传。接收脚本会删除软件源不再引用的旧安装包。
+
+   ```sh
+   python3 scripts/sidestore_source.py --from-github --tag vX.Y.Z
+   ssh blog 'SSH_ORIGINAL_COMMAND=put-json /usr/local/bin/neobili-sidestore-receive' < sidestore/apps.json
+   ```
+
+4. 将 `sidestore/apps.json` 提交到 `main` 并同步到 `develop`，核对线上版本号。图标有变化时
+   以同样方式用 `put-icon` 上传。完成后不要重跑已取消的工作流。
 
 分发构建不携带个人签名文件、采集材料或账号上下文。手动运行 Release 生成独立预览草稿，
 不创建公开版本，也不更新软件源。具体命令和行为以
