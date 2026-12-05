@@ -14,6 +14,7 @@ struct InlineVideoPlayer: View {
     var isReplacement = false
     let isFullScreen: Bool
     let onToggleFullScreen: () -> Void
+    var transitioningFullscreen = false
     /// 全屏控件里的「发弹幕」。
     var onSendDanmaku: (() -> Void)? = nil
     var onToggleCompact: (() -> Void)? = nil
@@ -56,7 +57,7 @@ struct InlineVideoPlayer: View {
                 let height = !isFullScreen && ratio != nil ? expandedSurfaceHeight ?? size.height : size.height
                 let fittedHeight = ratio.flatMap { $0.isFinite && $0 > 0 ? min(height, size.width / $0) : nil }
                 let scale = fittedHeight.map { $0 > 0 ? min(1, size.height / $0) : 1 } ?? 1
-                PlayerSurface(session: viewModel.session)
+                PlayerSurface(session: viewModel.session, videoAspect: ratio ?? InlineVideoLayout.defaultAspectRatio)
                     .frame(width: size.width, height: height)
                     .scaleEffect(scale)
                     .position(x: size.width / 2, y: size.height / 2)
@@ -128,6 +129,8 @@ struct InlineVideoPlayer: View {
                     onCast: castSession == nil ? nil : { isCastPickerPresented = true },
                     hasEpisodes: hasEpisodes
                 )
+                .opacity(transitioningFullscreen ? 0 : 1)
+                .allowsHitTesting(!transitioningFullscreen)
                 .id(ObjectIdentifier(viewModel))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

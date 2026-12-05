@@ -59,6 +59,7 @@ struct VideoPage: View {
     }
 
     /// 方向请求完成前忽略重复全屏点击，避免旋转中途反向切换。
+    @State private var transitioningFullscreen = false
     @State private var lastFullScreenToggle = Date.distantPast
     private static let fullScreenToggleCooldown: TimeInterval = 0.6
 
@@ -235,6 +236,7 @@ struct VideoPage: View {
                 layoutOwner = owner
             }
             .onChange(of: target, initial: true) { _, layout in
+                guard !isFullScreen else { return }
                 if !holdsLayout, nextOwner == layoutOwner {
                     collapseMotion.distance = layout.rebasedDistance(collapseMotion.distance, from: collapseLayout, for: collapsePhase)
                 }
@@ -249,6 +251,12 @@ struct VideoPage: View {
         .background {
             PlayerSafeAreaReader { controlsSafeArea = $0 }
                 .allowsHitTesting(false)
+        }
+        .task(id: lastFullScreenToggle) {
+            guard transitioningFullscreen else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.15)) { transitioningFullscreen = false }
         }
         .onChange(of: store.descriptionScroll.id) {
             playerControlsVisible = false
@@ -380,6 +388,8 @@ struct VideoPage: View {
                 // 简介和相关视频、评论区与视频画面盖同一条左缘死区，
                 // 防止边缘误触点开相关视频。
                 .leftEdgeTapDeadZone()
+                .opacity(transitioningFullscreen ? 0 : 1)
+                .transition(.opacity)
             }
         }
         // 内容真正延伸到下边缘；输入栏用实测安全区抬高，不留整条不透明底栏。
@@ -416,6 +426,7 @@ struct VideoPage: View {
                 isReplacement: store.isReplacingVideo,
                 isFullScreen: isFullScreen,
                 onToggleFullScreen: toggleFullScreen,
+                transitioningFullscreen: transitioningFullscreen,
                 onSendDanmaku: sendDanmakuAction,
                 onToggleCompact: compactVideoAction,
                 isCompact: collapseMotion.distance > 0,
@@ -737,14 +748,17 @@ struct VideoPage: View {
     private func toggleFullScreen() {
         let now = Date()
         guard now.timeIntervalSince(lastFullScreenToggle) > Self.fullScreenToggleCooldown else { return }
+        if !reduceMotion {
+            withAnimation(.easeOut(duration: 0.12)) { transitioningFullscreen = true }
+        }
         lastFullScreenToggle = now
 
         if isFullScreen || requestsFullscreenOrientation {
-            withAnimation(.easeInOut(duration: 0.25)) { endFullScreenOrientation() }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { endFullScreenOrientation() }
         } else {
             requestsFullscreenOrientation = true
             if isPortraitVideo {
-                withAnimation(.easeInOut(duration: 0.25)) { isPortraitFullScreen = true }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { isPortraitFullScreen = true }
             }
             OrientationController.setPlaybackOrientation(isPortraitVideo ? .portrait : .landscape, owner: orientationOwner)
         }

@@ -12,8 +12,12 @@ final class MPVMetalViewController: UIViewController {
     private let devicePreparation: MPVMetalDevice.Preparation
     private var metalLayer: MPVMetalLayer?
     private var surfaceTask: Task<Void, Never>?
+    private var surface: UIView?
+    private final class MetalSurface: UIView {
+        override class var layerClass: AnyClass { MPVMetalLayer.self }
+    }
+
     private var isStopped = false
-    private var stableSurfaceSize: CGSize = .zero
     private var displayAspectRatio: Double?
 
     var onEvent: ((PlayerPlaybackEvent) -> Void)?
@@ -72,29 +76,44 @@ final class MPVMetalViewController: UIViewController {
 
     private func installPreparedLayer() {
         guard !isStopped, metalLayer == nil else { return }
-        let metalLayer = MPVMetalLayer()
-        self.metalLayer = metalLayer
-        metalLayer.contentsScale = traitCollection.displayScale
-        // 始终按设备横屏的完整像素尺寸渲染。内联与全屏只改变 layer 的显示
-        // 几何，不改变 Vulkan surface，因此整个方向动画都不需要重建 swapchain。
-        if let screen = activeScreen {
-            let drawableSize = PlayerSurfaceGeometry.stableDrawableSize(
-                for: screen.nativeBounds.size
-            )
-            metalLayer.drawableSize = drawableSize
-            stableSurfaceSize = PlayerSurfaceGeometry.pointSize(
-                for: drawableSize,
-                displayScale: metalLayer.contentsScale
-            )
-        }
-        metalLayer.bounds = CGRect(origin: .zero, size: stableSurfaceSize)
-        metalLayer.framebufferOnly = true
-        metalLayer.backgroundColor = UIColor.black.cgColor
-        view.layer.addSublayer(metalLayer)
-        layoutMetalLayer()
+        guard let metalLayer = installRenderTarget() else { return }
 
         engine.start(renderingInto: metalLayer)
         engine.setVideoEnabled(videoOutput.isEnabled)
+    }
+
+    private var renderAspect: Double?
+
+    func setRenderGeometry(aspect: Double?) {
+        // Negotiate pixels once per session. Later aspect metadata is handled
+        // by presentationScale without interrupting the video output.
+        if metalLayer == nil { renderAspect = aspect }
+    }
+
+    // MoltenVK reads drawableSize when configuring its swapchain. A resize
+    // on the existing layer leaves mpv drawing into the old viewport.
+    private func installRenderTarget() -> MPVMetalLayer? {
+        guard let screen = activeScreen else { return nil }
+        let pixels = PlayerSurfaceGeometry.stableDrawableSize(
+            for: screen.nativeBounds.size,
+            videoAspect: traitCollection.userInterfaceIdiom == .phone ? renderAspect : nil
+        )
+        let points = PlayerSurfaceGeometry.pointSize(for: pixels, displayScale: screen.scale)
+        let incoming = MetalSurface(frame: CGRect(origin: .zero, size: points))
+        let replacement = incoming.layer as! MPVMetalLayer
+        replacement.contentsScale = screen.scale
+        replacement.framebufferOnly = true
+        replacement.backgroundColor = UIColor.black.cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        replacement.bounds = CGRect(origin: .zero, size: points)
+        replacement.drawableSize = pixels
+        view.addSubview(incoming)
+        surface = incoming
+        metalLayer = replacement
+        layoutMetalLayer()
+        CATransaction.commit()
+        return replacement
     }
 
     override func viewDidLayoutSubviews() {
@@ -102,44 +121,24 @@ final class MPVMetalViewController: UIViewController {
         layoutMetalLayer()
     }
 
-    /// 渲染控制器有没有挂在某个容器下面。脱离父级就等于画面不再显示。
-    override func didMove(toParent parent: UIViewController?) {
-        super.didMove(toParent: parent)
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.view.superview?.layoutIfNeeded()
+            self?.layoutMetalLayer()
+        })
     }
 
     private func layoutMetalLayer() {
-        guard let metalLayer else { return }
-        // The outer UIKit zoom already interpolates geometry. An implicit
-        // animation on the Metal sublayer starts a second easing at release.
-        CATransaction.begin()
-        if transitionCoordinator != nil { CATransaction.setDisableActions(true) }
-        defer { CATransaction.commit() }
-        guard stableSurfaceSize.width > 0, stableSurfaceSize.height > 0 else {
-            metalLayer.frame = view.bounds
-            return
-        }
-
-        // CAMetalLayer 的 drawable 大于 bounds 时不会按 contentsGravity 缩放，
-        // 而是从左上角直接裁切（真机截图里的左侧黑条正来源于此）。让 layer
-        // 自己始终保持横屏 bounds，再按其中实际视频区域做居中等比缩放，才能既
-        // 保持同一个 swapchain，又让各种画幅完整显示。系统旋转会连续插值这个
-        // position/transform，所以全屏切换仍然连贯。
+        // Animate UIKit geometry with the system rotation. The drawable stays
+        // at its negotiated pixel size while the live picture moves.
+        guard let surface else { return }
         let scale = PlayerSurfaceGeometry.presentationScale(
-            surfaceSize: stableSurfaceSize,
-            containerSize: view.bounds.size,
+            surfaceSize: surface.bounds.size, containerSize: view.bounds.size,
             videoAspectRatio: displayAspectRatio
         )
-        metalLayer.bounds = CGRect(origin: .zero, size: stableSurfaceSize)
-        metalLayer.position = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        metalLayer.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
+        surface.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        surface.transform = CGAffineTransform(scaleX: scale, y: scale)
     }
 
     private var activeScreen: UIScreen? {
