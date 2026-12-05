@@ -129,6 +129,11 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             if footersChanged { reloaded.insert(2) }
             if structureChanged { reloaded.insert(0) }
             if !reloaded.isEmpty || !changes.updated.isEmpty || !changes.inserted.isEmpty {
+                if previous.first?.id == "introduction-loading",
+                   let first = components.first, first.id != "introduction-loading",
+                   !context.environment.accessibilityReduceMotion {
+                    view.fadeVideoSkeleton()
+                }
                 UIView.performWithoutAnimation {
                     view.performBatchUpdates {
                         // UIKit may lay out old items before entering the batch.

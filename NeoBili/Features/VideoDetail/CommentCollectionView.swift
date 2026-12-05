@@ -558,6 +558,10 @@ struct CommentCollectionView: UIViewRepresentable {
             }
             let appearanceChanged = chromeEnvironment != spec || chromeLocale != environment.locale
             guard state != chrome || appearanceChanged else { return false }
+            if worker.thread == nil, chrome?.waiting == true, !state.waiting,
+               !environment.accessibilityReduceMotion {
+                collectionView?.fadeVideoSkeleton()
+            }
             let oldCount = chrome?.count
             chrome = state
             chromeEnvironment = spec

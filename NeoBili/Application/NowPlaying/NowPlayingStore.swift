@@ -413,6 +413,11 @@ final class NowPlayingStore {
         player = nil
         isMiniPlayerPresented = false
 
+        var newRoute = newRoute
+        if newRoute.dimension?.isValid != true {
+            newRoute.dimension = dependencies.cachedDimension(newRoute.bvid, newRoute.cid)
+                ?? preparationCache.cachedDimension(for: newRoute)
+        }
         route = newRoute
         visitedBvids.insert(newRoute.bvid)
         hasRequestedPlayback = forceAutoPlay || DetailPlaybackSettings.isAutoPlayEnabled(in: defaults)

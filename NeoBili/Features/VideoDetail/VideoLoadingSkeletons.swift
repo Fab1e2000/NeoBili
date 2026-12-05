@@ -1,5 +1,15 @@
 import SwiftUI
 
+/// 原生列表复用同一个集合视图，用交叉淡化衔接首批内容与骨架。
+extension UICollectionView {
+    func fadeVideoSkeleton() {
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.22
+        layer.add(fade, forKey: "videoSkeleton")
+    }
+}
+
 private let skeletonFill = Color(uiColor: .tertiarySystemFill)
 
 struct VideoIntroductionSkeleton: View {

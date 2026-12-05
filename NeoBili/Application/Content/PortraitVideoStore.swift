@@ -15,12 +15,15 @@ final class PortraitVideoStore {
     }
 
     struct Metadata {
+        var cid: Int? = nil
         let dimension: VideoDimension?
         let durationSeconds: Int?
     }
 
     private struct Entry: Codable, Sendable {
         let portrait: Bool?
+        var dimension: VideoDimension? = nil
+        var cid: Int? = nil
         var durationSeconds: Int? = nil
         var durationChecked: Bool? = nil
         let expiresAt: Date
@@ -112,6 +115,12 @@ final class PortraitVideoStore {
         guard let entry = entries[bvid], entry.expiresAt > now(),
               let duration = entry.durationSeconds, duration > 0 else { return nil }
         return duration
+    }
+
+    func dimension(bvid: String, cid: Int?) -> VideoDimension? {
+        guard let entry = entries[bvid], entry.expiresAt > now(),
+              cid == nil || cid == entry.cid else { return nil }
+        return entry.dimension
     }
 
     func isPortrait(bvid: String) -> Bool? {
@@ -231,6 +240,7 @@ final class PortraitVideoStore {
         let portrait = metadata?.dimension.flatMap { $0.isValid ? $0.isPortrait : nil }
         // 已知结果保留七天；失败或详情也无尺寸时冷却五分钟，不能永久当作横屏。
         entries[bvid] = Entry(portrait: portrait,
+                              dimension: portrait == nil ? nil : metadata?.dimension, cid: metadata?.cid,
                               durationSeconds: metadata?.durationSeconds,
                               durationChecked: true,
                               expiresAt: now().addingTimeInterval(portrait == nil ? 300 : 7 * 86_400))

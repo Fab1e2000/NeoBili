@@ -64,7 +64,7 @@ final class PlayerViewModel {
     private(set) var decodedVideoHeight: Int?
     private(set) var selectedVideoWidth: Int?
     private(set) var selectedVideoHeight: Int?
-    private var hasDecodedAspectRatio = false
+    private(set) var hasDecodedAspectRatio = false
 
     private var playbackPayload: PlayURLData?
     private(set) var isSwitchingQuality = false
