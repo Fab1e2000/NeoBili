@@ -30,7 +30,12 @@ struct VideoPage: View {
 
     private let offlineCache: OfflineCacheStore
 
-    init(offlineCache: OfflineCacheStore = .shared) { self.offlineCache = offlineCache }
+    private let layoutActivity: VideoPageLayoutActivity?
+
+    init(offlineCache: OfflineCacheStore = .shared, layoutActivity: VideoPageLayoutActivity? = nil) {
+        self.offlineCache = offlineCache
+        self.layoutActivity = layoutActivity
+    }
 
     private var viewModel: VideoDetailViewModel? { store.presentedDetailModel }
 
@@ -60,6 +65,7 @@ struct VideoPage: View {
     /// 简介区左右留白。tag 那一行要用同样的值才能和正文对齐。
     private static let contentInset: CGFloat = 16
 
+    @State private var layoutOwner: UUID?
     @State private var collapseLayout = InlineVideoCollapseLayout(expandedHeight: 0, standardHeight: 0, allowsCompact: false)
     /// 同一段滚动距离先缩小竖屏画面，暂停后才继续将画面收进 56pt 标题栏。
     /// 放在独立观察盒子里：滚动逐帧只失效依赖它的子视图，不重建整页。
@@ -192,7 +198,8 @@ struct VideoPage: View {
 
     /// 视频页的完整内容：播放区、选项栏、简介与评论。
     private var videoPageRoot: some View {
-        GeometryReader { geometry in
+        let pages = sectionPages
+        return GeometryReader { geometry in
             // 竖屏播放区从顶部安全区下沿开始，避免画面进入屏幕圆角。
             // 把安全区还原为整屏尺寸，竖屏高度上限不会在进出全屏时因安全区变化而跳动。
             let layoutSize = CGSize(
@@ -207,16 +214,30 @@ struct VideoPage: View {
             let standardHeight = Self.inlineVideoHeight(for: layoutSize)
             let target = InlineVideoCollapseLayout(expandedHeight: fullHeight, standardHeight: standardHeight,
                                                    allowsCompact: isPortraitVideo)
-            InlineVideoHeightTransition(height: fullHeight) { height in
+            let owner = store.descriptionScroll.id
+            let holdsLayout = store.holdsReplacementLayout
+            // 内容身份随换片立即变化。布局身份等画幅就绪才接手，届时与展开一起插值。
+            let nextOwner = holdsLayout ? layoutOwner : owner
+            let distance = targetDistance(layout: target, holdsLayout: holdsLayout, resets: nextOwner != layoutOwner)
+            let change = VideoLayoutChange(owner: nextOwner, ratio: inlineAspectRatio)
+            InlineVideoHeightTransition(height: fullHeight, distance: distance) { height, offset in
                 let layout = InlineVideoCollapseLayout(expandedHeight: height, standardHeight: standardHeight,
                                                        allowsCompact: isPortraitVideo)
-                inlinePage(geometry: geometry, layout: layout)
+                inlinePage(geometry: geometry, layout: layout, distance: offset, pages: pages)
+                    .transaction(value: change) { $0.animation = nil }
+                    .transaction(value: owner) { $0.animation = nil }
             }
-            .animation(reduceMotion || isFullScreen || requestsFullscreenOrientation ||
-                       store.isVideoPageInteractionInProgress || store.isVideoPageDismissalInProgress
-                       ? nil : .smooth(duration: 0.35), value: inlineAspectRatio)
+            .transaction(value: change) { transaction in
+                if !transaction.disablesAnimations { transaction.animation = layoutAnimation }
+            }
+            .onChange(of: nextOwner, initial: true) { _, owner in
+                if layoutOwner != owner { collapseMotion.distance = 0 }
+                layoutOwner = owner
+            }
             .onChange(of: target, initial: true) { _, layout in
-                collapseMotion.distance = layout.rebasedDistance(collapseMotion.distance, from: collapseLayout, for: collapsePhase)
+                if !holdsLayout, nextOwner == layoutOwner {
+                    collapseMotion.distance = layout.rebasedDistance(collapseMotion.distance, from: collapseLayout, for: collapsePhase)
+                }
                 collapseLayout = layout
             }
         }
@@ -229,15 +250,15 @@ struct VideoPage: View {
             PlayerSafeAreaReader { controlsSafeArea = $0 }
                 .allowsHitTesting(false)
         }
-        .onChange(of: store.route?.id) {
-            collapseMotion.distance = 0
+        .onChange(of: store.descriptionScroll.id) {
             playerControlsVisible = false
             spacePath = NavigationPath()
         }
         .onChange(of: store.activeCid) { old, _ in
-            if old != nil { collapseMotion.distance = 0; playerControlsVisible = false }
+            if old != nil, !store.holdsReplacementLayout { collapseMotion.distance = 0; playerControlsVisible = false }
         }
         .onChange(of: collapsePhase) { _, phase in
+            guard !store.holdsReplacementLayout else { return }
             if phase == .loading {
                 // 换源／重试时立即恢复完整画面，不能残留暂停时的粉色栏。
                 clampVideoCollapse()
@@ -272,12 +293,25 @@ struct VideoPage: View {
         .actionFeedbackOverlay()
     }
 
-    private func inlinePage(geometry: GeometryProxy, layout: InlineVideoCollapseLayout) -> some View {
+    private var layoutAnimation: Animation? {
+        guard !reduceMotion, !isFullScreen, !requestsFullscreenOrientation, !store.awaitsPageEntrance,
+              !store.isVideoPageInteractionInProgress, !store.isVideoPageDismissalInProgress,
+              spacePath.isEmpty, layoutActivity?.permitsAnimation != false else { return nil }
+        return VideoPageAnimation.height
+    }
+
+    private func targetDistance(layout: InlineVideoCollapseLayout, holdsLayout: Bool, resets: Bool) -> CGFloat {
+        guard !isFullScreen, !resets else { return 0 }
+        if holdsLayout { return collapseMotion.distance }
+        return collapseMotion.resolvedDistance(layout: layout, previousLayout: collapseLayout, phase: collapsePhase)
+    }
+
+    private func inlinePage<Pages: View>(geometry: GeometryProxy, layout: InlineVideoCollapseLayout,
+                                         distance: CGFloat, pages: Pages) -> some View {
         VStack(spacing: 0) {
             CollapsibleVideoSlot(
-                motion: collapseMotion,
+                distance: distance,
                 layout: layout,
-                previousLayout: collapseLayout,
                 phase: collapsePhase,
                 isFullScreen: isFullScreen,
                 size: CGSize(width: geometry.size.width, height: geometry.size.height)
@@ -314,9 +348,10 @@ struct VideoPage: View {
                             VideoSectionCanvas(height: canvasHeight,
                                 minimumHeight: max(0, canvasHeight - (layout.expandedHeight - layout.minimumHeight)
                                                    + layout.maximumDistance(for: collapsePhase)),
-                                reservation: layout.expandedHeight - layout.minimumHeight,
+                                // 原生列表持有逻辑折叠距离，顶部预留按本帧的可见高度校正。
+                                reservation: layout.containerHeight(for: distance) - layout.minimumHeight + collapseMotion.distance,
                                 enabled: canInteractWithVideoCollapse, store: store, motion: collapseMotion) {
-                                sectionPages.environment(\.commentBottomInset, geometry.safeAreaInsets.bottom)
+                                pages.environment(\.commentBottomInset, geometry.safeAreaInsets.bottom)
                             }
                             .transition(.opacity)
                         }
@@ -334,8 +369,7 @@ struct VideoPage: View {
                         .fill(Color(uiColor: .systemBackground))
                 }
                 .background(alignment: .top) {
-                    CollapsedThemeStrip(motion: collapseMotion, layout: layout,
-                                        previousLayout: collapseLayout, phase: collapsePhase,
+                    CollapsedThemeStrip(distance: distance, layout: layout, phase: collapsePhase,
                                         color: themeColor, height: contentCornerRadius)
                 }
                 .background {
@@ -354,8 +388,7 @@ struct VideoPage: View {
                alignment: .top)
         .overlay(alignment: .top) {
             if !isFullScreen {
-                CollapseChromeSlot(motion: collapseMotion, layout: layout,
-                                   previousLayout: collapseLayout, phase: collapsePhase,
+                CollapseChromeSlot(distance: distance, layout: layout, phase: collapsePhase,
                                    topInset: geometry.safeAreaInsets.top,
                                    player: store.player, onBack: store.goBack) {
                     withAnimation(.easeInOut(duration: 0.25)) {
@@ -380,6 +413,7 @@ struct VideoPage: View {
                 controlsVisible: $playerControlsVisible,
                 coverURL: store.offline?.coverURL ?? store.route?.secureCoverURL ?? viewModel?.detail?.secureCoverURL,
                 posterUpgradeURL: onlinePosterUpgradeURL,
+                isReplacement: store.isReplacingVideo,
                 isFullScreen: isFullScreen,
                 onToggleFullScreen: toggleFullScreen,
                 onSendDanmaku: sendDanmakuAction,
@@ -400,8 +434,10 @@ struct VideoPage: View {
             ZStack {
                 Color.black
 
-                if let coverURL = store.route?.secureCoverURL ?? viewModel?.detail?.secureCoverURL {
-                    VideoPlaybackPoster(url: coverURL, upgradeURL: onlinePosterUpgradeURL)
+                let coverURL = store.route?.secureCoverURL ?? viewModel?.detail?.secureCoverURL
+                if coverURL != nil || store.isReplacingVideo {
+                    VideoPlaybackPoster(url: coverURL, upgradeURL: onlinePosterUpgradeURL,
+                                        isReplacement: store.isReplacingVideo)
                         .aspectRatio(contentMode: .fit)
                 }
 
@@ -463,7 +499,10 @@ struct VideoPage: View {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            collapseMotion.distance = collapseLayout.constrainedDistance(old + distance, for: collapsePhase)
+            let limit = collapseLayout.maximumDistance(for: collapsePhase)
+            // 加载中的新视频可能暂时保留暂停标题栏。拖动时仍只消费手指移动的距离。
+            let maximum = store.holdsReplacementLayout ? max(limit, old) : limit
+            collapseMotion.distance = min(max(0, old + distance), maximum)
         }
         return collapseMotion.distance - old
     }
@@ -487,15 +526,21 @@ struct VideoPage: View {
     /// 简介和评论使用原生横向 ScrollView 分页，与选项栏共享选中状态。
     /// 容器不预留页码指示器区域，纵向滚动仍由各自列表持有。
     private var sectionPages: some View {
-        VideoSectionPager(selection: Binding(get: { store.section }, set: { store.section = $0 }),
-                          showsComments: store.offline == nil, description: descriptionSection,
-                          comments: VisibleCommentsPage(selected: store.section == .comments,
-                                                        entranceComplete: !store.awaitsPageEntrance) {
-                              commentsSection
-                          }.id(store.route?.bvid))
+        let scrollState = store.descriptionScroll
+        let selection = Binding(get: { store.section }, set: {
+            if store.descriptionScroll === scrollState { store.section = $0 }
+        })
+        return VideoSectionPager(selection: selection, showsComments: store.offline == nil,
+            description: descriptionSection,
+            comments: VisibleCommentsPage(selected: store.section == .comments,
+                                          entranceComplete: !store.awaitsPageEntrance) {
+                commentsSection
+            })
+            // 旧分页的滚动回调可能晚于换片。新分页从简介顶部建立自己的原生列表。
+            .id(scrollState.id)
     }
 
-    private var contentFade: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.22) }
+    private var contentFade: Animation? { reduceMotion ? nil : .easeInOut(duration: VideoPageAnimation.contentDuration) }
 
     private var commentsSection: some View {
         let model = store.commentsViewModel
@@ -503,7 +548,7 @@ struct VideoPage: View {
             if let model {
                 CommentsView(viewModel: model,
                              initialOffset: store.commentScrollBox.offset,
-                             onOffsetChanged: { store.commentScrollBox.offset = $0 },
+                             onOffsetChanged: { [box = store.commentScrollBox] in box.offset = $0 },
                              collapseConsume: consumeVideoScroll, canCollapse: canConsumeVideoScroll)
                     .environment(\.commentTimeJump, commentTimeJump)
                     .id(ObjectIdentifier(model))
@@ -678,18 +723,7 @@ struct VideoPage: View {
 
     /// 播放内核给出的实际画幅优先；首帧前用当前分P尺寸，避免切到竖屏P仍显示横屏画幅。
     private var inlineAspectRatio: Double? {
-        let detail = store.detailViewModel?.detail
-        let cid = store.selectedCid ?? detail?.cid
-        let player = store.player
-        let playerRatio = player?.displayAspectRatio.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        if player?.hasDecodedAspectRatio == true, let playerRatio { return playerRatio }
-        // DASH 宽高可能尚未计入旋转；有分 P 元数据时沿用它，直到解码器确认画幅。
-        if let dimension = store.route?.dimension(for: cid, detail: detail),
-           let ratio = InlineVideoLayout.aspectRatio(width: dimension.width, height: dimension.height,
-                                                     rotation: dimension.rotate) {
-            return ratio
-        }
-        return playerRatio
+        store.inlineAspectRatio
     }
 
     static func inlineVideoHeight(
@@ -737,19 +771,28 @@ struct VideoPage: View {
     }
 }
 
+private struct VideoLayoutChange: Equatable {
+    let owner: UUID?
+    let ratio: Double?
+}
+
 /// 播放器与原生滚动列表共用插值后的高度，使顶部预留也跟随每一帧。
 private struct InlineVideoHeightTransition<Content: View>: View, Animatable {
     nonisolated var height: CGFloat
-    @ViewBuilder var content: (CGFloat) -> Content
+    nonisolated var distance: CGFloat
+    @ViewBuilder var content: (CGFloat, CGFloat) -> Content
 
-    nonisolated var animatableData: CGFloat {
-        get { height }
-        set { height = newValue }
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(height, distance) }
+        set {
+            height = newValue.first
+            distance = newValue.second
+        }
     }
 
     var body: some View {
-        content(height)
-            .transaction(value: height) { $0.animation = nil }
+        content(height, distance)
+            .transaction(value: animatableData) { $0.animation = nil }
     }
 }
 
@@ -803,7 +846,7 @@ private struct VideoSectionCanvas<Content: View>: View {
         self.reservation = reservation
         self.enabled = enabled
         self.content = content()
-        context = motion.scrollContext(store: store, minimumHeight: minimumHeight, reservation: reservation)
+        context = motion.scrollContext(store: store, minimumHeight: minimumHeight, reservation: reservation, enabled: enabled)
     }
 
     var body: some View {

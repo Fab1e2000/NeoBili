@@ -33,6 +33,53 @@ final class VideoEntranceDimensionTests: XCTestCase {
         XCTAssertNil(cache.cachedDimension(for: .init(bvid: detail.bvid, cid: 12)))
     }
 
+    func testCachedDetailIsReadyBeforeReplacementStartsLoading() async throws {
+        let detail = OfflineSelectionTests.detail()
+        let session = UUID()
+        let cache = VideoPreparationCache(detailLoader: { _ in detail }, sessionProvider: { session })
+        _ = try await cache.detail(for: detail.bvid)
+        let model = VideoDetailViewModel(bvid: detail.bvid, cachedDetail: cache.cachedDetail(for: detail.bvid),
+            fetchDetail: { _ in
+                XCTFail("缓存命中后不应再次请求详情")
+                return detail
+            })
+        XCTAssertEqual(model.detail?.bvid, detail.bvid)
+        XCTAssertEqual(model.likeCount, detail.stat.like)
+        await model.load()
+    }
+
+    func testReplacementHoldsPortraitAcrossUnknownRoutesUntilDetailResolves() async throws {
+        let suite = "neobili.replacement-tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: DetailPlaybackSettings.storageKey)
+        let dependencies = PlaybackDependencies.isolated(defaults: defaults)
+        let store = NowPlayingStore(defaults: defaults, detailModelFactory: { route in
+            VideoDetailViewModel(bvid: route.bvid, services: dependencies.services, fetchDetail: { bvid in
+                var detail = OfflineSelectionTests.detail(bvid)
+                detail.dimension = .init(width: 4, height: 3)
+                return detail
+            })
+        }, dependencies: dependencies)
+        defer { store.close() }
+
+        store.open(.init(bvid: "portrait", dimension: .init(width: 9, height: 16)), from: "card")
+        if let request = store.pendingPresentationID { store.miniPlayerSourceDidLayout(request: request) }
+        store.videoPageDidAppear()
+        for bvid in ["unknown-1", "unknown-2"] {
+            store.openCommentVideo(.init(bvid: bvid))
+            XCTAssertTrue(store.holdsReplacementLayout)
+            XCTAssertEqual(store.inlineAspectRatio, 9.0 / 16)
+        }
+
+        let current = try XCTUnwrap(store.detailViewModel)
+        await current.load()
+        XCTAssertFalse(store.holdsReplacementLayout)
+        XCTAssertEqual(store.inlineAspectRatio, 4.0 / 3)
+        store.selectPart(cid: 12)
+        XCTAssertNil(store.inlineAspectRatio)
+    }
+
     func testPreparedPlaybackSeedsOnlyMatchingPartAndInvalidationDropsSize() async throws {
         let session = UUID()
         let payload = try JSONDecoder().decode(PlayURLData.self, from: Data(#"{"dash":{"duration":10,"video":[{"id":80,"baseUrl":"https://example.invalid/v","bandwidth":1,"mimeType":"video/mp4","codecs":"avc","width":720,"height":1280}]}}"#.utf8))

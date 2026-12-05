@@ -11,6 +11,7 @@ struct InlineVideoPlayer: View {
     /// 列表卡片上那张封面。播放器拿到首帧之前先显示它，代替一整块黑屏。
     let coverURL: URL?
     var posterUpgradeURL: URL? = nil
+    var isReplacement = false
     let isFullScreen: Bool
     let onToggleFullScreen: () -> Void
     /// 全屏控件里的「发弹幕」。
@@ -70,9 +71,13 @@ struct InlineVideoPlayer: View {
                     .accessibilityHidden(true)
             }
 
-            if !viewModel.hasRenderedFirstFrame, let coverURL {
-                if coverURL.isFileURL { OfflineArtwork(url: coverURL).aspectRatio(contentMode: .fit) }
-                else { VideoPlaybackPoster(url: coverURL, upgradeURL: posterUpgradeURL).aspectRatio(contentMode: .fit) }
+            if !viewModel.hasRenderedFirstFrame, coverURL != nil || isReplacement {
+                if let coverURL, coverURL.isFileURL {
+                    OfflineArtwork(url: coverURL).aspectRatio(contentMode: .fit)
+                } else {
+                    VideoPlaybackPoster(url: coverURL, upgradeURL: posterUpgradeURL, isReplacement: isReplacement)
+                        .aspectRatio(contentMode: .fit)
+                }
             }
 
             if viewModel.isOffline {

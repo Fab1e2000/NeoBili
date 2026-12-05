@@ -12,6 +12,7 @@ extension View {
 }
 
 private struct VideoPagePresenter: ViewModifier {
+    @State private var layoutActivity = VideoPageLayoutActivity()
     let isActive: () -> Bool
     let namespace: Namespace.ID
     @Environment(NowPlayingStore.self) private var nowPlaying
@@ -30,7 +31,7 @@ private struct VideoPagePresenter: ViewModifier {
                     LiveRoomView(player: player, keepsPlaybackOnDismiss: true,
                                  onReturn: nowPlaying.dismissVideoPage)
                 } else {
-                    VideoPage()
+                    VideoPage(layoutActivity: layoutActivity)
                 }
             }
             .appTextSize()
@@ -40,6 +41,7 @@ private struct VideoPagePresenter: ViewModifier {
             .environment(\.videoTransitionNamespace, namespace)
             .background {
                 VideoPagePresentationObserver(
+                    layoutActivity: layoutActivity,
                     onDidAppear: nowPlaying.videoPageDidAppear,
                     onInteractionBegan: nowPlaying.videoPageInteractionBegan,
                     onInteractionEnded: nowPlaying.videoPageInteractionEnded

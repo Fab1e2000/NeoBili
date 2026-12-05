@@ -95,6 +95,10 @@ actor VideoPreparationCache {
         self.sessionProvider = sessionProvider
     }
 
+    nonisolated func cachedDetail(for bvid: String) -> VideoDetail? {
+        details[DetailKey(sessionID: sessionProvider(), bvid: bvid)]
+    }
+
     nonisolated func cachedDimension(for route: VideoDetailRoute) -> VideoDimension? {
         let sessionID = sessionProvider()
         let detail = details[DetailKey(sessionID: sessionID, bvid: route.bvid)]

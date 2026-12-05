@@ -1,11 +1,16 @@
 import SwiftUI
 
+enum VideoPageAnimation {
+    static let contentDuration: TimeInterval = 0.22
+    static let height = Animation.smooth(duration: 0.35)
+}
+
 /// 原生列表复用同一个集合视图，用交叉淡化衔接首批内容与骨架。
 extension UICollectionView {
     func fadeVideoSkeleton() {
         let fade = CATransition()
         fade.type = .fade
-        fade.duration = 0.22
+        fade.duration = VideoPageAnimation.contentDuration
         layer.add(fade, forKey: "videoSkeleton")
     }
 }

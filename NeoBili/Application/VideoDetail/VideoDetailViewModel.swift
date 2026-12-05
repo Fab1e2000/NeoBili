@@ -81,6 +81,7 @@ final class VideoDetailViewModel {
 
     init(bvid: String, aid: Int = 0, playbackEntry: PlaybackEntry = .other, likeStore: VideoLikeStore = .shared,
          session: SessionService? = nil, services: ApplicationServices = .live,
+         cachedDetail: VideoDetail? = nil,
          fetchDetail: @escaping @MainActor (String) async throws -> VideoDetail = {
              try await VideoPreparationCache.shared.detail(for: $0)
          },
@@ -104,6 +105,7 @@ final class VideoDetailViewModel {
             try await services.video.likeVideo(aid: aid, like: liked, entry: playbackEntry,
                 expectedSessionID: accountSession)
         }
+        if let cachedDetail { applyDetail(cachedDetail) }
     }
 
     func sendDanmaku(_ text: String, cid: Int, progress: TimeInterval, mode: Int) async throws {
@@ -120,19 +122,23 @@ final class VideoDetailViewModel {
             // 搜索卡片如果已经预取过详情，这里会直接读取缓存，不再重复请求。
             let loaded = try await fetchDetail(bvid)
             guard acceptsLoadResult else { return }
-            if entryAid > 0, loaded.aid != entryAid {
-                relationTask?.cancel()
-                relationTask = nil
-                relation = nil
-                tags = []
-            }
-            detail = loaded
-            likeCount = loaded.stat.like
-            coinCount = loaded.stat.coin
-            favoriteCount = loaded.stat.favorite
+            applyDetail(loaded)
         } catch {
             if !error.isCancellation, acceptsLoadResult { errorMessage = error.loadFailureDescription }
         }
+    }
+
+    private func applyDetail(_ loaded: VideoDetail) {
+        if entryAid > 0, loaded.aid != entryAid {
+            relationTask?.cancel()
+            relationTask = nil
+            relation = nil
+            tags = []
+        }
+        detail = loaded
+        likeCount = loaded.stat.like
+        coinCount = loaded.stat.coin
+        favoriteCount = loaded.stat.favorite
     }
 
     func loadRelated() async { await fetchRelatedPage(loadMore: false) }

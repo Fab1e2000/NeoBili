@@ -19,6 +19,10 @@ final class NowPlayingStore {
         VideoPlaybackConfiguration.current
     }
 
+    private(set) var isReplacingVideo = false
+    private var previousAspectRatio: Double?
+    @ObservationIgnored private var aspectRatioTimeout: Task<Void, Never>?
+
     /// 当前点播路由；收起到缩略播放器时仍保留。直播使用 livePlayer。
     private(set) var route: VideoDetailRoute?
     private(set) var detailViewModel: VideoDetailViewModel?
@@ -105,7 +109,7 @@ final class NowPlayingStore {
     var descriptionScroll = VideoDescriptionScrollState()
     /// 评论集合视图的实际滚动偏移。逐帧写入，放在不参与观察的盒子里，
     /// 避免滚动本身触发整页 body 重算。
-    @ObservationIgnored let commentScrollBox = CommentScrollBox()
+    @ObservationIgnored private(set) var commentScrollBox = CommentScrollBox()
 
     static let miniPlayerTransitionSourceID = "neobili.mini-player"
 
@@ -148,7 +152,7 @@ final class NowPlayingStore {
     @ObservationIgnored private var commentLoadTask: Task<Void, Never>?
     private var playerLoadTask: Task<Void, Never>?
     private var detailLoadTask: Task<Void, Never>?
-    private let detailModelFactory: @MainActor (VideoDetailRoute) -> VideoDetailViewModel
+    private let detailModelFactory: @MainActor (VideoDetailRoute, VideoDetail?) -> VideoDetailViewModel
     private let offlineGroupEntryIDsProvider: @MainActor (String) -> [String]
 
     var preparationCache: VideoPreparationCache { dependencies.preparation }
@@ -166,9 +170,11 @@ final class NowPlayingStore {
         self.offlineGroupEntryIDsProvider = offlineGroupEntryIDsProvider ?? { groupID in
             OfflineCacheStore.shared.entries(in: groupID).map(\.id)
         }
-        self.detailModelFactory = detailModelFactory ?? { route in
-            VideoDetailViewModel(bvid: route.bvid, aid: route.aid ?? 0, playbackEntry: route.playbackEntry,
+        self.detailModelFactory = { route, cached in
+            if let detailModelFactory { return detailModelFactory(route) }
+            return VideoDetailViewModel(bvid: route.bvid, aid: route.aid ?? 0, playbackEntry: route.playbackEntry,
                 likeStore: dependencies.likes, services: dependencies.services,
+                cachedDetail: cached,
                 fetchDetail: { try await dependencies.preparation.detail(for: $0) })
         }
     }
@@ -181,6 +187,22 @@ final class NowPlayingStore {
     /// 正在播放的分P。入口已经给了 cid 时立刻有值，播放器不必等详情接口。
     var activeCid: Int? {
         selectedCid ?? detailViewModel?.detail?.cid
+    }
+
+    /// DASH 编码尺寸可能尚未计入旋转。等待换片时优先采用分 P 元数据或解码画幅。
+    private var trustedAspectRatio: Double? {
+        if player?.hasDecodedAspectRatio == true, let ratio = player?.displayAspectRatio { return ratio }
+        guard let dimension = route?.dimension(for: activeCid, detail: detailViewModel?.detail) else { return nil }
+        return InlineVideoLayout.aspectRatio(width: dimension.width, height: dimension.height, rotation: dimension.rotate)
+    }
+
+    var holdsReplacementLayout: Bool {
+        previousAspectRatio != nil && trustedAspectRatio == nil
+    }
+
+    var inlineAspectRatio: Double? {
+        if let ratio = trustedAspectRatio { return ratio }
+        return previousAspectRatio ?? player?.displayAspectRatio
     }
 
     // MARK: - 打开与关闭
@@ -399,6 +421,7 @@ final class NowPlayingStore {
 
     func selectPart(cid: Int) {
         guard selectedCid != cid else { return }
+        previousAspectRatio = nil
         selectedCid = cid
         startPlayerIfPossible()
     }
@@ -407,16 +430,20 @@ final class NowPlayingStore {
 
     /// 换一个视频。整份状态归零后重新开始加载。
     private func start(_ newRoute: VideoDetailRoute, forceAutoPlay: Bool = false) {
+        let replacesVideo = isExpanded && route != nil && !awaitsPageEntrance
+        let oldRatio = inlineAspectRatio ?? InlineVideoLayout.defaultAspectRatio
         releaseOffline()
         cancelLoads()
         player?.stop()
         player = nil
         isMiniPlayerPresented = false
 
+        let cached = replacesVideo ? preparationCache.cachedDetail(for: newRoute.bvid) : nil
         var newRoute = newRoute
         if newRoute.dimension?.isValid != true {
             newRoute.dimension = dependencies.cachedDimension(newRoute.bvid, newRoute.cid)
-                ?? preparationCache.cachedDimension(for: newRoute)
+                ?? (replacesVideo ? newRoute.dimension(for: newRoute.cid, detail: cached)
+                                  : preparationCache.cachedDimension(for: newRoute))
         }
         route = newRoute
         visitedBvids.insert(newRoute.bvid)
@@ -425,14 +452,23 @@ final class NowPlayingStore {
         section = .description
         isDescriptionExpanded = false
         descriptionScroll = VideoDescriptionScrollState()
-        commentScrollBox.offset = 0
+        commentScrollBox = CommentScrollBox()
         commentsViewModel = newRoute.aid.flatMap { aid in
             guard aid > 0 else { return nil }
             return CommentsViewModel(oid: aid, type: 1, services: dependencies.services)
         }
 
-        let viewModel = detailModelFactory(newRoute)
+        let viewModel = detailModelFactory(newRoute, cached)
         detailViewModel = viewModel
+        isReplacingVideo = replacesVideo
+        previousAspectRatio = replacesVideo && trustedAspectRatio == nil ? oldRatio : nil
+        if previousAspectRatio != nil {
+            aspectRatioTimeout = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                self?.previousAspectRatio = nil
+            }
+        }
 
         loadDetail(viewModel)
         loadTasks = [
@@ -460,7 +496,10 @@ final class NowPlayingStore {
             defer {
                 if self.detailViewModel === viewModel { self.detailLoadTask = nil }
             }
-            guard viewModel.detail != nil else { return }
+            guard viewModel.detail != nil else {
+                if viewModel.errorMessage != nil { self.previousAspectRatio = nil }
+                return
+            }
             self.startPlayerIfPossible()
             self.refreshSystemMediaMetadata()
             self.buildCommentsIfNeeded(since: commentRevision)
@@ -542,6 +581,10 @@ final class NowPlayingStore {
     }
 
     private func cancelLoads() {
+        aspectRatioTimeout?.cancel()
+        aspectRatioTimeout = nil
+        previousAspectRatio = nil
+        isReplacingVideo = false
         commentLoadTask?.cancel()
         commentLoadTask = nil
         detailLoadTask?.cancel()
