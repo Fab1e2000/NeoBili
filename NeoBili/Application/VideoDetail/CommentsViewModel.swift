@@ -126,7 +126,7 @@ final class CommentsViewModel {
         // Native geometry already prepares the visible paragraphs' emotes and links.
         // Keep the generic cache warmup for SwiftUI rows and before a list mounts.
         guard !warmups.isEmpty else {
-            try await CommentEmoteSegments.warmComments(comments)
+            try await CommentEmoteSegments.warmComments(comments, includesTimes: type == 1)
             return
         }
         let author = uploaderID ?? uploader

@@ -109,7 +109,10 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
                         }
                     }
                     indicatorObservation = target.observe(\.verticalScrollIndicatorInsets, options: [.new]) { [weak self] _, _ in
-                        MainActor.assumeIsolated { self?.synchronizeIndicator() }
+                        MainActor.assumeIsolated {
+                            guard let self, !self.correcting else { return }
+                            self.synchronizeIndicator()
+                        }
                     }
                     sizeObservation = target.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
                         MainActor.assumeIsolated {
@@ -167,7 +170,9 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
             }
             readingOffset = max(0, offset - representedDistance)
             if representedDistance != previousDistance {
+                correcting = true
                 synchronizeIndicator()
+                correcting = false
             }
         }
 

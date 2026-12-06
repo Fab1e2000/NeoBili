@@ -136,22 +136,63 @@ public actor OfflineCacheRepository {
         storageError = nil
     }
 
+    private struct TokenLocation {
+        let entryID: String
+        let index: Int
+        let generation: UUID
+        let transferID: UUID
+        let resourceID: String
+    }
+    private var tokenIndex: [String: TokenLocation] = [:]
+    private var cachedAvailableBytes: Int64?
+    private var lastCapacityCheck: Date?
+
     private func folder(_ generation: UUID) -> URL { directory.appendingPathComponent(generation.uuidString, isDirectory: true) }
     private func token(_ entry: OfflineCacheEntry, _ resource: OfflineResource) -> String {
         entry.generation.uuidString + "/" + resource.transferID.uuidString + "/" + resource.id
     }
     private func resourceLocation(_ token: String) -> (String, Int)? {
-        for (id, entry) in manifest.pending {
-            if let index = entry.resources.firstIndex(where: { self.token(entry, $0) == token }) { return (id, index) }
+        if let loc = tokenIndex[token],
+           let entry = manifest.pending[loc.entryID],
+           entry.generation == loc.generation,
+           entry.resources.indices.contains(loc.index) {
+            let resource = entry.resources[loc.index]
+            if resource.transferID == loc.transferID && resource.id == loc.resourceID {
+                return (loc.entryID, loc.index)
+            }
         }
-        return nil
+        // Rebuild O(1) index on miss so subsequent 300-1200/s progress callbacks allocate zero strings.
+        tokenIndex.removeAll(keepingCapacity: true)
+        var found: (String, Int)?
+        for (id, entry) in manifest.pending {
+            for (idx, resource) in entry.resources.enumerated() {
+                let key = self.token(entry, resource)
+                tokenIndex[key] = TokenLocation(
+                    entryID: id, index: idx, generation: entry.generation,
+                    transferID: resource.transferID, resourceID: resource.id
+                )
+                if key == token { found = (id, idx) }
+            }
+        }
+        return found
     }
 
-    func snapshot() -> OfflineCacheSnapshot {
+    private func cachedCapacity(forceRefresh: Bool = false) -> Int64 {
+        let now = Date()
+        if !forceRefresh, let cached = cachedAvailableBytes, let last = lastCapacityCheck, now.timeIntervalSince(last) < 5 {
+            return cached
+        }
+        let value = capacity()
+        cachedAvailableBytes = value
+        lastCapacityCheck = now
+        return value
+    }
+
+    func snapshot(refreshCapacity: Bool = false) -> OfflineCacheSnapshot {
         var value = OfflineCacheSnapshot()
         value.completed = manifest.completed.values.sorted { $0.createdAt > $1.createdAt }
         value.tasks = manifest.pending.values.sorted { $0.createdAt < $1.createdAt }
-        value.availableBytes = capacity(); value.error = storageError
+        value.availableBytes = cachedCapacity(forceRefresh: refreshCapacity); value.error = storageError
         for entry in value.completed + value.tasks {
             if let cover = entry.resources.first(where: { $0.kind == .cover && $0.isComplete }) {
                 value.coverURLs[entry.generation] = folder(entry.generation).appendingPathComponent(cover.filename)
@@ -163,8 +204,12 @@ public actor OfflineCacheRepository {
         return value
     }
 
-    private func publish() {
-        let value = snapshot()
+    private func publish(refreshCapacity: Bool = false) {
+        guard !observers.isEmpty else {
+            lastPublish = Date()
+            return
+        }
+        let value = snapshot(refreshCapacity: refreshCapacity)
         for observer in observers.values { observer.yield(value) }
         lastPublish = Date()
     }
@@ -174,7 +219,7 @@ public actor OfflineCacheRepository {
         let id = UUID()
         let stream = AsyncStream<OfflineCacheSnapshot>.makeStream(bufferingPolicy: .bufferingNewest(1))
         observers[id] = stream.continuation
-        stream.continuation.yield(snapshot())
+        stream.continuation.yield(snapshot(refreshCapacity: true))
         stream.continuation.onTermination = { [weak self] _ in Task { await self?.removeObserver(id) } }
         return stream.stream
     }
@@ -437,8 +482,15 @@ public actor OfflineCacheRepository {
                 guard (200...299).contains(status) else { throw URLError(.badServerResponse) }
                 let size = Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
                 guard size > 0, expected < 0 || size == expected else { throw OfflineCacheError.invalidResource }
-                try Self.validate(file, kind: entry.resources[index].kind)
-                let destination = folder(entry.generation).appendingPathComponent(entry.resources[index].filename)
+                let resourceKind = entry.resources[index].kind
+                let resourceFilename = entry.resources[index].filename
+                let entryGeneration = entry.generation
+                try await Self.validateOffActor(file, kind: resourceKind)
+                guard let currentEntry = manifest.pending[id], currentEntry.generation == entryGeneration,
+                      currentEntry.state != .paused, currentEntry.state != .accountPaused,
+                      currentEntry.resources.indices.contains(index),
+                      !currentEntry.resources[index].isComplete else { return }
+                let destination = folder(entryGeneration).appendingPathComponent(resourceFilename)
                 if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
                 try FileManager.default.moveItem(at: file, to: destination)
                 manifest.pending[id]?.resources[index].isComplete = true
@@ -447,7 +499,7 @@ public actor OfflineCacheRepository {
                 manifest.pending[id]?.resources[index].resumeData = nil
                 try completeIfReady(id)
             } catch { await fail(key, id: id, message: error.localizedDescription, resumeData: nil) }
-            publish(); schedule()
+            publish(refreshCapacity: true); schedule()
         case .failed(let key, let message, let resume, let diskFull):
             guard active.remove(key) != nil, let (id, index) = resourceLocation(key) else { return }
             if !diskFull, available, manifest.pending[id]?.resources[index].resumeData != nil {
@@ -506,16 +558,37 @@ public actor OfflineCacheRepository {
         guard !videos.isEmpty else { throw OfflineCacheError.missingFile }
         let audio = entry.resources.first { $0.kind == .audio }.map { root.appendingPathComponent($0.filename) }
         let cover = entry.resources.first { $0.kind == .cover }.map { root.appendingPathComponent($0.filename) }
-        let danmaku = try entry.resources.first { $0.kind == .danmaku }.map {
-            try DanmakuLoader.parseValidated(Data(contentsOf: root.appendingPathComponent($0.filename)))
-        } ?? []
-        let subtitles = try entry.resources.filter { $0.kind == .subtitle }.map {
-            OfflineSubtitleTrack(id: $0.id, language: $0.language ?? "", title: $0.title ?? "",
-                cues: try OfflineSubtitleTrack.decode(Data(contentsOf: root.appendingPathComponent($0.filename))))
+        let danmakuURL = entry.resources.first { $0.kind == .danmaku }.map { root.appendingPathComponent($0.filename) }
+        let subtitleInputs = entry.resources.filter { $0.kind == .subtitle }.map {
+            (id: $0.id, language: $0.language ?? "", title: $0.title ?? "", url: root.appendingPathComponent($0.filename))
         }
         let lease = UUID(); leases[lease] = entry.generation
-        return .init(leaseID: lease, entry: entry, videoURLs: videos, audioURL: audio, coverURL: cover,
-                     danmaku: danmaku, subtitles: subtitles)
+        do {
+            let (danmaku, subtitles) = try await Self.loadPlaybackTextOffActor(danmakuURL: danmakuURL, subtitles: subtitleInputs)
+            return .init(leaseID: lease, entry: entry, videoURLs: videos, audioURL: audio, coverURL: cover,
+                         danmaku: danmaku, subtitles: subtitles)
+        } catch {
+            leases.removeValue(forKey: lease)
+            throw error
+        }
+    }
+
+    @concurrent
+    private static func loadPlaybackTextOffActor(
+        danmakuURL: URL?,
+        subtitles: [(id: String, language: String, title: String, url: URL)]
+    ) async throws -> ([DanmakuItem], [OfflineSubtitleTrack]) {
+        let danmaku = try danmakuURL.map { try DanmakuLoader.parseValidated(Data(contentsOf: $0)) } ?? []
+        let tracks = try subtitles.map { item in
+            OfflineSubtitleTrack(id: item.id, language: item.language, title: item.title,
+                                 cues: try OfflineSubtitleTrack.decode(Data(contentsOf: item.url)))
+        }
+        return (danmaku, tracks)
+    }
+
+    @concurrent
+    private static func validateOffActor(_ file: URL, kind: OfflineResource.Kind) async throws {
+        try validate(file, kind: kind)
     }
 
     private func release(_ id: UUID) {

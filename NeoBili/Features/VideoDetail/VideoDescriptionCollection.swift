@@ -110,7 +110,8 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         }
         let footersChanged = environmentChanged || !Self.componentsMatch(c.footers, footers, checkRevision: true)
         let previous = c.components
-        let structureChanged = !Self.componentsMatch(previous, components, checkRevision: false)
+        let section0Diff = Self.section0Changes(from: previous, to: components)
+        let structureChanged = section0Diff.reload || !section0Diff.inserted.isEmpty || !section0Diff.deleted.isEmpty
         let publish = {
             c.typeSize = context.environment.dynamicTypeSize
             c.theme = context.environment.appThemeColor
@@ -131,8 +132,9 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             var reloaded = IndexSet()
             if changes.reload { reloaded.insert(1) }
             if footersChanged { reloaded.insert(2) }
-            if structureChanged { reloaded.insert(0) }
-            if !reloaded.isEmpty || !changes.updated.isEmpty || !changes.inserted.isEmpty {
+            if section0Diff.reload { reloaded.insert(0) }
+            if !reloaded.isEmpty || !section0Diff.inserted.isEmpty || !section0Diff.deleted.isEmpty
+                || !changes.updated.isEmpty || !changes.inserted.isEmpty {
                 if previous.first?.id == "introduction-loading",
                    let first = components.first, first.id != "introduction-loading",
                    !context.environment.accessibilityReduceMotion {
@@ -144,6 +146,8 @@ struct VideoDescriptionCollection: UIViewRepresentable {
                         // Publish the new data together with all section changes.
                         publish()
                         if !reloaded.isEmpty { view.reloadSections(reloaded) }
+                        if !section0Diff.deleted.isEmpty { view.deleteItems(at: section0Diff.deleted) }
+                        if !section0Diff.inserted.isEmpty { view.insertItems(at: section0Diff.inserted) }
                         if !changes.inserted.isEmpty { view.insertItems(at: changes.inserted) }
                         if !changes.updated.isEmpty { view.reconfigureItems(at: changes.updated) }
                     }
@@ -151,11 +155,14 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             } else {
                 publish()
             }
-            if !structureChanged {
-                // Only the changed component is rebound. UIKit owns the single
+            if !section0Diff.reload {
+                // Only the changed existing components are rebound. UIKit owns the single
                 // self-sizing transaction that moves every following cell.
+                let previousByID = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0.revision) })
                 var nativeSizeChanged = false
-                for index in components.indices where environmentChanged || previous[index].revision != components[index].revision {
+                for index in components.indices {
+                    guard let oldRevision = previousByID[components[index].id],
+                          environmentChanged || oldRevision != components[index].revision else { continue }
                     if let cell = view.cellForItem(at: IndexPath(item: index, section: 0)) {
                         let previousHeight = (cell as? IntroductionCollectionCell)?.measuredHeight
                         let update = { c.configure(cell, at: index) }
@@ -191,6 +198,50 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         coordinator.cancelPagination()
         coordinator.cancelPrefetches()
         coordinator.preparations.values.forEach { $0.cancel() }
+    }
+
+    private struct Section0Changes {
+        var reload = false
+        var inserted: [IndexPath] = []
+        var deleted: [IndexPath] = []
+    }
+
+    /// Targeted section-0 diff: async tag arrival inserts only the tag cell instead of tearing
+    /// down and rebuilding every UIHostingConfiguration cell in section 0.
+    private static func section0Changes(from previous: [VideoDescriptionComponent],
+                                        to next: [VideoDescriptionComponent]) -> Section0Changes {
+        if componentsMatch(previous, next, checkRevision: false) { return Section0Changes() }
+        // Check pure insertion (previous IDs appear in order as a subsequence of next IDs).
+        if previous.count < next.count {
+            var p = 0
+            var inserted: [IndexPath] = []
+            for n in next.indices {
+                if p < previous.count && previous[p].id == next[n].id {
+                    p += 1
+                } else {
+                    inserted.append(IndexPath(item: n, section: 0))
+                }
+            }
+            if p == previous.count {
+                return Section0Changes(reload: false, inserted: inserted, deleted: [])
+            }
+        }
+        // Check pure deletion (next IDs appear in order as a subsequence of previous IDs).
+        if previous.count > next.count {
+            var n = 0
+            var deleted: [IndexPath] = []
+            for p in previous.indices {
+                if n < next.count && previous[p].id == next[n].id {
+                    n += 1
+                } else {
+                    deleted.append(IndexPath(item: p, section: 0))
+                }
+            }
+            if n == next.count {
+                return Section0Changes(reload: false, inserted: [], deleted: deleted)
+            }
+        }
+        return Section0Changes(reload: true)
     }
 
     private static func componentsMatch(_ lhs: [VideoDescriptionComponent], _ rhs: [VideoDescriptionComponent],
@@ -434,7 +485,12 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
         private let cover: NativeHomeVideoCard.CardImageView
         private let title = UILabel()
         private let owner = UILabel()
-        private let metadata = UILabel()
+        private let playIcon = UIImageView()
+        private let playCountLabel = UILabel()
+        private let clockIcon = UIImageView()
+        private let durationLabel = UILabel()
+        private var playCountWidth: CGFloat = 0
+        private var durationWidth: CGFloat = 0
         private var video: VideoSummary?
         private var typeSize: DynamicTypeSize?
         private var scale: CGFloat = 0
@@ -452,14 +508,17 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
             layer.cornerRadius = VideoListCardLayout.cardCornerRadius
             layer.cornerCurve = .continuous
             clipsToBounds = true
-            for view in [cover, title, owner, metadata] { addSubview(view) }
+            for view in [cover, title, owner, playIcon, playCountLabel, clockIcon, durationLabel] { addSubview(view) }
             // 与首页卡片封面同一圆角规格。
             cover.layer.cornerRadius = HomeCardLayout.coverCornerRadius
             cover.layer.cornerCurve = .continuous
             title.numberOfLines = 2
             title.textColor = .label
             owner.textColor = NativeRelatedVideoCard.secondaryTextColor
-            metadata.textColor = NativeRelatedVideoCard.secondaryTextColor
+            playCountLabel.textColor = NativeRelatedVideoCard.secondaryTextColor
+            durationLabel.textColor = NativeRelatedVideoCard.secondaryTextColor
+            playIcon.contentMode = .scaleAspectFit
+            clockIcon.contentMode = .scaleAspectFit
             isAccessibilityElement = true
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -468,25 +527,26 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
             if self.typeSize != typeSize {
                 let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
                 let font = AppFont.preferred(.subheadline, traits: traits)
+                let metaFont = AppFont.preferred(.caption1, traits: traits)
                 title.font = AppFont.uiFont(ofSize: font.pointSize, weight: .medium)
-                owner.font = AppFont.preferred(.caption1, traits: traits)
-                metadata.font = AppFont.preferred(.caption1, traits: traits)
+                owner.font = metaFont
+                playCountLabel.font = metaFont
+                durationLabel.font = metaFont
+                let size = metaFont.pointSize
+                playIcon.image = Self.cachedSymbol("play.rectangle", pointSize: size)
+                clockIcon.image = Self.cachedSymbol("clock", pointSize: size)
             }
             self.video = video; self.typeSize = typeSize; self.scale = scale
             title.text = video.title
             owner.text = video.owner.name
-            let text = NSMutableAttributedString()
-            let size = metadata.font.pointSize
-            for (symbol, value) in [("play.rectangle", video.stat.view.biliCountText), ("clock", video.formattedDuration)] {
-                let attachment = NSTextAttachment()
-                attachment.image = Self.cachedSymbol(symbol, pointSize: size)
-                attachment.bounds = CGRect(x: 0, y: -1, width: size, height: size)
-                text.append(NSAttributedString(attachment: attachment))
-                text.append(NSAttributedString(string: " \(value)   "))
-            }
-            metadata.attributedText = text
+            let viewText = video.stat.view.biliCountText
+            let durationText = video.formattedDuration
+            playCountLabel.text = viewText
+            durationLabel.text = durationText
+            playCountWidth = ceil(playCountLabel.intrinsicContentSize.width)
+            durationWidth = ceil(durationLabel.intrinsicContentSize.width)
             cover.load(video.secureCoverURL, size: NativeRelatedVideoCard.coverSize, scale: scale)
-            accessibilityLabel = String(localized: "\(video.title)，\(video.owner.name)，\(video.stat.view.biliCountText)次播放，\(video.formattedDuration)")
+            accessibilityLabel = String(localized: "\(video.title)，\(video.owner.name)，\(viewText)次播放，\(durationText)")
             setNeedsLayout()
         }
         override func layoutSubviews() {
@@ -497,8 +557,17 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
             title.frame = CGRect(x: x, y: 0, width: width, height: ceil(title.font.lineHeight * 2))
             owner.frame = CGRect(x: x, y: max(NativeRelatedVideoCard.minimumOwnerY, title.frame.maxY + 4), width: width,
                                  height: max(18, ceil(owner.font.lineHeight)))
-            metadata.frame = CGRect(x: x, y: owner.frame.maxY + 1, width: width,
-                                    height: max(17, ceil(metadata.font.lineHeight)))
+            let metaY = owner.frame.maxY + 1
+            let metaHeight = max(17, ceil(playCountLabel.font.lineHeight))
+            let iconSide = playCountLabel.font.pointSize
+            let iconY = metaY + (metaHeight - iconSide) / 2
+            playIcon.frame = CGRect(x: x, y: iconY, width: iconSide, height: iconSide)
+            let playX = playIcon.frame.maxX + 3
+            playCountLabel.frame = CGRect(x: playX, y: metaY, width: min(playCountWidth, max(0, bounds.width - playX)), height: metaHeight)
+            let clockX = playCountLabel.frame.maxX + 10
+            clockIcon.frame = CGRect(x: clockX, y: iconY, width: iconSide, height: iconSide)
+            let durX = clockIcon.frame.maxX + 3
+            durationLabel.frame = CGRect(x: durX, y: metaY, width: min(durationWidth, max(0, bounds.width - durX)), height: metaHeight)
         }
 
         private static var symbolCache: [String: UIImage] = [:]

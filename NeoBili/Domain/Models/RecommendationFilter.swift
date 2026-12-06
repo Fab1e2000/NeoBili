@@ -1,8 +1,10 @@
 import Foundation
+import Synchronization
 
 /// 与 PiliPlus「推荐流设置」相同的本地过滤：推荐拿回来后按这些条件丢掉卡片。
 /// 默认全部不过滤，已关注 UP 默认豁免；改动从下一次请求推荐开始生效。
 public struct RecommendationFilter: Sendable {
+    private static let regexCache = Mutex<[String: NSRegularExpression?]>([:])
     public static let minDurationKey = "neobili.rcmd.minDuration"
     public static let minPlayKey = "neobili.rcmd.minPlay"
     public static let minLikeRatioKey = "neobili.rcmd.minLikeRatio"
@@ -38,7 +40,13 @@ public struct RecommendationFilter: Sendable {
     /// 关键词用 `|` 隔开，按正则、不区分大小写匹配；写错的正则视为不过滤。
     public static func pattern(_ text: String?) -> NSRegularExpression? {
         guard let text, !text.isEmpty else { return nil }
-        return try? NSRegularExpression(pattern: text, options: .caseInsensitive)
+        return regexCache.withLock { cache in
+            if let existing = cache[text] { return existing }
+            let compiled = try? NSRegularExpression(pattern: text, options: .caseInsensitive)
+            if cache.count >= 32 { cache.removeAll(keepingCapacity: true) }
+            cache[text] = compiled
+            return compiled
+        }
     }
 
     /// 分区关键词不受已关注豁免影响，先于其他条件判断。

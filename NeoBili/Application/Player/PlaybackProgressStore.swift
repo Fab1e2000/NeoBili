@@ -5,6 +5,7 @@ import Foundation
 final class PlaybackProgressStore {
     private let legacyStorageKey: String
     private let indexKey: String
+    private let timestampsKey: String
     private let entryPrefix: String
 
     private struct Entry: Codable {
@@ -17,7 +18,9 @@ final class PlaybackProgressStore {
     private let now: () -> Date
     private let maximumEntries: Int
     private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
     private lazy var keys = Set(defaults.stringArray(forKey: indexKey) ?? [])
+    private lazy var timestamps: [String: TimeInterval] = (defaults.dictionary(forKey: timestampsKey) as? [String: TimeInterval]) ?? [:]
     private var decodedEntries: [String: Entry] = [:]
 
     init(defaults: UserDefaults = .standard, maximumEntries: Int = 2_000, storageNamespace: String? = nil,
@@ -26,6 +29,7 @@ final class PlaybackProgressStore {
         let prefix = storageNamespace.map { "neobili.\($0).playbackProgress" } ?? "neobili.playbackProgress"
         legacyStorageKey = prefix + ".v1"
         indexKey = prefix + ".v2.keys"
+        timestampsKey = prefix + ".v2.timestamps"
         entryPrefix = prefix + ".v2.entry."
         self.maximumEntries = max(maximumEntries, 1)
         self.now = now
@@ -63,16 +67,22 @@ final class PlaybackProgressStore {
         let next = Entry(position: position, duration: duration, updatedAt: now())
         decodedEntries[key] = next
         keys.insert(key)
+        timestamps[key] = next.updatedAt.timeIntervalSince1970
         persistEntry(next, for: key)
         let needsTrimming = keys.count > maximumEntries
         if needsTrimming {
-            // Only capacity eviction needs dates from every record.
-            for key in keys { _ = entry(for: key) }
-            let expiredKeys = decodedEntries.sorted { $0.value.updatedAt > $1.value.updatedAt }
-                .dropFirst(maximumEntries).map(\.key)
+            // Avoid decoding thousands of blobs on MainActor when timestamps are already indexed.
+            for k in keys where timestamps[k] == nil {
+                if let loaded = entry(for: k) {
+                    timestamps[k] = loaded.updatedAt.timeIntervalSince1970
+                }
+            }
+            let expiredKeys = keys.sorted { (timestamps[$0] ?? -.infinity) > (timestamps[$1] ?? -.infinity) }
+                .dropFirst(maximumEntries)
             for expiredKey in expiredKeys {
                 decodedEntries[expiredKey] = nil
                 keys.remove(expiredKey)
+                timestamps.removeValue(forKey: expiredKey)
                 defaults.removeObject(forKey: entryPrefix + expiredKey)
             }
         }
@@ -84,6 +94,7 @@ final class PlaybackProgressStore {
         guard entry(for: key) != nil else { return }
         decodedEntries[key] = nil
         keys.remove(key)
+        timestamps.removeValue(forKey: key)
         persistIndex()
         defaults.removeObject(forKey: entryPrefix + key)
     }
@@ -92,7 +103,10 @@ final class PlaybackProgressStore {
         guard let entries = try? decoder.decode([String: Entry].self, from: legacy) else { return }
         // Commit the index after every old record has been copied. A process
         // interruption before this point safely retries the v1 migration.
-        for (key, entry) in entries { persistEntry(entry, for: key) }
+        for (key, entry) in entries {
+            persistEntry(entry, for: key)
+            timestamps[key] = entry.updatedAt.timeIntervalSince1970
+        }
         keys = Set(entries.keys)
         decodedEntries = entries
         persistIndex()
@@ -126,7 +140,7 @@ final class PlaybackProgressStore {
     /// Playback checkpoints touch only one small record. Re-encoding every
     /// saved video on the main actor every five seconds scales with history.
     private func persistEntry(_ entry: Entry, for key: String) {
-        guard let data = try? JSONEncoder().encode(entry) else { return }
+        guard let data = try? encoder.encode(entry) else { return }
         defaults.set(data, forKey: entryPrefix + key)
     }
 
@@ -134,6 +148,7 @@ final class PlaybackProgressStore {
     /// ordinary progress updates and repeated pause/exit callbacks skip this.
     private func persistIndex() {
         defaults.set(Array(keys), forKey: indexKey)
+        defaults.set(timestamps, forKey: timestampsKey)
     }
 }
 

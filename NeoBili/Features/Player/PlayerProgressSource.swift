@@ -42,23 +42,5 @@ struct PlayerProgressGestureLayer: View {
             onTap: onTap, onToggleFullScreen: onToggleFullScreen,
             onSeekChanged: onSeekChanged, onSeekEnded: onSeekEnded, onSeekCancelled: onSeekCancelled
         )
-        .background { PlayerStoryboardPrewarm(progressSource: progressSource) }
-    }
-}
-
-/// Keep sheet warming active with the chrome hidden without updating gesture input on every tick.
-private struct PlayerStoryboardPrewarm: View {
-    let progressSource: PlayerProgressSource
-
-    var body: some View {
-        if let store = progressSource.previewStore, let storyboard = store.storyboard {
-            let position = progressSource.read().position
-            Color.clear.frame(width: 0, height: 0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .task(id: storyboard.tile(at: position)?.url) {
-                    await store.prepare(at: position)
-                }
-        }
     }
 }

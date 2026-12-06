@@ -252,16 +252,8 @@ public enum AppUpdateSourceParser {
     }
 
     private static func parseISO8601Date(_ string: String) -> Date? {
-        let withFractional = ISO8601DateFormatter()
-        withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFractional.date(from: string) { return date }
-
-        let standard = ISO8601DateFormatter()
-        standard.formatOptions = [.withInternetDateTime]
-        if let date = standard.date(from: string) { return date }
-
-        let dateOnly = ISO8601DateFormatter()
-        dateOnly.formatOptions = [.withFullDate]
-        return dateOnly.date(from: string)
+        if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(string) { return date }
+        if let date = try? Date.ISO8601FormatStyle().parse(string) { return date }
+        return try? Date.ISO8601FormatStyle().year().month().day().parse(string)
     }
 }

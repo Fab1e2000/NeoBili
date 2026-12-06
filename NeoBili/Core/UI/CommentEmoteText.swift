@@ -38,8 +38,38 @@ final class CommentEmoteStore {
 
     init(maximumOriginalBytes: Int = 16 * 1024 * 1024,
          notifications: NotificationCenter = .default,
-         loader: @escaping @Sendable (URL) async throws -> UIImage = {
-             try await BiliImageLoader.load($0, pixelSize: ImagePixelSize(points: CGSize(width: 256, height: 256), scale: 1))
+         loader: @escaping @Sendable (URL) async throws -> UIImage = { url in
+             let pipeline = BiliImagePipeline.live
+             let pixelSize = ImagePixelSize(points: CGSize(width: 192, height: 192), scale: 1)
+             let data: Data
+             if let pixelSize, let resized = BiliImageLoader.cdnResizedURL(for: url, pixelSize: pixelSize) {
+                 do { data = try await pipeline.download(resized) }
+                 catch {
+                     guard !Task.isCancelled else { throw error }
+                     data = try await pipeline.download(url)
+                 }
+             } else {
+                 data = try await pipeline.download(url)
+             }
+             try await pipeline.decodeGate.enter()
+             do {
+                 try Task.checkCancellation()
+                 let decoding = Task.detached(priority: .utility) {
+                     try Task.checkCancellation()
+                     guard let decoded = ImageDownsampling.decode(data, fitting: pixelSize) else {
+                         throw BiliAPIError.invalidURL
+                     }
+                     return UIImage(cgImage: decoded)
+                 }
+                 let image = try await withTaskCancellationHandler {
+                     try await decoding.value
+                 } onCancel: { decoding.cancel() }
+                 await pipeline.decodeGate.leave()
+                 return image
+             } catch {
+                 await pipeline.decodeGate.leave()
+                 throw error
+             }
          }) {
         let budget = max(4096, maximumOriginalBytes)
         let cache = ImageMemoryCache<URL, UIImage>(maximumBytes: budget, maximumEntries: 256)
@@ -55,7 +85,10 @@ final class CommentEmoteStore {
         ) { [weak self] _ in
             cache.removeAll()
             variants.removeAll()
-            Task { @MainActor in self?.memoryWarningRevision &+= 1 }
+            Task { @MainActor in
+                self?.emoteStates.removeAll(keepingCapacity: false)
+                self?.memoryWarningRevision &+= 1
+            }
         }
     }
 
@@ -86,10 +119,19 @@ final class CommentEmoteStore {
     }
 
     func preload(renderSizes: [URL: Set<RenderSize>]) async {
+        let pending = renderSizes.filter { needsRender(for: $0.key, sizes: $0.value) }
+        guard !pending.isEmpty else { return }
+        var iterator = pending.makeIterator()
         await withTaskGroup(of: Void.self) { group in
-            for (url, sizes) in renderSizes where needsRender(for: url, sizes: sizes) {
-                guard !Task.isCancelled else { break }
+            for _ in 0..<4 {
+                guard !Task.isCancelled, let (url, sizes) = iterator.next() else { break }
                 group.addTask { [weak self] in await self?.load(url: url, sizes: sizes) }
+            }
+            for await _ in group {
+                guard !Task.isCancelled else { group.cancelAll(); break }
+                if let (url, sizes) = iterator.next() {
+                    group.addTask { [weak self] in await self?.load(url: url, sizes: sizes) }
+                }
             }
         }
     }

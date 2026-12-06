@@ -25,12 +25,7 @@ struct PlayerVerticalGestureLayer: View {
     @State private var output = PlayerGestureOutput()
     @State private var zone: Zone?
     @State private var value: CGFloat = 0
-    @State private var lastTranslation: CGSize = .zero
-    @State private var direction: CGFloat = 1
-    @State private var fired = false
-    @State private var beganFullscreen = false
     @State private var seek: PlayerSeekGestureState?
-    @State private var lastVolumeUpdate: TimeInterval = 0
     @State private var isLongPressActive = false
 
     private enum Zone { case brightness, volume, fullscreen, seek }
@@ -152,16 +147,16 @@ struct PlayerVerticalGestureLayer: View {
             } else {
                 return
             }
-            direction = reversed ? -1 : 1
-            beganFullscreen = isFullScreen
-            fired = false
-            lastTranslation = drag.translation
-            lastVolumeUpdate = 0
+            output.direction = reversed ? -1 : 1
+            output.beganFullscreen = isFullScreen
+            output.fired = false
+            output.lastTranslation = drag.translation
+            output.lastVolumeUpdate = 0
             return
         }
 
-        let dy = (drag.translation.height - lastTranslation.height) * direction
-        lastTranslation = drag.translation
+        let dy = (drag.translation.height - output.lastTranslation.height) * output.direction
+        output.lastTranslation = drag.translation
         switch zone {
         case .seek:
             seek?.update(translation: drag.translation.width, location: drag.location, height: size.height)
@@ -172,15 +167,15 @@ struct PlayerVerticalGestureLayer: View {
         case .volume:
             value = min(max(value - dy / max(size.height * 0.5, 1), 0), 1)
             let now = ProcessInfo.processInfo.systemUptime
-            if now - lastVolumeUpdate >= 0.02 {
+            if now - output.lastVolumeUpdate >= 0.02 {
                 output.setVolume(value)
-                lastVolumeUpdate = now
+                output.lastVolumeUpdate = now
             }
         case .fullscreen:
-            let cumulativeDy = drag.translation.height * direction
-            guard !fired, abs(cumulativeDy) > 2.5 else { return }
-            fired = true
-            if beganFullscreen ? cumulativeDy > 0 : cumulativeDy < 0 {
+            let cumulativeDy = drag.translation.height * output.direction
+            guard !output.fired, abs(cumulativeDy) > 2.5 else { return }
+            output.fired = true
+            if output.beganFullscreen ? cumulativeDy > 0 : cumulativeDy < 0 {
                 onToggleFullScreen()
             }
         case nil: break
@@ -197,7 +192,7 @@ struct PlayerVerticalGestureLayer: View {
         endLongPress()
         let completedZone = zone
         zone = nil
-        fired = false
+        output.fired = false
         if completedZone == .volume { output.setVolume(value) }
         output.endVolumeGesture()
         if completedZone == .seek, let seek {
@@ -215,6 +210,11 @@ struct PlayerVerticalGestureLayer: View {
 final class PlayerGestureOutput {
     weak var view: UIView?
     private var volumeView: MPVolumeView?
+    var lastTranslation: CGSize = .zero
+    var direction: CGFloat = 1
+    var fired = false
+    var beganFullscreen = false
+    var lastVolumeUpdate: TimeInterval = 0
 
     var brightness: CGFloat { view?.window?.windowScene?.screen.brightness ?? 0.5 }
     var volume: CGFloat { CGFloat(AVAudioSession.sharedInstance().outputVolume) }

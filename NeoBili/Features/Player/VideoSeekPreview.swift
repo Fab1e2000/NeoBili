@@ -10,7 +10,7 @@ struct VideoSeekPreview: View {
     var body: some View {
         let tile = video == nil ? nil : store.storyboard?.tile(at: seconds)
         VStack(spacing: 4) {
-            if video != nil, let frame = store.frame(at: seconds) {
+            if video != nil, let tile, let frame = store.frame(for: tile) {
                 Image(uiImage: frame).resizable().scaledToFit()
                     .frame(height: 74)
                     .clipShape(RoundedRectangle(cornerRadius: 6))

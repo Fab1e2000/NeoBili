@@ -1,4 +1,5 @@
 import NeoBiliDomain
+import Synchronization
 import SwiftUI
 
 /// 与视频详情共用独立容器的主播信息。
@@ -160,17 +161,35 @@ struct LiveRoomIntroductionCard: View {
 }
 
 enum LiveRoomText {
+    private static let cache = Mutex<[String: String?]>([:])
+    private static let brRegex = try! NSRegularExpression(pattern: #"<br\s*/?>"#, options: .caseInsensitive)
+    private static let tagRegex = try! NSRegularExpression(pattern: #"<[^>]+>"#)
+
     static func readable(_ html: String?) -> String? {
-        guard let html else { return nil }
-        let text = String(html.prefix(8_000))
-            .replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)
-            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
+        guard let html, !html.isEmpty else { return nil }
+        return cache.withLock { storage in
+            if let existing = storage[html] { return existing }
+            let prefix = String(html.prefix(8_000))
+            let result: String?
+            if !prefix.contains("<") && !prefix.contains("&") {
+                let trimmed = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+                result = trimmed.isEmpty ? nil : trimmed
+            } else {
+                let mutable = NSMutableString(string: prefix)
+                brRegex.replaceMatches(in: mutable, range: NSRange(location: 0, length: mutable.length), withTemplate: "\n")
+                tagRegex.replaceMatches(in: mutable, range: NSRange(location: 0, length: mutable.length), withTemplate: "")
+                let text = (mutable as String)
+                    .replacingOccurrences(of: "&nbsp;", with: " ")
+                    .replacingOccurrences(of: "&amp;", with: "&")
+                    .replacingOccurrences(of: "&lt;", with: "<")
+                    .replacingOccurrences(of: "&gt;", with: ">")
+                    .replacingOccurrences(of: "&quot;", with: "\"")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                result = text.isEmpty ? nil : text
+            }
+            if storage.count >= 32 { storage.removeAll(keepingCapacity: true) }
+            storage[html] = result
+            return result
+        }
     }
 }

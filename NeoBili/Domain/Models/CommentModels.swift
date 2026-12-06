@@ -89,6 +89,7 @@ public struct CommentMember: Decodable, Hashable, Sendable {
 
 private extension KeyedDecodingContainer {
     func positiveInteger(forKey key: Key) -> Int? {
+        guard contains(key), (try? decodeNil(forKey: key)) != true else { return nil }
         let value = (try? decode(Int.self, forKey: key)) ?? (try? decode(String.self, forKey: key)).flatMap(Int.init)
         return value.flatMap { $0 > 0 ? $0 : nil }
     }
@@ -100,8 +101,8 @@ public struct CommentUPAction: Decodable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey { case like, reply }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        like = (try? c.decode(Bool.self, forKey: .like)) == true
-        reply = (try? c.decode(Bool.self, forKey: .reply)) == true
+        like = (try? c.decodeIfPresent(Bool.self, forKey: .like)) == true
+        reply = (try? c.decodeIfPresent(Bool.self, forKey: .reply)) == true
     }
 }
 
@@ -263,8 +264,8 @@ public struct Comment: Decodable, Identifiable, Hashable, Sendable {
         content = try c.decode(CommentContent.self, forKey: .content)
         action = try c.decodeIfPresent(Int.self, forKey: .action)
         replies = try c.decodeIfPresent([Comment].self, forKey: .replies)
-        replyControl = try? c.decode(CommentReplyControl.self, forKey: .replyControl)
-        upAction = try? c.decode(CommentUPAction.self, forKey: .upAction)
+        replyControl = c.contains(.replyControl) ? (try? c.decodeIfPresent(CommentReplyControl.self, forKey: .replyControl)) : nil
+        upAction = c.contains(.upAction) ? (try? c.decodeIfPresent(CommentUPAction.self, forKey: .upAction)) : nil
         rootID = c.positiveInteger(forKey: .rootID)
     }
 
@@ -278,12 +279,25 @@ public struct Comment: Decodable, Identifiable, Hashable, Sendable {
     /// 仅展示服务端提供的属地；不推测精确 IP 或当前位置。
     /// 服务端写作「IP属地：上海」，界面只需要地名，去掉固定前缀后返回「上海」。
     public var location: String? {
-        guard var value = replyControl?.location?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !value.isEmpty else { return nil }
-        if let prefix = value.range(of: #"^IP\s*属地\s*[：:]\s*"#, options: .regularExpression) {
-            value.removeSubrange(prefix)
+        guard let raw = replyControl?.location else { return nil }
+        var slice = raw[...]
+        while let first = slice.first, first.isWhitespace || first.isNewline { slice = slice.dropFirst() }
+        while let last = slice.last, last.isWhitespace || last.isNewline { slice = slice.dropLast() }
+        guard !slice.isEmpty else { return nil }
+        if slice.hasPrefix("IP") {
+            var rest = slice.dropFirst(2)
+            while let first = rest.first, first.isWhitespace || first.isNewline { rest = rest.dropFirst() }
+            if rest.hasPrefix("属地") {
+                rest = rest.dropFirst(2)
+                while let first = rest.first, first.isWhitespace || first.isNewline { rest = rest.dropFirst() }
+                if let sep = rest.first, sep == "：" || sep == ":" {
+                    rest = rest.dropFirst()
+                    while let first = rest.first, first.isWhitespace || first.isNewline { rest = rest.dropFirst() }
+                    slice = rest
+                }
+            }
         }
-        return value.isEmpty ? nil : value
+        return slice.isEmpty ? nil : String(slice)
     }
 
     public var id: Int { rpid }

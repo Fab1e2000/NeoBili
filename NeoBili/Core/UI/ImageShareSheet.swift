@@ -4,18 +4,29 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// 预览在按钮出现后后台准备；点击时只提交文件地址和已就绪的小图。
+/// 点击分享时才后台生成 256px 小图，避免每次左右翻页都额外解码一次。
 struct ImageShareButton: View {
     let file: URL
     var onPresentationChanged: (Bool) -> Void = { _ in }
-    @State private var preview: UIImage?
-    @State private var previewFile: URL?
     @State private var request: ImageShareRequest?
+    @State private var preparingTask: Task<Void, Never>?
 
     var body: some View {
         Button {
-            request = ImageShareRequest(file: file, preview: previewFile == file ? preview : nil)
-            onPresentationChanged(true)
+            preparingTask?.cancel()
+            let targetFile = file
+            preparingTask = Task {
+                let preview: UIImage?
+                if let frames = try? await ViewerImageFrames(file: targetFile),
+                   let image = try? await frames.thumbnail() {
+                    preview = UIImage(cgImage: image)
+                } else {
+                    preview = nil
+                }
+                guard !Task.isCancelled else { return }
+                request = ImageShareRequest(file: targetFile, preview: preview)
+                onPresentationChanged(true)
+            }
         } label: {
             Label("分享图片", systemImage: "square.and.arrow.up")
         }
@@ -23,17 +34,8 @@ struct ImageShareButton: View {
         .sheet(item: $request, onDismiss: { onPresentationChanged(false) }) { request in
             ImageShareSheet(source: ImageShareSource(file: request.file, preview: request.preview))
         }
-        .task(id: file) {
-            preview = nil
-            previewFile = nil
-            do {
-                let frames = try await ViewerImageFrames(file: file)
-                let image = try await frames.thumbnail()
-                try Task.checkCancellation()
-                preview = UIImage(cgImage: image)
-                previewFile = file
-            } catch { /* 分享仍可立即打开，实际文件不依赖预览解码。 */ }
-        }
+        .onChange(of: file) { preparingTask?.cancel() }
+        .onDisappear { preparingTask?.cancel() }
     }
 }
 

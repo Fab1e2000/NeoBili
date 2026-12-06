@@ -6,17 +6,25 @@ import SwiftUI
 struct CoverThumbnail: View {
     let url: URL?
     var aspectRatio: CGFloat = 16.0 / 9.0
+    var targetSize: CGSize? = nil
 
     var body: some View {
-        GeometryReader { proxy in
-            // 封面框的尺寸就是解码目标：不必等图片自己测量，也不会因为占位图和
-            // 真图的比例不同而按两个尺寸各解码一次。
-            BiliImage(url: url, targetSize: proxy.size)
+        if let targetSize {
+            BiliImage(url: url, targetSize: targetSize)
                 .aspectRatio(contentMode: .fill)
-                .frame(width: proxy.size.width, height: proxy.size.height)
+                .frame(width: targetSize.width, height: targetSize.height)
                 .clipped()
+        } else {
+            GeometryReader { proxy in
+                // 封面框的尺寸就是解码目标：不必等图片自己测量，也不会因为占位图和
+                // 真图的比例不同而按两个尺寸各解码一次。
+                BiliImage(url: url, targetSize: proxy.size)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+            }
+            .aspectRatio(aspectRatio, contentMode: .fit)
         }
-        .aspectRatio(aspectRatio, contentMode: .fit)
     }
 }
 
@@ -33,6 +41,7 @@ struct VideoCoverThumbnail: View {
     /// 下面两个角单独控制。首页卡片的封面下缘紧贴文字区，圆角会在那里
     /// 割出一道缺口，所以传 0；不传就和上面两个角一样。
     var bottomCornerRadius: CGFloat?
+    var targetSize: CGSize? = nil
 
     init(
         url: URL?,
@@ -40,7 +49,8 @@ struct VideoCoverThumbnail: View {
         playText: String,
         aspectRatio: CGFloat = 16.0 / 9.0,
         cornerRadius: CGFloat = 6,
-        bottomCornerRadius: CGFloat? = nil
+        bottomCornerRadius: CGFloat? = nil,
+        targetSize: CGSize? = nil
     ) {
         self.url = url
         self.duration = duration
@@ -48,6 +58,7 @@ struct VideoCoverThumbnail: View {
         self.aspectRatio = aspectRatio
         self.cornerRadius = cornerRadius
         self.bottomCornerRadius = bottomCornerRadius
+        self.targetSize = targetSize
     }
 
     init(
@@ -56,7 +67,8 @@ struct VideoCoverThumbnail: View {
         playCount: Int,
         aspectRatio: CGFloat = 16.0 / 9.0,
         cornerRadius: CGFloat = 6,
-        bottomCornerRadius: CGFloat? = nil
+        bottomCornerRadius: CGFloat? = nil,
+        targetSize: CGSize? = nil
     ) {
         self.init(
             url: url,
@@ -64,7 +76,8 @@ struct VideoCoverThumbnail: View {
             playText: playCount.biliCountText,
             aspectRatio: aspectRatio,
             cornerRadius: cornerRadius,
-            bottomCornerRadius: bottomCornerRadius
+            bottomCornerRadius: bottomCornerRadius,
+            targetSize: targetSize
         )
     }
 
@@ -92,7 +105,7 @@ struct VideoCoverThumbnail: View {
         // 裁剪里套着多层内容、以及文字阴影，都会让系统每帧额外做离屏渲染，
         // 一屏十几张卡叠起来会把渲染时间顶到 120Hz 的上限。
         // 文字的可读性改由加深的渐变保证。
-        CoverThumbnail(url: url, aspectRatio: aspectRatio)
+        CoverThumbnail(url: url, aspectRatio: aspectRatio, targetSize: targetSize)
             .clipShape(shape)
             .overlay(alignment: .bottom) {
                 scrimShape

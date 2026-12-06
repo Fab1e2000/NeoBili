@@ -16,6 +16,7 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
     private var loadID = UUID()
 
     private(set) var items: [Item] = []
+    @ObservationIgnored private var knownIDs: Set<Item.ID> = []
     private(set) var hasLoaded = false
     private(set) var hasMore: Bool
     private(set) var isLoading = false
@@ -41,6 +42,7 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
         stagedPage = nil
         cursor = firstCursor
         items = []
+        knownIDs.removeAll()
         selectedIDs = []
         isSelecting = false
         contentRevision += 1
@@ -76,8 +78,9 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
         guard let page = stagedPage else { return false }
         discardStagedPage()
         items = LibraryPageRules.unique(page.items)
+        knownIDs = Set(items.map(\.id))
         entranceGeneration += 1
-        selectedIDs.formIntersection(Set(items.map(\.id)))
+        if !selectedIDs.isEmpty { selectedIDs.formIntersection(knownIDs) }
         if exitsEmptySelection, selectedIDs.isEmpty { isSelecting = false }
         applyPageMetadata(page)
         return true
@@ -90,8 +93,10 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
         guard !removals.hasPending, stagedPage == nil, hasMore, !isLoading, !isLoadingMore else { return }
         errorMessage = nil
         await loadPage(from: cursor, loadingMore: !items.isEmpty, isCurrent: isCurrent, fetch: fetch) { page in
-            items.append(contentsOf: LibraryPageRules.unique(page.items, excluding: Set(items.map(\.id))))
-            if prunesSelection { selectedIDs.formIntersection(Set(items.map(\.id))) }
+            let additions = LibraryPageRules.unique(page.items, excluding: knownIDs)
+            items.append(contentsOf: additions)
+            knownIDs.formUnion(additions.map(\.id))
+            if prunesSelection, !selectedIDs.isEmpty { selectedIDs.formIntersection(knownIDs) }
             applyPageMetadata(page)
         } onFailure: { errorMessage = $0 }
     }
@@ -138,16 +143,18 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
         write: @MainActor (Item) async throws -> Void
     ) async -> String? {
         let removals = removals
-        guard !isRemovingBatch, items.contains(where: { $0.id == item.id }), removals.begin(item.id) else { return nil }
+        guard !isRemovingBatch, knownIDs.contains(item.id), removals.begin(item.id) else { return nil }
         discardStagedPage()
         removals.hide(item.id)
         let index = removals.remove(item.id, from: &items)
+        knownIDs.remove(item.id)
         contentRevision += 1
         let result = await LibraryBatchRemoval.perform(ids: [item.id],
             isCurrent: { self.removals === removals && isCurrent() }, confirm: confirm, remove: { _ in try await write(item) })
         guard self.removals === removals, isCurrent() else { return nil }
         if result.succeeded.isEmpty, let index {
             removals.restore(item, at: index, in: &items)
+            knownIDs.insert(item.id)
             contentRevision += 1
         } else {
             finishRemoval(of: result.succeeded)
@@ -169,11 +176,9 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
         discardStagedPage()
         isRemovingBatch = true
         let targetIDs = targets.map(\.id)
-        for id in targetIDs {
-            _ = removals.begin(id)
-            removals.hide(id)
-        }
+        removals.beginAndHide(targetIDs)
         items.removeAll { removals.hiddenIDs.contains($0.id) }
+        knownIDs.subtract(targetIDs)
         contentRevision += 1
         let byID = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, $0) })
         let result = await LibraryBatchRemoval.perform(ids: targetIDs,
@@ -183,8 +188,9 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
             })
         guard self.removals === removals, isCurrent() else { return nil }
         items = snapshot.filter { !result.succeeded.contains($0.id) }
+        knownIDs = Set(items.map(\.id))
         finishRemoval(of: result.succeeded)
-        for id in targetIDs { removals.finish(id) }
+        removals.finish(targetIDs)
         isRemovingBatch = false
         return result.error
     }

@@ -62,10 +62,14 @@ struct HomeFeedCollection: UIViewRepresentable {
         coordinator.onRefresh = onRefresh
         coordinator.onOpenLastSeen = onOpenLastSeen
         let opacity = CGFloat(contentOpacity)
-        if coordinator.contentOpacity != opacity {
+        let opacityChanged = coordinator.contentOpacity != opacity
+        if opacityChanged {
             coordinator.contentOpacity = opacity
             context.animate { coordinator.applyContentOpacityToVisibleCells() }
         }
+        let exposureStateChanged = coordinator.exposureEnabled != exposureEnabled
+            || coordinator.inlinePlaybackEnabled != inlinePlaybackEnabled
+            || opacityChanged
         coordinator.exposureEnabled = exposureEnabled
         coordinator.inlinePlaybackEnabled = inlinePlaybackEnabled
         coordinator.removalAnimationDuration = removalAnimationDuration
@@ -80,8 +84,10 @@ struct HomeFeedCollection: UIViewRepresentable {
         if view.isUserInteractionEnabled != isInteractionEnabled { view.isUserInteractionEnabled = isInteractionEnabled }
         controller.collectionView = view
         coordinator.update(environment: context.environment, hidesPortraitVideos: hidesPortraitVideos)
-        coordinator.apply(rows)
-        coordinator.scheduleExposureUpdate()
+        let rowsChanged = coordinator.apply(rows)
+        if rowsChanged || exposureStateChanged {
+            coordinator.scheduleExposureUpdate()
+        }
     }
 
     private func applyInsets(to view: UICollectionView) {
@@ -290,14 +296,15 @@ struct HomeFeedCollection: UIViewRepresentable {
             }
         }
 
-        func apply(_ rows: [HomeFeedRow]) {
-            guard let dataSource else { return }
-            guard appliedRows != rows || needsReconfigureAll else { return }
+        @discardableResult
+        func apply(_ rows: [HomeFeedRow]) -> Bool {
+            guard let dataSource else { return false }
+            guard appliedRows != rows || needsReconfigureAll else { return false }
             defer { appliedRows = rows }
             if !needsReconfigureAll, inputIsPacked, let previous = appliedRows,
                let additions = appendedItems(from: previous, to: rows) {
                 appendPage(additions, to: dataSource)
-                return
+                return true
             }
             var byID: [String: HomeFeedItem] = [:]
             var packing = HomeFeedRow.Packing()
@@ -345,7 +352,7 @@ struct HomeFeedCollection: UIViewRepresentable {
             let isRemovalOnly = RemovalFill.isRemovalOnly(previous, current) && marker == hasMarker
                 && changed.isEmpty && !needsReconfigureAll
             // 没有变化时直接返回：刷新淡出、滚动开关这些状态也会触发这里。
-            guard structureChanged || !changed.isEmpty || needsReconfigureAll else { return }
+            guard structureChanged || !changed.isEmpty || needsReconfigureAll else { return false }
             // Index paths can point at different cards after refresh/removal.
             // Their old prefetch handles must not survive the snapshot change.
             cancelImagePrefetches()
@@ -384,6 +391,7 @@ struct HomeFeedCollection: UIViewRepresentable {
                 dataSource.apply(snapshot, animatingDifferences: false)
                 if layoutKindsChanged { collectionView?.collectionViewLayout.invalidateLayout() }
             }
+            return true
         }
 
         /// The last incomplete pair may change when its partner arrives. Compare

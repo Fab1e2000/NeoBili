@@ -22,7 +22,7 @@ struct VideoPage: View {
     @State private var orientationOwner = UUID()
     @State private var requestsFullscreenOrientation = false
     @State private var controlsSafeArea = EdgeInsets()
-    @State private var playerControlsVisible = false
+    @State private var controlsVisibility = VideoControlsVisibilityBox()
     @State private var commentTimeJump = EnvironmentAction<Double> { _ in }
     @State private var commentAuthor = EnvironmentAction<CommentMember> { _ in }
 
@@ -285,11 +285,11 @@ struct VideoPage: View {
             withAnimation(.easeOut(duration: 0.15)) { transitioningFullscreen = false }
         }
         .onChange(of: store.descriptionScroll.id) {
-            playerControlsVisible = false
+            controlsVisibility.isVisible = false
             spacePath = NavigationPath()
         }
         .onChange(of: store.activeCid) { old, _ in
-            if old != nil, !store.holdsReplacementLayout { collapseMotion.distance = 0; playerControlsVisible = false }
+            if old != nil, !store.holdsReplacementLayout { collapseMotion.distance = 0; controlsVisibility.isVisible = false }
         }
         .onChange(of: collapsePhase) { _, phase in
             guard !store.holdsReplacementLayout else { return }
@@ -361,7 +361,10 @@ struct VideoPage: View {
         if let player = store.player {
             InlineVideoPlayer(
                 viewModel: player,
-                controlsVisible: $playerControlsVisible,
+                controlsVisible: Binding(
+                    get: { controlsVisibility.isVisible },
+                    set: { controlsVisibility.isVisible = $0 }
+                ),
                 coverURL: store.offline?.coverURL ?? store.route?.secureCoverURL ?? viewModel?.detail?.secureCoverURL,
                 posterUpgradeURL: onlinePosterUpgradeURL,
                 isReplacement: store.isReplacingVideo,
@@ -402,32 +405,28 @@ struct VideoPage: View {
                     }
                 }
                 if viewModel?.errorMessage == nil {
-                    Color.clear.contentShape(Rectangle())
-                        .onTapGesture { playerControlsVisible.toggle() }
-                    if !playerControlsVisible && !store.isWaitingForPlayback {
-                        ProgressView().tint(.white).allowsHitTesting(false)
-                    }
+                    VideoPlaceholderControlsTapLayer(
+                        visibility: controlsVisibility,
+                        isWaitingForPlayback: store.isWaitingForPlayback
+                    )
                 }
             }
             .overlay {
-                if playerControlsVisible || store.isWaitingForPlayback || viewModel?.errorMessage != nil {
-                    PlayerGlassChrome(
-                        title: viewModel?.detail?.title ?? store.route?.title ?? "",
-                        subtitle: viewModel?.detail?.owner.name ?? store.route?.artist ?? "",
-                        videoQualityControl: PlayerQualityControl(title: String(localized: "分辨率"), accessibilityLabel: String(localized: "分辨率"), options: [],
-                                                                 selectedID: 0, isEnabled: false, onSelect: { _ in }),
-                        canControlPlayback: store.isWaitingForPlayback && viewModel?.errorMessage == nil,
-                        isWaiting: !store.isWaitingForPlayback && viewModel?.errorMessage == nil,
-                        isFullScreen: isFullScreen, isCompact: collapseMotion.isCompact,
-                        hasError: viewModel?.errorMessage != nil,
-                        safeAreaInsets: isFullScreen ? controlsSafeArea : EdgeInsets(),
-                        onBack: { if isFullScreen { toggleFullScreen() } else { store.goBack() } },
-                        onTogglePlayback: store.requestPlayback,
-                        onToggleFullScreen: toggleFullScreen, onToggleCompact: compactVideoAction
-                    ) {
-                        if let bvid = store.route?.bvid { WatchLaterMenuButton(bvid: bvid) }
-                    }
-                }
+                VideoPlaceholderChromeOverlay(
+                    visibility: controlsVisibility,
+                    isWaitingForPlayback: store.isWaitingForPlayback,
+                    hasError: viewModel?.errorMessage != nil,
+                    title: viewModel?.detail?.title ?? store.route?.title ?? "",
+                    subtitle: viewModel?.detail?.owner.name ?? store.route?.artist ?? "",
+                    isFullScreen: isFullScreen,
+                    isCompact: collapseMotion.isCompact,
+                    safeAreaInsets: isFullScreen ? controlsSafeArea : EdgeInsets(),
+                    bvid: store.route?.bvid,
+                    onBack: { if isFullScreen { toggleFullScreen() } else { store.goBack() } },
+                    onTogglePlayback: store.requestPlayback,
+                    onToggleFullScreen: toggleFullScreen,
+                    onToggleCompact: compactVideoAction
+                )
             }
         }
     }
@@ -966,6 +965,65 @@ struct VideoSectionPager<Description: View, Comments: View>: View {
         }))
         .scrollTargetBehavior(.paging)
         .scrollIndicators(.hidden, axes: .horizontal)
+    }
+}
+
+/// Isolate control overlay visibility from VideoPage.body so tapping to show/hide
+/// player controls never rebuilds the description or comment collection views.
+@MainActor @Observable
+private final class VideoControlsVisibilityBox {
+    var isVisible = false
+}
+
+private struct VideoPlaceholderControlsTapLayer: View {
+    let visibility: VideoControlsVisibilityBox
+    let isWaitingForPlayback: Bool
+
+    var body: some View {
+        Color.clear.contentShape(Rectangle())
+            .onTapGesture { visibility.isVisible.toggle() }
+        if !visibility.isVisible && !isWaitingForPlayback {
+            ProgressView().tint(.white).allowsHitTesting(false)
+        }
+    }
+}
+
+private struct VideoPlaceholderChromeOverlay: View {
+    let visibility: VideoControlsVisibilityBox
+    let isWaitingForPlayback: Bool
+    let hasError: Bool
+    let title: String
+    let subtitle: String
+    let isFullScreen: Bool
+    let isCompact: Bool
+    let safeAreaInsets: EdgeInsets
+    let bvid: String?
+    let onBack: () -> Void
+    let onTogglePlayback: () -> Void
+    let onToggleFullScreen: () -> Void
+    let onToggleCompact: (() -> Void)?
+
+    var body: some View {
+        if visibility.isVisible || isWaitingForPlayback || hasError {
+            PlayerGlassChrome(
+                title: title,
+                subtitle: subtitle,
+                videoQualityControl: PlayerQualityControl(title: String(localized: "分辨率"),
+                                                          accessibilityLabel: String(localized: "分辨率"),
+                                                          options: [], selectedID: 0, isEnabled: false,
+                                                          onSelect: { _ in }),
+                canControlPlayback: isWaitingForPlayback && !hasError,
+                isWaiting: !isWaitingForPlayback && !hasError,
+                isFullScreen: isFullScreen, isCompact: isCompact,
+                hasError: hasError,
+                safeAreaInsets: safeAreaInsets,
+                onBack: onBack,
+                onTogglePlayback: onTogglePlayback,
+                onToggleFullScreen: onToggleFullScreen, onToggleCompact: onToggleCompact
+            ) {
+                if let bvid { WatchLaterMenuButton(bvid: bvid) }
+            }
+        }
     }
 }
 

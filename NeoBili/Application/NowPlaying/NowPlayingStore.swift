@@ -8,6 +8,14 @@ final class CommentScrollBox {
     var offset: CGFloat = 0
 }
 
+/// Per-ID transition source slot: opening/dismissing a video invalidates at most
+/// 2 cards (old active & new active) instead of every mounted card across all tabs.
+@MainActor @Observable
+private final class TransitionSourceSlot {
+    var source: MediaPresentationState.Source
+    init(_ source: MediaPresentationState.Source) { self.source = source }
+}
+
 /// 视频、直播及详情页面的持久状态。
 /// 开启缩略播放器时，退出详情后继续播放；关闭时在退出转场完成后释放。
 @MainActor
@@ -80,7 +88,26 @@ final class NowPlayingStore {
         requestPageExpansion(from: sourceID)
     }
 
-    private var presentationState = MediaPresentationState()
+    /// Per-ID transition source slots: opening/dismissing a video invalidates at most
+    /// 2 cards (old active & new active) instead of every mounted card across all tabs.
+    @ObservationIgnored private var transitionSourceSlots: [String: TransitionSourceSlot] = [:]
+    @ObservationIgnored private var observedActiveSourceID = ""
+
+    private var presentationState = MediaPresentationState() {
+        didSet {
+            let nextID = presentationState.activeSourceID
+            if nextID != observedActiveSourceID {
+                let previousID = observedActiveSourceID
+                observedActiveSourceID = nextID
+                if !previousID.isEmpty, let oldSlot = transitionSourceSlots[previousID] {
+                    oldSlot.source = .content(previousID)
+                }
+                if !nextID.isEmpty, let newSlot = transitionSourceSlots[nextID] {
+                    newSlot.source = .player
+                }
+            }
+        }
+    }
     var videoPresentation: MediaPresentationState.Destination? { presentationState.destination }
 
     /// The native cover's item is the single source of presentation state.
@@ -117,7 +144,15 @@ final class NowPlayingStore {
     var transitionSourceID: String { presentationState.entrySourceID }
 
     func matchedTransitionSource(for id: String) -> MediaPresentationState.Source {
-        presentationState.source(for: id)
+        if let slot = transitionSourceSlots[id] { return slot.source }
+        let initial: MediaPresentationState.Source = id == observedActiveSourceID ? .player : .content(id)
+        let slot = TransitionSourceSlot(initial)
+        if transitionSourceSlots.count >= 512 {
+            // Keep active slot and prune stale offscreen slots.
+            transitionSourceSlots = transitionSourceSlots.filter { $0.key == observedActiveSourceID }
+        }
+        transitionSourceSlots[id] = slot
+        return slot.source
     }
 
     /// Mount the accessory before presenting so UIKit can resolve its zoom geometry.
@@ -438,12 +473,12 @@ final class NowPlayingStore {
         player = nil
         isMiniPlayerPresented = false
 
-        let cached = replacesVideo ? preparationCache.cachedDetail(for: newRoute.bvid) : nil
+        let cached = preparationCache.cachedDetail(for: newRoute.bvid)
         var newRoute = newRoute
         if newRoute.dimension?.isValid != true {
             newRoute.dimension = dependencies.cachedDimension(newRoute.bvid, newRoute.cid)
-                ?? (replacesVideo ? newRoute.dimension(for: newRoute.cid, detail: cached)
-                                  : preparationCache.cachedDimension(for: newRoute))
+                ?? newRoute.dimension(for: newRoute.cid, detail: cached)
+                ?? preparationCache.cachedDimension(for: newRoute)
         }
         route = newRoute
         visitedBvids.insert(newRoute.bvid)

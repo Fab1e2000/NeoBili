@@ -105,7 +105,7 @@ struct HistoryView: View {
         .task { await model.loadIfNeeded(services: services) }
         .listEntrance(ids: visibleItems.map { "history:\($0.id)" }, generation: model.entranceGeneration, source: .history)
         .onDisappear { refresh.reset(discard: model.discardStagedPage) }
-        .resolvePortraitVideos(model.items, batchID: model.entranceGeneration) {
+        .resolvePortraitVideos(model.items, batchID: model.entranceGeneration, providesEntrance: false) {
             guard model.hasMore, model.errorMessage == nil else { return model.items }
             await model.loadNextPage(services: services, refreshing: refresh.isRefreshing)
             return model.items

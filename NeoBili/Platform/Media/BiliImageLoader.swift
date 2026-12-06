@@ -78,18 +78,53 @@ actor BiliImageCache {
     }
 }
 
-/// 限制同时进行的图片预取数量；达到上限时跳过本次预取。
+/// 限制同时进行的图片预取数量；超出上限时排队等待，并在取消时立刻离队，不再直接丢弃预取请求。
 actor BiliImagePrefetchGate {
-    private static let limit = 6
+    private static let limit = 8
+    private static let maxQueued = 24
     private var active = 0
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
 
-    func tryEnter() -> Bool {
-        guard !Task.isCancelled, active < Self.limit else { return false }
-        active += 1
-        return true
+    func tryEnter() async -> Bool {
+        guard !Task.isCancelled else { return false }
+        if active < Self.limit {
+            active += 1
+            return true
+        }
+        guard waiters.count < Self.maxQueued else { return false }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: false)
+                    return
+                }
+                if active < Self.limit {
+                    active += 1
+                    continuation.resume(returning: true)
+                    return
+                }
+                waiters.append((id, continuation))
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id) }
+        }
     }
 
-    func leave() { active -= 1 }
+    private func cancelWaiter(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = waiters.remove(at: index)
+        waiter.continuation.resume(returning: false)
+    }
+
+    func leave() {
+        while !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.continuation.resume(returning: true)
+            return
+        }
+        active = max(0, active - 1)
+    }
 }
 
 /// One image dependency graph owns decoding, prefetch admission and bitmap storage.
@@ -124,6 +159,25 @@ enum BiliImageMemoryCache {
 }
 
 enum BiliImageLoader {
+    /// Request appropriately sized WebP assets from Bilibili's public image CDN
+    /// when a caller provides target pixel bounds, avoiding multi-MB raw downloads.
+    static func cdnResizedURL(for url: URL, pixelSize: ImagePixelSize) -> URL? {
+        guard !url.isFileURL, ViewerImage.canResize(url),
+              !url.path.contains("@"),
+              url.pathExtension.lowercased() != "gif",
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let maxSide = max(pixelSize.width, pixelSize.height)
+        // Use 1.35x headroom for aspect-fill cards while clamping tiny avatars to 160px and large covers to 1440px.
+        let side: Int
+        if maxSide <= 160 {
+            side = 160
+        } else {
+            side = min(1440, Int(ceil(Double(maxSide) * 1.35 / 64.0)) * 64)
+        }
+        components.percentEncodedPath += "@\(side)w_\(side)h_1e_85q.webp"
+        return components.url
+    }
+
     /// The collection owns this handle and cancels it when UIKit drops prefetch.
     @discardableResult
     static func prefetch(_ url: URL?, pointSize: CGSize, scale: CGFloat, pipeline: BiliImagePipeline = .live) -> Task<Void, Never>? {
@@ -131,8 +185,8 @@ enum BiliImageLoader {
               BiliImageMemoryCache.image(for: url, pixelSize: pixelSize, pipeline: pipeline) == nil else { return nil }
         return Task(priority: .utility) {
             guard await pipeline.prefetchGate.tryEnter() else { return }
+            defer { Task { await pipeline.prefetchGate.leave() } }
             _ = try? await load(url, pixelSize: pixelSize, pipeline: pipeline, prefetch: true)
-            await pipeline.prefetchGate.leave()
         }
     }
 
@@ -141,9 +195,41 @@ enum BiliImageLoader {
                      pipeline: BiliImagePipeline = .live, prefetch: Bool = false,
                      download: (@Sendable (URL) async throws -> Data)? = nil) async throws -> UIImage {
         try await pipeline.cache.image(for: url, pixelSize: pixelSize, prefetch: prefetch) { priority in
+            if url.isFileURL {
+                try await pipeline.decodeGate.enter(priority: priority)
+                do {
+                    try Task.checkCancellation()
+                    let decoding = Task.detached(priority: priority.isVisible ? .userInitiated : .utility) {
+                        try Task.checkCancellation()
+                        guard let decoded = ImageDownsampling.decode(fileURL: url, fitting: pixelSize) else {
+                            throw BiliAPIError.invalidURL
+                        }
+                        return UIImage(cgImage: decoded)
+                    }
+                    let image = try await withTaskCancellationHandler {
+                        try await decoding.value
+                    } onCancel: { decoding.cancel() }
+                    try Task.checkCancellation()
+                    await pipeline.decodeGate.leave()
+                    return image
+                } catch {
+                    await pipeline.decodeGate.leave()
+                    throw error
+                }
+            }
+
+            let fetch = download ?? pipeline.download
             let data: Data
-            if url.isFileURL { data = try Data(contentsOf: url) }
-            else { data = try await (download ?? pipeline.download)(url) }
+            if download == nil, let pixelSize, let resized = cdnResizedURL(for: url, pixelSize: pixelSize) {
+                do {
+                    data = try await fetch(resized)
+                } catch {
+                    guard !Task.isCancelled else { throw error }
+                    data = try await fetch(url)
+                }
+            } else {
+                data = try await fetch(url)
+            }
             try await pipeline.decodeGate.enter(priority: priority)
             do {
                 try Task.checkCancellation()

@@ -48,8 +48,11 @@ enum AppSigner {
     private static let unreserved = CharacterSet(
         charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()"
     )
+    private static let nativeUnreserved = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~"
+    )
 
     private static func percentEncoded(_ value: String, native: Bool = false) -> String {
-        value.addingPercentEncoding(withAllowedCharacters: native ? CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~") : unreserved) ?? value
+        value.addingPercentEncoding(withAllowedCharacters: native ? nativeUnreserved : unreserved) ?? value
     }
 }

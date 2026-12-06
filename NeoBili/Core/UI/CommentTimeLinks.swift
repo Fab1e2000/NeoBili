@@ -22,7 +22,20 @@ enum CommentTimeLinks {
         let candidates = pattern.matches(in: text, range: full)
         guard !candidates.isEmpty else { return [] }
         let links = linkDetector.matches(in: text, range: full).map(\.range)
-        return candidates.compactMap { match in
+        return filterCandidates(candidates, in: text, excludingLinkRanges: links)
+    }
+
+    static func matches(in text: String, excludingLinkRanges links: [NSRange]) -> [Match] {
+        guard text.contains(":") || text.contains("：") else { return [] }
+        let full = NSRange(text.startIndex..., in: text)
+        let candidates = pattern.matches(in: text, range: full)
+        guard !candidates.isEmpty else { return [] }
+        return filterCandidates(candidates, in: text, excludingLinkRanges: links)
+    }
+
+    private static func filterCandidates(_ candidates: [NSTextCheckingResult], in text: String,
+                                         excludingLinkRanges links: [NSRange]) -> [Match] {
+        candidates.compactMap { match in
             guard !links.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
                   let range = Range(match.range, in: text) else { return nil }
             let parts = text[range].split(whereSeparator: { $0 == ":" || $0 == "：" }).compactMap { Int($0) }

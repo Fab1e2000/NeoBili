@@ -33,6 +33,7 @@ public actor AppBehaviorReporter {
     private let automaticScheduling: Bool
     private var pending: [AppBehaviorEvent] = []
     private var savedIDs: [UUID] = []
+    private var loadedFromDisk = false
     private var scheduled: Task<Void, Never>?
     private var scheduleID: UUID?
     private var sending = false
@@ -46,6 +47,11 @@ public actor AppBehaviorReporter {
         self.identity = identity; self.client = client; self.directory = directory
         self.automaticScheduling = automaticScheduling; self.now = now; self.sender = sender
         self.snapshotProvider = snapshotProvider
+    }
+
+    private func ensureLoaded() {
+        guard !loadedFromDisk else { return }
+        loadedFromDisk = true
         if let url = directory?.appendingPathComponent("pending.json"),
            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int,
            size <= 1024 * 1024, let data = try? Data(contentsOf: url),
@@ -56,6 +62,7 @@ public actor AppBehaviorReporter {
 
     func record(name: String, category: Int, fields: [String: String], player: Data? = nil,
                 session: UUID, timestamp: Int) async {
+        ensureLoaded()
         guard name.utf8.count <= 256, (player?.count ?? 0) <= 16_384, fields.count <= 40,
               fields.allSatisfy({ $0.key.utf8.count <= 100 && $0.value.utf8.count <= 4096 }),
               fields.reduce(0, { $0 + $1.key.utf8.count + $1.value.utf8.count }) <= 16_384,
@@ -72,7 +79,7 @@ public actor AppBehaviorReporter {
     private func schedule() {
         guard automaticScheduling, scheduled == nil, !pending.isEmpty, !background else { return }
         let id = UUID(); scheduleID = id
-        let delay = now() >= retryAfter && pending.contains(where: \.realtime) ? 0.25 : 3.0
+        let delay = now() >= retryAfter && pending.contains(where: \.realtime) ? 0.75 : 3.0
         scheduled = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
@@ -100,6 +107,7 @@ public actor AppBehaviorReporter {
     }
 
     func checkpoint() async {
+        ensureLoaded()
         let session = identity.loginSessionID
         guard let context = try? await snapshot(session), identity.loginSessionID == session else { return }
         trim(context: context, session: session)
@@ -107,6 +115,7 @@ public actor AppBehaviorReporter {
     }
 
     func flush() async {
+        ensureLoaded()
         guard !sending else { return }
         sending = true
         defer { sending = false }
@@ -114,8 +123,10 @@ public actor AppBehaviorReporter {
             let session = identity.loginSessionID
             guard let context = try? await snapshot(session), identity.loginSessionID == session else { return }
             trim(context: context, session: session)
-            guard persist() else { retryAfter = now() + 60; return }
-            guard !background, now() >= retryAfter, let first = pending.first else { return }
+            guard !background, now() >= retryAfter, let first = pending.first else {
+                if !persist() { retryAfter = now() + 60 }
+                return
+            }
             let batch = Array(pending.prefix(20).prefix { $0.realtime == first.realtime })
             let ids = Set(batch.map(\.id))
             // Remove durably before sending: crash/timeout after server acceptance cannot replay it.

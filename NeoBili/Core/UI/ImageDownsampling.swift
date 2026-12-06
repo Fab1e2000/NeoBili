@@ -22,7 +22,17 @@ enum ImageDownsampling {
         guard let source = CGImageSourceCreateWithData(data as CFData, [
             kCGImageSourceShouldCache: false
         ] as CFDictionary) else { return nil }
+        return decode(source: source, fitting: target)
+    }
 
+    static func decode(fileURL: URL, fitting target: ImagePixelSize?) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, [
+            kCGImageSourceShouldCache: false
+        ] as CFDictionary) else { return nil }
+        return decode(source: source, fitting: target)
+    }
+
+    private static func decode(source: CGImageSource, fitting target: ImagePixelSize?) -> CGImage? {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
         let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
@@ -36,7 +46,11 @@ enum ImageDownsampling {
         let ratio = target.map {
             min(1, max(Double($0.width) / displayWidth, Double($0.height) / displayHeight))
         } ?? 1
-        let maximumPixelSize = max(1, Int(ceil(max(width, height) * ratio)))
+        var maximumPixelSize = max(1, Int(ceil(max(width, height) * ratio)))
+        // Prevent extreme aspect-ratio strips (e.g. 1080x10800) from decoding multi-megabyte bitmaps for tiny thumbnails.
+        if let target {
+            maximumPixelSize = min(maximumPixelSize, max(target.width, target.height) * 4)
+        }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

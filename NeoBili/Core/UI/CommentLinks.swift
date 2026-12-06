@@ -7,12 +7,32 @@ enum CommentLinks {
     private static let detector = try! NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     private static let videoID = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9])(?:BV[1-9A-HJ-NP-Za-km-z]{10}|av[0-9]+)(?![A-Za-z0-9])"#)
 
+    private struct CacheInputs: Hashable {
+        let text: String
+        let includesTimes: Bool
+        let metadata: [String: CommentJumpLink]
+    }
+
+    private final class CacheKey: NSObject {
+        let inputs: CacheInputs
+        private let cachedHash: Int
+        init(_ inputs: CacheInputs) {
+            self.inputs = inputs
+            self.cachedHash = inputs.hashValue
+        }
+        override var hash: Int { cachedHash }
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? CacheKey else { return false }
+            return cachedHash == other.cachedHash && inputs == other.inputs
+        }
+    }
+
     private final class CachedText: NSObject {
         let value: AttributedString
         init(_ value: AttributedString) { self.value = value }
     }
-    nonisolated(unsafe) private static let cache: NSCache<NSString, CachedText> = {
-        let cache = NSCache<NSString, CachedText>()
+    nonisolated(unsafe) private static let cache: NSCache<CacheKey, CachedText> = {
+        let cache = NSCache<CacheKey, CachedText>()
         cache.countLimit = 512
         cache.totalCostLimit = 2 * 1024 * 1024
         return cache
@@ -59,24 +79,59 @@ enum CommentLinks {
         return nil
     }
 
-    static func links(in text: String, metadata: [String: CommentJumpLink], includesTimes: Bool) -> [Link] {
-        guard !metadata.isEmpty || mayContainLink(text) else { return [] }
-        return detectLinks(in: text, metadata: metadata, includesTimes: includesTimes)
+    private struct ScanHints {
+        var hasURLPunctuation = false
+        var hasVideoIDPrefix = false
+        var hasColon = false
+
+        var mayContainLink: Bool { hasURLPunctuation || hasVideoIDPrefix || hasColon }
     }
 
-    static func mayContainLink(_ text: String) -> Bool {
+    private static func scanHints(_ text: String) -> ScanHints {
+        var hints = ScanHints()
         var previous: Unicode.Scalar?
         for scalar in text.unicodeScalars {
             switch scalar {
-            case ".", ":", "：", "。", "．", "｡", "/", "@": return true
-            case "V" where previous == "B", "v" where previous == "a": return true
-            default: previous = scalar
+            case ".", "/", "@":
+                hints.hasURLPunctuation = true
+            case ":":
+                hints.hasURLPunctuation = true
+                hints.hasColon = true
+            case "：":
+                hints.hasColon = true
+            case "。", "．", "｡":
+                // Fullwidth dots only matter for domain-like patterns if ASCII follows; keep cheap check.
+                if let previous, previous.isASCII && (previous.properties.isAlphabetic || ("0"..."9").contains(previous)) {
+                    hints.hasURLPunctuation = true
+                }
+            case "V" where previous == "B", "v" where previous == "a":
+                hints.hasVideoIDPrefix = true
+            default:
+                break
             }
+            previous = scalar
         }
-        return false
+        return hints
+    }
+
+    static func links(in text: String, metadata: [String: CommentJumpLink], includesTimes: Bool) -> [Link] {
+        let hints = scanHints(text)
+        guard !metadata.isEmpty || hints.hasURLPunctuation || hints.hasVideoIDPrefix || (includesTimes && hints.hasColon) else {
+            return []
+        }
+        return detectLinks(in: text, metadata: metadata, includesTimes: includesTimes, hints: hints)
+    }
+
+    static func mayContainLink(_ text: String) -> Bool {
+        scanHints(text).mayContainLink
     }
 
     static func detectLinks(in text: String, metadata: [String: CommentJumpLink], includesTimes: Bool) -> [Link] {
+        detectLinks(in: text, metadata: metadata, includesTimes: includesTimes, hints: scanHints(text))
+    }
+
+    private static func detectLinks(in text: String, metadata: [String: CommentJumpLink],
+                                    includesTimes: Bool, hints: ScanHints) -> [Link] {
         let source = text as NSString
         let full = NSRange(location: 0, length: source.length)
         var links: [Link] = []
@@ -84,30 +139,40 @@ enum CommentLinks {
             guard !links.contains(where: { NSIntersectionRange($0.range, range).length > 0 }) else { return }
             links.append(Link(range: range, title: title, url: url))
         }
-        for (token, value) in metadata.sorted(by: { $0.key.count > $1.key.count || ($0.key.count == $1.key.count && $0.key < $1.key) }) {
-            guard !token.isEmpty else { continue }
-            let appURL = value.appURLSchema.flatMap(URL.init(string:))
-            let destination = appURL.flatMap { videoRoute($0) == nil ? nil : $0 } ?? webURL(token)
-            guard let destination else { continue }
-            var search = full
-            while search.length > 0 {
-                let range = source.range(of: token, range: search)
-                guard range.location != NSNotFound else { break }
-                let title = value.title.flatMap { $0.isEmpty ? nil : $0 } ?? token
-                insert(range, title: title, url: destination)
-                search = NSRange(location: NSMaxRange(range), length: source.length - NSMaxRange(range))
+        if !metadata.isEmpty {
+            for (token, value) in metadata.sorted(by: { $0.key.count > $1.key.count || ($0.key.count == $1.key.count && $0.key < $1.key) }) {
+                guard !token.isEmpty else { continue }
+                let appURL = value.appURLSchema.flatMap(URL.init(string:))
+                let destination = appURL.flatMap { videoRoute($0) == nil ? nil : $0 } ?? webURL(token)
+                guard let destination else { continue }
+                var search = full
+                while search.length > 0 {
+                    let range = source.range(of: token, range: search)
+                    guard range.location != NSNotFound else { break }
+                    let title = value.title.flatMap { $0.isEmpty ? nil : $0 } ?? token
+                    insert(range, title: title, url: destination)
+                    search = NSRange(location: NSMaxRange(range), length: source.length - NSMaxRange(range))
+                }
             }
         }
-        for match in detector.matches(in: text, range: full) {
-            guard let url = match.url, webURL(url.absoluteString) != nil else { continue }
-            insert(match.range, title: source.substring(with: match.range), url: url)
+        var detectedLinkRanges: [NSRange] = []
+        if hints.hasURLPunctuation {
+            let matches = detector.matches(in: text, range: full)
+            detectedLinkRanges.reserveCapacity(matches.count)
+            for match in matches {
+                detectedLinkRanges.append(match.range)
+                guard let url = match.url, webURL(url.absoluteString) != nil else { continue }
+                insert(match.range, title: source.substring(with: match.range), url: url)
+            }
         }
-        for match in videoID.matches(in: text, range: full) {
-            let token = source.substring(with: match.range)
-            insert(match.range, title: token, url: URL(string: "https://www.bilibili.com/video/\(token)")!)
+        if hints.hasVideoIDPrefix {
+            for match in videoID.matches(in: text, range: full) {
+                let token = source.substring(with: match.range)
+                insert(match.range, title: token, url: URL(string: "https://www.bilibili.com/video/\(token)")!)
+            }
         }
-        if includesTimes {
-            for match in CommentTimeLinks.matches(in: text) {
+        if includesTimes && hints.hasColon {
+            for match in CommentTimeLinks.matches(in: text, excludingLinkRanges: detectedLinkRanges) {
                 insert(match.range, title: source.substring(with: match.range),
                        url: URL(string: "neobili://comment-time/\(match.seconds)")!)
             }
@@ -116,11 +181,13 @@ enum CommentLinks {
     }
 
     static func attributed(_ text: String, metadata: [String: CommentJumpLink], includesTimes: Bool) -> AttributedString {
-        let fields = [text, String(includesTimes)] + metadata.sorted { $0.key < $1.key }
-            .flatMap { [$0.key, $0.value.title ?? "", $0.value.appURLSchema ?? ""] }
-        let key = fields.map { "\($0.utf16.count):\($0)" }.joined() as NSString
+        let hints = scanHints(text)
+        if metadata.isEmpty && !hints.hasURLPunctuation && !hints.hasVideoIDPrefix && !(includesTimes && hints.hasColon) {
+            return AttributedString(text)
+        }
+        let key = CacheKey(CacheInputs(text: text, includesTimes: includesTimes, metadata: metadata))
         if let cached = cache.object(forKey: key) { return cached.value }
-        let links = links(in: text, metadata: metadata, includesTimes: includesTimes)
+        let links = detectLinks(in: text, metadata: metadata, includesTimes: includesTimes, hints: hints)
         var result: AttributedString
         if links.isEmpty {
             result = AttributedString(text)
@@ -138,7 +205,7 @@ enum CommentLinks {
             }
             result += AttributedString(source.substring(from: cursor))
         }
-        cache.setObject(CachedText(result), forKey: key, cost: key.length * 8 + 128)
+        cache.setObject(CachedText(result), forKey: key, cost: text.utf16.count * 8 + 128)
         return result
     }
 }

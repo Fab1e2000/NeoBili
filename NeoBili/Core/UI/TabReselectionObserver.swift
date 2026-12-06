@@ -17,7 +17,9 @@ struct TabReselectionObserver: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ controller: ProbeController, context: Context) {
         context.coordinator.onReselect = onReselect
-        DispatchQueue.main.async { controller.onReady?() }
+        if !context.coordinator.isAttached {
+            DispatchQueue.main.async { controller.onReady?() }
+        }
     }
     static func dismantleUIViewController(_ controller: ProbeController, coordinator: Coordinator) {
         coordinator.detach()
@@ -40,6 +42,8 @@ struct TabReselectionObserver: UIViewControllerRepresentable {
         private weak var probe: UIViewController?
         // NSObject 的转发入口为 nonisolated；所有访问均由主线程入口或下方线程检查保护。
         nonisolated(unsafe) private weak var original: (any UITabBarControllerDelegate)?
+
+        var isAttached: Bool { controller?.delegate === self }
 
         func attach(from probe: UIViewController) {
             var root = probe

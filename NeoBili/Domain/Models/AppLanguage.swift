@@ -28,9 +28,9 @@ public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// 本次启动界面实际显示的语言。
-    public static var isEnglish: Bool { Bundle.main.preferredLocalizations.first == "en" }
+    /// 本次启动界面实际显示的语言（切换语言需重启生效，启动期只求值一次）。
+    public static let isEnglish: Bool = Bundle.main.preferredLocalizations.first == "en"
 
     /// 与界面语言一致的日期格式区域。
-    public static var locale: Locale { Locale(identifier: isEnglish ? "en_US" : "zh_CN") }
+    public static let locale: Locale = Locale(identifier: isEnglish ? "en_US" : "zh_CN")
 }

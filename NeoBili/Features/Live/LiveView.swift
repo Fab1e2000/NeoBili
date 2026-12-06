@@ -236,7 +236,7 @@ private struct LiveFollowedStrip: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 2) {
+            LazyHStack(alignment: .top, spacing: 2) {
                 ForEach(rooms) { room in
                     let sourceID = "live-followed-avatar-\(room.roomID)"
                     Button { onOpen(room, sourceID) } label: {
@@ -274,7 +274,7 @@ private struct LiveFollowedAvatar: View {
     var body: some View {
         Group {
             if let url {
-                BiliImage(url: url).aspectRatio(contentMode: .fill)
+                BiliImage(url: url, targetSize: CGSize(width: 52, height: 52)).aspectRatio(contentMode: .fill)
             } else {
                 Image(systemName: "person.crop.circle.fill")
                     .resizable()

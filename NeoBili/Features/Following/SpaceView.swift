@@ -44,7 +44,6 @@ private struct SpacePage: View {
     @State private var pageOffsets = PageOffsetBox()
     @State private var headerMotion = SpaceHeaderMotion()
     @State private var pickerHeight: CGFloat = 0
-    @State private var scrollingPages: Set<Tab> = []
     @State private var videoPosition = ScrollPosition(edge: .top)
     @State private var collectionPosition = ScrollPosition(edge: .top)
     @State private var dynamicPosition = ScrollPosition(edge: .top)
@@ -62,9 +61,10 @@ private struct SpacePage: View {
         }
     }
 
-    /// 滚动位置的引用盒子，见 `pageOffsets` 的说明。
+    /// 滚动位置与滚动活跃态的引用盒子：body 不读取它们，写入不会触发整页重算。
     private final class PageOffsetBox {
         var storage: [Tab: CGFloat] = [:]
+        var scrollingPages: Set<Tab> = []
     }
 
     init(up: FollowedUp, services: ApplicationServices, filtering: VideoFilterDependencies, likeStore: VideoLikeStore) {
@@ -192,9 +192,9 @@ private struct SpacePage: View {
         .scrollBounceBehavior(.always, axes: .vertical)
         .onScrollPhaseChange { _, phase in
             if phase == .interacting || phase == .decelerating {
-                scrollingPages.insert(pageTab)
+                pageOffsets.scrollingPages.insert(pageTab)
             } else {
-                scrollingPages.remove(pageTab)
+                pageOffsets.scrollingPages.remove(pageTab)
                 if pageTab == tab {
                     for other in Tab.allCases where other != pageTab {
                         synchronizeHeader(in: other)
@@ -207,7 +207,7 @@ private struct SpacePage: View {
         } action: { _, offset in
             pageOffsets.storage[pageTab] = max(offset, 0)
             // 只有纵向手势更新共享头部；分页切换和程序同步产生的回调不参与。
-            guard pageTab == tab, scrollingPages.contains(pageTab) else { return }
+            guard pageTab == tab, pageOffsets.scrollingPages.contains(pageTab) else { return }
             let collapse = min(max(offset, 0), headerHeight)
             guard collapse != headerMotion.collapse else { return }
             headerMotion.collapse = collapse

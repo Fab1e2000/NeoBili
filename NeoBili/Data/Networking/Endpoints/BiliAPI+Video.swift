@@ -13,7 +13,6 @@ extension BiliAPI {
     func appRelatedPage(bvid: String, aid: Int = 0, entry: PlaybackEntry = .other,
                         playbackSession: String, expectedSessionID: UUID,
                         pagination: Data? = nil) async throws -> AppRelatedPage {
-        let headers = try await identity.appRequestHeaders(expectedSessionID: expectedSessionID)
         let request = pagination.map {
             AppRelatedPage.moreRequest(bvid: bvid, aid: aid, entry: entry, playbackSession: playbackSession,
                                        accountSession: expectedSessionID, pagination: $0)
@@ -21,7 +20,7 @@ extension BiliAPI {
                                        playbackSession: playbackSession, accountSession: expectedSessionID)
         let method = pagination == nil ? "View" : "RelatesFeed"
         let payload = try await client.appGRPC(path: "bilibili.app.viewunite.v1.View/" + method,
-                                              payload: request, expectedSessionID: expectedSessionID, headers: headers)
+                                              payload: request, expectedSessionID: expectedSessionID, headers: [:])
         let page = try AppRelatedPage(payload: payload, isView: pagination == nil, accountSession: expectedSessionID)
         guard pagination == nil, !page.hasRelatedModule else { return page }
         // View may omit the related module for this device. Fetch the App feed once;
@@ -29,7 +28,7 @@ extension BiliAPI {
         let firstPage = AppRelatedPage.moreRequest(bvid: bvid, aid: aid, entry: entry,
             playbackSession: playbackSession, accountSession: expectedSessionID, pagination: Data())
         let related = try await client.appGRPC(path: "bilibili.app.viewunite.v1.View/RelatesFeed",
-            payload: firstPage, expectedSessionID: expectedSessionID, headers: headers)
+            payload: firstPage, expectedSessionID: expectedSessionID, headers: [:])
         return try AppRelatedPage(payload: related, isView: false, accountSession: expectedSessionID)
     }
 

@@ -38,7 +38,7 @@ private struct RootPageChrome: ViewModifier {
     private var avatar: some View {
         Group {
             if let url = account.profile?.secureAvatarURL {
-                BiliImage(url: url)
+                BiliImage(url: url, targetSize: CGSize(width: 38, height: 38))
                     .aspectRatio(contentMode: .fill)
             } else {
                 Image(systemName: "person.crop.circle.fill")

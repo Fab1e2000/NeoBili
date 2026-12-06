@@ -49,12 +49,23 @@ struct VideoPlaybackConfiguration: Sendable, Equatable {
 /// expects. Kept as a pure function so the mapping is testable without touching
 /// the real mpv handle or the Metal render surface.
 enum MPVPlaybackOptions {
+    private static let cacheDirectories: (shader: String, icc: String)? = {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let shaderURL = caches.appendingPathComponent("mpv-shaders", isDirectory: true)
+        let iccURL = caches.appendingPathComponent("mpv-icc", isDirectory: true)
+        try? FileManager.default.createDirectory(at: shaderURL, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: iccURL, withIntermediateDirectories: true)
+        return (shaderURL.path, iccURL.path)
+    }()
+
     static func make(
         configuration: VideoPlaybackConfiguration,
         isSimulator: Bool,
         httpHeaderFields: String
     ) -> [(String, String)] {
-        let options = [
+        var options = [
             // 模拟器没有对应的 VideoToolbox 硬解通道，vo=gpu-next 在模拟器上
             // 也拿不到真正的 Metal/Vulkan 设备，交给 mpv 的软解兜底。
             ("hwdec", isSimulator ? "no" : (configuration.hardwareDecoding ? "videotoolbox" : "no")),
@@ -85,6 +96,10 @@ enum MPVPlaybackOptions {
             ("http-header-fields", httpHeaderFields),
             ("user-agent", BiliHeaders.userAgent)
         ]
+        if let dirs = cacheDirectories {
+            options.append(("gpu-shader-cache-dir", dirs.shader))
+            options.append(("icc-cache-dir", dirs.icc))
+        }
         // iOS AudioUnit 后端默认添加 mixWithOthers；与应用的非混音会话保持一致，
         // 避免打开音轨时覆盖 PlaybackAudioSession 的配置。
         return options + (configuration.silentPreview

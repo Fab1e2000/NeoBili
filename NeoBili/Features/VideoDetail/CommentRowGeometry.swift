@@ -1,5 +1,6 @@
 import NeoBiliCore
 import NeoBiliDomain
+import Synchronization
 import SwiftUI
 import UIKit
 
@@ -13,14 +14,31 @@ struct CommentGeometryEnvironment: Hashable, Sendable {
     let includesTimes: Bool
     let allowsReply: Bool
 
+    private struct FontKey: Hashable {
+        let style: Font.TextStyle
+        let weightRaw: CGFloat
+        let size: DynamicTypeSize
+        let bold: Bool
+    }
+    private static let fontCache = Mutex<[FontKey: UIFont]>([:])
+
     func font(_ style: Font.TextStyle, weight: UIFont.Weight = .regular) -> UIFont {
-        let weight: UIFont.Weight = bold ? .bold : weight
-        if style == .caption2 {
-            let traits = UITraitCollection(preferredContentSizeCategory: CommentEmoteText.contentCategory(size))
-            return AppFont.preferred(.caption2, weight: weight, traits: traits)
+        let effectiveWeight: UIFont.Weight = bold ? .bold : weight
+        let key = FontKey(style: style, weightRaw: effectiveWeight.rawValue, size: size, bold: bold)
+        return Self.fontCache.withLock { cache in
+            if let existing = cache[key] { return existing }
+            let resolved: UIFont
+            if style == .caption2 {
+                let traits = UITraitCollection(preferredContentSizeCategory: CommentEmoteText.contentCategory(size))
+                resolved = AppFont.preferred(.caption2, weight: effectiveWeight, traits: traits)
+            } else {
+                let base = CommentEmoteText.scaledFont(textStyle: style, typeSize: size)
+                resolved = AppFont.uiFont(ofSize: base.pointSize, weight: effectiveWeight)
+            }
+            if cache.count >= 64 { cache.removeAll(keepingCapacity: true) }
+            cache[key] = resolved
+            return resolved
         }
-        let base = CommentEmoteText.scaledFont(textStyle: style, typeSize: size)
-        return AppFont.uiFont(ofSize: base.pointSize, weight: weight)
     }
 
     func aligned(_ value: CGFloat) -> CGFloat { ceil(value * scale) / scale }
@@ -136,10 +154,23 @@ final class CommentTextLayout: @unchecked Sendable {
             append("：", font: font, color: ink)
         }
         func appendMessage(_ value: String) {
-            let rich = CommentLinks.attributed(value, metadata: key.links, includesTimes: key.includesTimes)
-            for run in rich.runs {
-                append(String(rich.characters[run.range]), font: font,
-                       color: run.link == nil ? ink : .systemBlue, link: run.link)
+            let detected = CommentLinks.links(in: value, metadata: key.links, includesTimes: key.includesTimes)
+            if detected.isEmpty {
+                append(value, font: font, color: ink)
+                return
+            }
+            let source = value as NSString
+            var cursor = 0
+            for link in detected {
+                if link.range.location > cursor {
+                    append(source.substring(with: NSRange(location: cursor, length: link.range.location - cursor)),
+                           font: font, color: ink)
+                }
+                append(link.title, font: font, color: .systemBlue, link: link.url)
+                cursor = NSMaxRange(link.range)
+            }
+            if cursor < source.length {
+                append(source.substring(from: cursor), font: font, color: ink)
             }
         }
         for segment in CommentEmoteSegments.prepared(message: key.message, emotes: key.emotes) {
@@ -162,19 +193,24 @@ final class CommentTextLayout: @unchecked Sendable {
         let container = NSTextContainer(size: CGSize(width: key.width, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         manager.addTextContainer(container)
+        let glyphs: NSRange
         if key.prefix == nil {
             container.maximumNumberOfLines = CommentLayout.collapsedMessageLines + 1
             let probe = manager.glyphRange(for: container)
             var lines = manager.extraLineFragmentTextContainer == nil ? 0 : 1
             manager.enumerateLineFragments(forGlyphRange: probe) { _, _, _, _, _ in lines += 1 }
             canExpand = lines > CommentLayout.collapsedMessageLines
-            container.maximumNumberOfLines = key.expanded ? 0 : CommentLayout.collapsedMessageLines
-            container.lineBreakMode = key.expanded ? .byWordWrapping : .byTruncatingTail
+            if canExpand {
+                container.maximumNumberOfLines = key.expanded ? 0 : CommentLayout.collapsedMessageLines
+                container.lineBreakMode = key.expanded ? .byWordWrapping : .byTruncatingTail
+                glyphs = manager.glyphRange(for: container)
+            } else {
+                glyphs = probe
+            }
         } else {
             canExpand = false
+            glyphs = manager.glyphRange(for: container)
         }
-
-        let glyphs = manager.glyphRange(for: container)
         let used = manager.usedRect(for: container)
         let extra = manager.extraLineFragmentUsedRect
         height = environment.aligned(max(font.lineHeight, used.maxY, extra.maxY))
@@ -386,17 +422,20 @@ struct CommentRowGeometry: Sendable {
                          title: title, font: font, symbol: symbol, textWidth: measured)
         }
         let nameFont = e.font(.footnote, weight: .semibold)
-        let badgeLabel = label(String(localized: "UP 主"), font: e.font(.caption2, weight: .semibold),
-                               x: 0, y: y, horizontal: 5, vertical: 2)
-        let availableName = max(1, width - (model.uploader ? badgeLabel.frame.width + 6 : 0))
+        let badgeLabel: Label? = model.uploader ? label(String(localized: "UP 主"), font: e.font(.caption2, weight: .semibold),
+                                                        x: 0, y: y, horizontal: 5, vertical: 2) : nil
+        let availableName = max(1, width - (badgeLabel.map { $0.frame.width + 6 } ?? 0))
         let nameLabel = label(comment.member.uname, font: nameFont, x: x, y: y)
-        let baseline = max(nameFont.ascender, model.uploader ? badgeLabel.font.ascender + 2 : 0)
+        let baseline = max(nameFont.ascender, badgeLabel.map { $0.font.ascender + 2 } ?? 0)
         name = Label(frame: CGRect(x: x, y: y + e.aligned(baseline - nameFont.ascender),
                                   width: min(availableName, nameLabel.frame.width), height: nameLabel.frame.height),
                      title: nameLabel.title, font: nameFont, textWidth: nameLabel.textWidth)
-        badge = model.uploader ? Label(
-            frame: badgeLabel.frame.offsetBy(dx: name.frame.maxX + 6, dy: e.aligned(baseline - badgeLabel.font.ascender - 2)),
-            title: badgeLabel.title, font: badgeLabel.font, textWidth: badgeLabel.textWidth) : nil
+        if let badgeLabel {
+            badge = Label(frame: badgeLabel.frame.offsetBy(dx: name.frame.maxX + 6, dy: e.aligned(baseline - badgeLabel.font.ascender - 2)),
+                          title: badgeLabel.title, font: badgeLabel.font, textWidth: badgeLabel.textWidth)
+        } else {
+            badge = nil
+        }
         y = max(name.frame.maxY, badge?.frame.maxY ?? 0) + CommentLayout.nameMessageSpacing
         if model.pinned {
             let pinLabel = label(String(localized: "置顶"), font: e.font(.caption2, weight: .medium),
@@ -467,10 +506,13 @@ struct CommentRowGeometry: Sendable {
         let likeWidth = max(44, likeLabel.frame.width)
         let replyWidth = e.allowsReply ? max(44, replyLabel.frame.width) : 0
         let reserved = likeWidth + (e.allowsReply ? 8 + replyWidth : 0)
-        let metaWidth = min(max(0, width - reserved - 12),
-                            e.aligned((metadataText as NSString).size(withAttributes: [.font: metaFont]).width))
-        metadata = label(metadataText, font: metaFont, x: x, y: y + (controlsHeight - e.aligned(metaFont.lineHeight)) / 2,
-                         width: metaWidth)
+        let measuredMeta = e.aligned((metadataText as NSString).size(withAttributes: [.font: metaFont]).width)
+        let metaWidth = min(max(0, width - reserved - 12), measuredMeta)
+        let metaLineHeight = e.aligned(metaFont.lineHeight)
+        metadata = Label(
+            frame: CGRect(x: x, y: y + (controlsHeight - metaLineHeight) / 2, width: metaWidth, height: metaLineHeight),
+            title: metadataText, font: metaFont, symbol: nil, textWidth: measuredMeta
+        )
         let controlsX = x + metaWidth + (metaWidth > 0 ? 12 : 0)
         like = Label(frame: CGRect(x: controlsX, y: y, width: likeWidth, height: controlsHeight),
                      title: likeLabel.title, font: likeLabel.font, symbol: likeLabel.symbol, textWidth: likeLabel.textWidth)

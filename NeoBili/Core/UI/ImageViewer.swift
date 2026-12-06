@@ -322,6 +322,7 @@ struct ImageViewerPage: View {
     let nearby: Bool
     @State private var decoded: UIImage?
     @State private var decodedFile: URL?
+    @State private var decodedMaxPixels = 0
     @State private var frameCount = 0
     @State private var decodeFailed = false
     @State private var decodeAttempt = 0
@@ -379,29 +380,47 @@ struct ImageViewerPage: View {
                 .padding(.bottom, 12)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            if !active {
+                decoded = nil
+                decodedFile = nil
+                decodedMaxPixels = 0
+                frameCount = 0
+            }
+        }
         .task(id: DisplayRequest(file: file, active: active, nearby: nearby, attempt: decodeAttempt)) {
-            guard nearby, let file else { decoded = nil; decodedFile = nil; frameCount = 0; return }
-            // 分享面板覆盖时保留最后一帧；静态图也不因前后台或相邻页状态重新解码。
-            if decodedFile == file, decoded != nil, (!active || frameCount == 1) { return }
+            guard nearby, let file else { decoded = nil; decodedFile = nil; decodedMaxPixels = 0; frameCount = 0; return }
+            let targetPixels = active ? 4096 : 1600
+            // 分享面板覆盖时保留最后一帧；静态图在已有足够分辨率时不重复解码。
+            if decodedFile == file, decoded != nil, decodedMaxPixels >= targetPixels, (!active || frameCount == 1) { return }
             decodeFailed = false
             do {
                 let frames = try await ViewerImageFrames(file: file)
                 frameCount = frames.count
+                let frameCap = frames.count > 1 ? 1600 : targetPixels
                 var frameIndex = 0
                 repeat {
                     try Task.checkCancellation()
-                    let frame = try await frames.frame(frameIndex)
+                    let decodeStart = ContinuousClock.now
+                    let frame = try await frames.frame(frameIndex, maximumPixelSize: frameCap)
                     try Task.checkCancellation()
                     decoded = UIImage(cgImage: frame.image)
                     decodedFile = file
+                    decodedMaxPixels = frameCap
                     guard active, frames.count > 1 else { return }
-                    try await Task.sleep(for: .seconds(frame.duration))
+                    let elapsed = decodeStart.duration(to: .now)
+                    let remaining = Duration.seconds(frame.duration) - elapsed
+                    if remaining > .zero {
+                        try await Task.sleep(for: remaining)
+                    } else {
+                        await Task.yield()
+                    }
                     frameIndex = (frameIndex + 1) % frames.count
                 } while !Task.isCancelled
             } catch {
                 if !error.isCancellation, !Task.isCancelled {
                     // 保留已显示的有效预览；失败原图回到可重试状态，并清除坏文件。
-                    if decodedFile == file { decoded = nil; decodedFile = nil; frameCount = 0 }
+                    if decodedFile == file { decoded = nil; decodedFile = nil; decodedMaxPixels = 0; frameCount = 0 }
                     decodeFailed = true
                     await model.decodingFailed(index, file: file)
                 }

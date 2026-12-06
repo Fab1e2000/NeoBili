@@ -106,8 +106,9 @@ struct AppUpdateSheet: View {
 
     @ViewBuilder
     private func actionsSection(for release: AppUpdateRelease) -> some View {
+        let installed = store.installedInstaller
         VStack(spacing: 12) {
-            if let installer = store.installedInstaller {
+            if let installer = installed {
                 Menu {
                     Button {
                         launchInstaller(installer, source: .github)
@@ -138,7 +139,7 @@ struct AppUpdateSheet: View {
                 .accessibilityIdentifier("updateSheet.openInstaller")
             }
 
-            downloadControl(isPrimary: store.installedInstaller == nil)
+            downloadControl(isPrimary: installed == nil)
 
             if installerLaunchFailed {
                 Text("未能打开签名工具，请先确认已安装对应应用，或直接下载 IPA 分享。")

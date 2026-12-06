@@ -273,6 +273,7 @@ actor LocalMediaProxyServer {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 DispatchQueue.global(qos: .userInitiated).async {
                     defer { continuation.resume() }
+                    let sender = SyncChunkSender(connection: box.connection)
                     do {
                         try DASHCastRemuxer.stream(
                             videoURL: videoURL,
@@ -283,11 +284,11 @@ actor LocalMediaProxyServer {
                             onChunk: { chunk in
                                 guard !isCancelled() else { return false }
                                 let frame = Self.makeHTTPChunk(chunk)
-                                return Self.sendSync(frame, over: box.connection)
+                                return sender.send(frame)
                             }
                         )
                         if !isCancelled() {
-                            _ = Self.sendSync(Data("0\r\n\r\n".utf8), over: box.connection)
+                            _ = sender.send(Data("0\r\n\r\n".utf8))
                         }
                     } catch {
                         // 上游断开或客户端中止时静默结束连接。
@@ -299,24 +300,34 @@ actor LocalMediaProxyServer {
         }
     }
 
+    private static let crlfBytes = Data("\r\n".utf8)
+
     private static func makeHTTPChunk(_ payload: Data) -> Data {
-        let prefix = String(format: "%x\r\n", payload.count)
-        var framed = Data(prefix.utf8)
+        let hexLen = String(payload.count, radix: 16)
+        var framed = Data(capacity: hexLen.utf8.count + payload.count + 4)
+        framed.append(contentsOf: hexLen.utf8)
+        framed.append(crlfBytes)
         framed.append(payload)
-        framed.append(Data("\r\n".utf8))
+        framed.append(crlfBytes)
         return framed
     }
 
-    private static func sendSync(_ data: Data, over connection: NWConnection) -> Bool {
-        final class ResultBox: @unchecked Sendable { var ok = false }
-        let result = ResultBox()
-        let semaphore = DispatchSemaphore(value: 0)
-        connection.send(content: data, completion: .contentProcessed { error in
-            result.ok = (error == nil)
-            semaphore.signal()
-        })
-        semaphore.wait()
-        return result.ok
+    private final class SyncChunkSender: @unchecked Sendable {
+        private let connection: NWConnection
+        private let semaphore = DispatchSemaphore(value: 0)
+        private var ok = false
+
+        init(connection: NWConnection) { self.connection = connection }
+
+        func send(_ data: Data) -> Bool {
+            ok = false
+            connection.send(content: data, completion: .contentProcessed { [self] error in
+                self.ok = (error == nil)
+                self.semaphore.signal()
+            })
+            semaphore.wait()
+            return ok
+        }
     }
 
     private static func serveLocalFile(

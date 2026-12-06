@@ -39,12 +39,14 @@ enum AppBehaviorEncoder {
     }
 
     static func behaviorBody(_ events: [AppBehaviorEvent], uploadTime: Int) throws -> Data {
-        let data = events.reduce(Data()) { result, event in
+        var data = Data()
+        data.reserveCapacity(events.count * 512)
+        for event in events {
             let metadata = [("appId", "1"), ("platform", "1"), ("eventId", event.name),
                             ("logId", RecommendationClick.logID), ("appVersionCode", event.context.build)]
-            return result + RecommendationRecordIO.encode(metadata: metadata, payload:
+            data.append(RecommendationRecordIO.encode(metadata: metadata, payload:
                 payload(context: event.context, timestamp: event.timestamp, fields: event.fields,
-                        name: event.name, category: event.category, player: event.player, uploadTime: uploadTime))
+                        name: event.name, category: event.category, player: event.player, uploadTime: uploadTime)))
         }
         return try RecommendationRecordIO.gzip(data)
     }
@@ -108,12 +110,8 @@ enum RecommendationRecordIO {
                 if status == COMPRESSION_STATUS_END { break }
                 guard count > 0 else { throw AppProto.Failure.malformed }
             }
-            var crc: UInt32 = 0xffffffff
-            for byte in data {
-                crc ^= UInt32(byte)
-                for _ in 0..<8 { crc = (crc >> 1) ^ (crc & 1 == 0 ? 0 : 0xedb88320) }
-            }
-            for value in [~crc, UInt32(data.count)] {
+            let checksum = AppProto.crc32(data)
+            for value in [checksum, UInt32(data.count)] {
                 for shift in stride(from: 0, through: 24, by: 8) { output.append(UInt8((value >> shift) & 255)) }
             }
             return output

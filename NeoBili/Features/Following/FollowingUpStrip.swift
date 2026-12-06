@@ -14,7 +14,7 @@ struct FollowingUpStrip: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 2) {
+            LazyHStack(alignment: .top, spacing: 2) {
                 ForEach(items) { item in
                     cell(item)
                 }

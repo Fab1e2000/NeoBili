@@ -75,10 +75,12 @@ public actor AppGuestRegistration {
     private let vendorIdentifier: VendorIdentifier
     private let clock: @Sendable () -> TimeInterval
     private var id: Int64?
+    private let capturedGuestID: Int64?
+    private var loadedFromStorage = false
     private var pending: Task<Int64?, Never>?
     private var pendingBuvid: String?
     private var generation = UUID()
-    private let firstRunMilliseconds: Int64
+    private var firstRunMilliseconds: Int64 = 0
     static let storageKey = "neobili.ios.guest.id"
     static let firstRunKey = "neobili.ios.guest.firstRunMilliseconds"
 
@@ -92,7 +94,13 @@ public actor AppGuestRegistration {
              #endif
          }, clock: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
          capturedGuestID: Int64? = nil) {
-        self.credentials = credentials; self.transport = transport; self.vendorIdentifier = vendorIdentifier; self.clock = clock
+        self.credentials = credentials; self.transport = transport; self.vendorIdentifier = vendorIdentifier
+        self.clock = clock; self.capturedGuestID = capturedGuestID
+    }
+
+    private func ensureLoaded() {
+        guard !loadedFromStorage else { return }
+        loadedFromStorage = true
         if let raw = credentials.read(Self.storageKey), let parsed = Int64(raw), Self.isValid(parsed) { id = parsed }
         if let capturedGuestID, Self.isValid(capturedGuestID) { id = capturedGuestID }
         if let raw = credentials.read(Self.firstRunKey), let parsed = Int64(raw), parsed != 0 {
@@ -104,11 +112,15 @@ public actor AppGuestRegistration {
     }
 
     static func isValid(_ value: Int64) -> Bool { value != 0 && value != -2 }
-    func cachedID() -> Int64? { id }
+    func cachedID() -> Int64? {
+        ensureLoaded()
+        return id
+    }
 
     /// Call once at setup and on application-active. A failure is not cached;
     /// a later activation retries. Coalescing is local safety, not a claimed official rule.
     func load(buvid: String, headers: [String: String]) async -> Int64? {
+        ensureLoaded()
         if let id { return id }
         if let pending, pendingBuvid == buvid { return await pending.value }
         pending?.cancel()

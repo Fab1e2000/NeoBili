@@ -83,20 +83,7 @@ struct LiveDanmakuPanel: View {
     }
 
     private var superChatStrip: some View {
-        // TimelineView 每秒重算倒计时，过期卡片就地消失；模型在下次 SC 到达时清理。
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(model.superChats.filter { $0.remaining(at: context.date.timeIntervalSince1970) > 0 }) { item in
-                        SuperChatCard(item: item, now: context.date.timeIntervalSince1970, isCompact: true) {
-                            model.hideSuperChat(item.id)
-                        }
-                        .frame(width: 240)
-                    }
-                }
-                .padding(.bottom, 8)
-            }
-        }
+        SuperChatStripView(model: model)
     }
 
     private static func popularityText(_ value: Int) -> String {
@@ -107,6 +94,7 @@ struct LiveDanmakuPanel: View {
 /// Message arrival invalidates only the scrolling list, not its header and SC cards.
 private struct LiveDanmakuMessageList: View {
     let model: LiveDanmakuModel
+    @AppStorage(DanmakuSettings.coloredEnabledKey) private var coloredEnabled = true
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var lastScrollAt = Date.distantPast
     @State private var scrollTask: Task<Void, Never>?
@@ -115,7 +103,8 @@ private struct LiveDanmakuMessageList: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 7) {
                 ForEach(model.messages) { message in
-                    DanmakuMessageRow(message: message)
+                    DanmakuMessageRow(message: message, coloredEnabled: coloredEnabled)
+                        .equatable()
                         .id(message.id)
                 }
             }
@@ -161,9 +150,13 @@ private struct LiveDanmakuMessageList: View {
 }
 
 /// 单条弹幕：[粉丝牌] 名字：内容；表情弹幕（dm_type=1）整条渲染成图片。
-struct DanmakuMessageRow: View {
-    @AppStorage(DanmakuSettings.coloredEnabledKey) private var coloredEnabled = true
+struct DanmakuMessageRow: View, Equatable {
     let message: LiveDanmakuModel.Message
+    var coloredEnabled: Bool = true
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.message.id == rhs.message.id && lhs.coloredEnabled == rhs.coloredEnabled
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -184,7 +177,7 @@ struct DanmakuMessageRow: View {
             Text(message.name)
                 .font(.app(.caption, weight: .medium))
                 .foregroundStyle(.secondary)
-            BiliImage(url: url)
+            BiliImage(url: url, targetSize: CGSize(width: emoteHeight * 2, height: emoteHeight))
                 .aspectRatio(contentMode: .fit)
                 .frame(height: emoteHeight)
         }
@@ -228,11 +221,39 @@ struct DanmakuMessageRow: View {
     }
 }
 
+/// 仅在最早一条 SC 到期时触发过滤刷新，倒计时文字在卡片内部独立按秒跳动，避免每秒重建整条横向滚动列表与头像。
+private struct SuperChatStripView: View {
+    let model: LiveDanmakuModel
+    @State private var expiryTick = 0
+
+    var body: some View {
+        let now = Date().timeIntervalSince1970
+        let active = model.superChats.filter { $0.remaining(at: now) > 0 }
+        let earliestEnd = active.map(\.end).min()
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(active) { item in
+                    SuperChatCard(item: item, isCompact: true) {
+                        model.hideSuperChat(item.id)
+                    }
+                    .frame(width: 240)
+                }
+            }
+            .padding(.bottom, 8)
+        }
+        .task(id: "\(expiryTick)-\(earliestEnd ?? 0)") {
+            guard let earliestEnd else { return }
+            let delay = max(0.25, earliestEnd - Date().timeIntervalSince1970 + 0.05)
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            expiryTick &+= 1
+        }
+    }
+}
+
 /// SC 卡片：上半（底色区）头像+名字+价格，下半（深色区）留言；右上角倒计时。
 /// 容器置顶与全屏横幅共用，`isCompact` 只调文字与间距。
 struct SuperChatCard: View {
     let item: LiveDanmakuModel.SuperChat
-    let now: TimeInterval
     var isCompact = false
     var onClose: (() -> Void)?
     private static let closeTarget: CGFloat = 44
@@ -240,7 +261,7 @@ struct SuperChatCard: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                BiliImage(url: item.faceURL)
+                BiliImage(url: item.faceURL, targetSize: CGSize(width: avatarSize, height: avatarSize))
                     .frame(width: avatarSize, height: avatarSize)
                     .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 1) {
@@ -253,7 +274,7 @@ struct SuperChatCard: View {
                         .foregroundStyle(item.priceColor)
                 }
                 Spacer(minLength: 0)
-                countdown
+                SuperChatCountdown(item: item)
             }
             .padding(.leading, 10)
             .padding(.trailing, onClose == nil ? 10 : Self.closeTarget)
@@ -288,12 +309,18 @@ struct SuperChatCard: View {
     }
 
     private var avatarSize: CGFloat { isCompact ? 26 : 34 }
+}
 
-    private var countdown: some View {
-        let remaining = max(0, Int(item.remaining(at: now)))
-        return Text(remaining > 0 ? "\(remaining)s" : "")
-            .font(.app(.caption2, weight: .semibold)).monospacedDigit()
-            .foregroundStyle(item.priceColor)
+private struct SuperChatCountdown: View {
+    let item: LiveDanmakuModel.SuperChat
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let remaining = max(0, Int(item.remaining(at: context.date.timeIntervalSince1970)))
+            Text(remaining > 0 ? "\(remaining)s" : "")
+                .font(.app(.caption2, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(item.priceColor)
+        }
     }
 }
 
@@ -307,13 +334,9 @@ struct SuperChatBanner: View {
     var body: some View {
         Group {
             if isVisible {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    if item.remaining(at: context.date.timeIntervalSince1970) > 0 {
-                        SuperChatCard(item: item, now: context.date.timeIntervalSince1970, isCompact: false, onClose: onClose)
-                            .frame(width: 255)
-                            .shadow(color: .black.opacity(0.35), radius: 10, y: 3)
-                    }
-                }
+                SuperChatCard(item: item, isCompact: false, onClose: onClose)
+                    .frame(width: 255)
+                    .shadow(color: .black.opacity(0.35), radius: 10, y: 3)
             }
         }
         .task(id: item.id) {

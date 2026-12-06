@@ -454,7 +454,7 @@ struct FavoriteFolderView: View {
         .task { await model.loadIfNeeded(services: services, folder: folder) }
         .listEntrance(ids: visibleVideos.map { "favorite:\($0.id)" }, generation: model.entranceGeneration, source: .favorites)
         .onDisappear { refresh.reset(discard: model.discardStagedPage) }
-        .resolvePortraitVideos(model.items, batchID: model.entranceGeneration) {
+        .resolvePortraitVideos(model.items, batchID: model.entranceGeneration, providesEntrance: false) {
             guard model.hasMore, model.errorMessage == nil else { return model.items }
             await model.loadNextPage(services: services, folder: folder, refreshing: refresh.isRefreshing)
             return model.items

@@ -89,12 +89,13 @@ private struct VideoListCardContent: View, Equatable {
 
     var body: some View {
         HStack(alignment: .top, spacing: VideoListCardLayout.imageTextSpacing) {
+            let coverSize = CGSize(width: VideoListCardLayout.imageWidth, height: VideoListCardLayout.imageWidth * 9 / 16)
             Group {
                 if showsDurationOnCover, !durationText.isEmpty {
                     VideoCoverThumbnail(url: coverURL, duration: durationText, playText: "",
-                                        cornerRadius: VideoListCardLayout.imageCornerRadius)
+                                        cornerRadius: VideoListCardLayout.imageCornerRadius, targetSize: coverSize)
                 } else {
-                    CoverThumbnail(url: coverURL)
+                    CoverThumbnail(url: coverURL, targetSize: coverSize)
                         .clipShape(
                             RoundedRectangle(cornerRadius: VideoListCardLayout.imageCornerRadius, style: .continuous)
                         )

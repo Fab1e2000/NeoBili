@@ -36,15 +36,14 @@ enum CommentEmoteSegments {
     }()
 
     @concurrent
-    static func warmComments(_ comments: [Comment]) async throws {
+    static func warmComments(_ comments: [Comment], includesTimes: Bool = true) async throws {
         var pending = Array(comments.reversed())
         while let comment = pending.popLast() {
             try Task.checkCancellation()
             for segment in prepared(message: comment.message, emotes: comment.emotes) {
                 guard case .text(let text) = segment else { continue }
                 let metadata = comment.content.jumpURLs
-                _ = CommentLinks.attributed(text, metadata: metadata, includesTimes: false)
-                _ = CommentLinks.attributed(text, metadata: metadata, includesTimes: true)
+                _ = CommentLinks.attributed(text, metadata: metadata, includesTimes: includesTimes)
             }
             if let replies = comment.replies { pending.append(contentsOf: replies.reversed()) }
         }

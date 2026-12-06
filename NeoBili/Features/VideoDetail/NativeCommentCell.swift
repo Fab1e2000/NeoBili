@@ -93,8 +93,8 @@ final class NativeCommentCell: UICollectionViewCell {
         commentID = row.comment.id
         emoteStore = store
         let comment = row.comment
-        let style: UIUserInterfaceStyle = layout.environment.scheme == .dark ? .dark : .light
-        let theme = UIColor(layout.environment.theme).resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+        let traits = layout.environment.scheme == .dark ? Self.darkTraits : Self.lightTraits
+        let theme = UIColor(layout.environment.theme).resolvedColor(with: traits)
         let authorLabel = String(localized: "查看\(comment.member.uname)的主页")
         let openAuthor: (() -> Void)? = comment.authorID == nil ? nil : { actions.author(comment.member) }
         accessibilityIdentifier = "comment.row.\(comment.id)"
@@ -105,7 +105,7 @@ final class NativeCommentCell: UICollectionViewCell {
         avatar.isHidden = false
         avatar.accessibilityLabel = authorLabel
         avatar.setAction(openAuthor)
-        name.apply(layout.name, color: .label.withAlphaComponent(CommentLayout.emphasisOpacity),
+        name.apply(layout.name, color: Self.emphasisLabelColor,
                    accessibility: openAuthor == nil ? nil : authorLabel, action: openAuthor)
         badge.apply(layout.badge, color: theme)
         badge.layer.borderWidth = 0.7
@@ -117,7 +117,7 @@ final class NativeCommentCell: UICollectionViewCell {
                           scale: layout.environment.scale,
                           commands: { actions.menu?.commands(target) ?? [] }, open: actions.link)
         expansion.apply(layout.expansion, color: .label,
-                        accessibility: row.isExpanded ? String(localized: "收起评论正文") : String(localized: "展开评论正文"),
+                        accessibility: row.isExpanded ? Self.collapseMessageLabel : Self.expandMessageLabel,
                         action: { actions.expand(comment) })
         let menuFrame = layout.expansion.map { layout.message.frame.union($0.frame) } ?? layout.message.frame
         mark(index: 0, target: target, frame: menuFrame, surface: .systemBackground, text: message, registry: actions.menu?.markers,
@@ -143,14 +143,14 @@ final class NativeCommentCell: UICollectionViewCell {
             label.apply(item, color: .secondaryLabel)
             elements.append(label)
         }
-        metadata.apply(layout.metadata, color: .label.withAlphaComponent(CommentLayout.metadataOpacity))
-        like.apply(layout.like, color: row.isLiked ? .label : .label.withAlphaComponent(CommentLayout.emphasisOpacity),
-                   accessibility: row.isLiked ? String(localized: "取消点赞") : String(localized: "点赞"),
+        metadata.apply(layout.metadata, color: Self.metadataLabelColor)
+        like.apply(layout.like, color: row.isLiked ? .label : Self.emphasisLabelColor,
+                   accessibility: row.isLiked ? Self.unlikeLabel : Self.likeLabel,
                    centered: true, action: { actions.like(comment) })
         like.accessibilityValue = "\(row.likeCount)"
         if row.isLiked { like.accessibilityTraits.insert(.selected) }
-        reply.apply(layout.reply, color: .label.withAlphaComponent(CommentLayout.emphasisOpacity),
-                    accessibility: String(localized: "回复评论"), centered: true, action: { actions.reply(comment) })
+        reply.apply(layout.reply, color: Self.emphasisLabelColor,
+                    accessibility: Self.replyCommentLabel, centered: true, action: { actions.reply(comment) })
         elements += [metadata, like, reply]
 
         if let frame = layout.replyBlock {
@@ -183,6 +183,16 @@ final class NativeCommentCell: UICollectionViewCell {
         showCachedImages(pipeline: pipeline)
         if displayed && !retainsLoads { startLoading(pipeline: pipeline) }
     }
+
+    private static let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
+    private static let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+    private static let emphasisLabelColor = UIColor.label.withAlphaComponent(CommentLayout.emphasisOpacity)
+    private static let metadataLabelColor = UIColor.label.withAlphaComponent(CommentLayout.metadataOpacity)
+    private static let collapseMessageLabel = String(localized: "收起评论正文")
+    private static let expandMessageLabel = String(localized: "展开评论正文")
+    private static let unlikeLabel = String(localized: "取消点赞")
+    private static let likeLabel = String(localized: "点赞")
+    private static let replyCommentLabel = String(localized: "回复评论")
 
     private func reuse<View: UIView>(_ pool: inout [View], index: Int, make: () -> View) -> View {
         if index == pool.count {

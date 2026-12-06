@@ -20,9 +20,24 @@ final class ListRemovalState<ID: Hashable> {
 
     func hide(_ id: ID) { hiddenIDs.insert(id) }
 
+    func beginAndHide(_ ids: [ID]) {
+        guard !ids.isEmpty else { return }
+        pendingIDs.formUnion(ids)
+        hiddenIDs.formUnion(ids)
+        revision = UUID()
+    }
+
     func finish(_ id: ID) {
         pendingIDs.remove(id)
         hiddenIDs.remove(id)
+        if pendingIDs.isEmpty { originalOrder = nil }
+        revision = UUID()
+    }
+
+    func finish(_ ids: [ID]) {
+        guard !ids.isEmpty else { return }
+        pendingIDs.subtract(ids)
+        hiddenIDs.subtract(ids)
         if pendingIDs.isEmpty { originalOrder = nil }
         revision = UUID()
     }

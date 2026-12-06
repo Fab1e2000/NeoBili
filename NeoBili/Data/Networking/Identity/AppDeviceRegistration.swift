@@ -83,6 +83,7 @@ public actor AppDeviceRegistration {
     private let material: Material
     private let clock: @Sendable () -> TimeInterval
     private var cache: Cache?
+    private var loadedFromStorage = false
     private var pending: Task<String?, Never>?
     private var pendingBuvid: String?
     private var retryAfter: TimeInterval = 0
@@ -92,14 +93,23 @@ public actor AppDeviceRegistration {
          material: @escaping Material = { await IOSFingerprintProtocol.material(buvid: $0, mid: $1) },
          clock: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }) {
         self.credentials = credentials; self.transport = transport; self.material = material; self.clock = clock
+    }
+
+    private func ensureLoaded() {
+        guard !loadedFromStorage else { return }
+        loadedFromStorage = true
         if let value = credentials.read(Self.storageKey), let data = value.data(using: .utf8) {
             cache = try? JSONDecoder().decode(Cache.self, from: data)
         }
     }
 
-    func cachedID(buvid: String) -> String? { cache?.buvid == buvid ? cache?.id : nil }
+    func cachedID(buvid: String) -> String? {
+        ensureLoaded()
+        return cache?.buvid == buvid ? cache?.id : nil
+    }
 
     func register(buvid: String, mid: Int?, accessKey: String? = nil, headers: [String: String]) async -> String? {
+        ensureLoaded()
         if let cache, cache.buvid == buvid, cache.expiry > clock() { return cache.id }
         if let pending {
             guard pendingBuvid == buvid else { return cachedID(buvid: buvid) }

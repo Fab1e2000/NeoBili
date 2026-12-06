@@ -247,7 +247,12 @@ struct OfflineCacheView: View {
         for entry in entries { nowPlaying.removeOfflineProgress(for: entry) }
         selected.subtract(ids)
     }
-    static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: max(0, bytes), countStyle: .file) }
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+    static func size(_ bytes: Int64) -> String { byteFormatter.string(fromByteCount: max(0, bytes)) }
 }
 
 private struct OfflineDownloadCard: View {

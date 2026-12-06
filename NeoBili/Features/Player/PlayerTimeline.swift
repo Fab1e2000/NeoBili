@@ -3,7 +3,6 @@ import SwiftUI
 
 /// Within the chrome, only this leaf observes playback progress.
 struct PlayerTimeline: View {
-    @State private var storyboardStore = VideoStoryboardStore()
     @State private var showsChapterMenuWhileEditing: Bool?
     let progressSource: PlayerProgressSource
     let isLive: Bool
@@ -68,9 +67,15 @@ struct PlayerTimeline: View {
                         let focus = bounds.minX + bounds.width * preview.seconds / preview.duration
                         Color.clear.frame(width: width, height: 0)
                             .overlay(alignment: .bottom) {
-                                VideoSeekPreview(video: preview.video, seconds: preview.seconds,
-                                                 store: progressSource.previewStore ?? storyboardStore, chapter: chapter)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                if let store = progressSource.previewStore {
+                                    VideoSeekPreview(video: preview.video, seconds: preview.seconds,
+                                                     store: store, chapter: chapter)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                } else {
+                                    FallbackVideoSeekPreview(video: preview.video, seconds: preview.seconds,
+                                                             chapter: chapter)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                             .position(x: min(max(focus, width / 2), geometry.size.width - width / 2),
                                       y: bounds.minY - 10)
@@ -108,6 +113,17 @@ struct PlayerTimeline: View {
         .frame(height: 48)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("player.timeline")
+    }
+}
+
+private struct FallbackVideoSeekPreview: View {
+    @State private var store = VideoStoryboardStore()
+    let video: VideoPreviewID?
+    let seconds: Double
+    let chapter: VideoChapter?
+
+    var body: some View {
+        VideoSeekPreview(video: video, seconds: seconds, store: store, chapter: chapter)
     }
 }
 

@@ -95,7 +95,8 @@ struct DynamicCard: View {
             onOpenAuthor?()
         } label: {
             HStack(spacing: 8) {
-                BiliImage(url: entry.secureAvatarURL)
+                BiliImage(url: entry.secureAvatarURL,
+                          targetSize: CGSize(width: DynamicCardLayout.avatarSize, height: DynamicCardLayout.avatarSize))
                     .aspectRatio(contentMode: .fill)
                     .frame(width: DynamicCardLayout.avatarSize, height: DynamicCardLayout.avatarSize)
                     .clipShape(Circle())

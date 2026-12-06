@@ -87,7 +87,7 @@ struct WatchLaterView: View {
         .listEntrance(ids: visibleItems.map { "wl:\($0.id)" }, generation: model.entranceGeneration, source: .watchLater)
         .onDisappear { refresh.reset(discard: model.discardStagedRefresh) }
         .onChange(of: account.sessionID) { refresh.reset(discard: model.discardStagedRefresh) }
-        .resolvePortraitVideos(items, batchID: items.count)
+        .resolvePortraitVideos(items, batchID: model.entranceGeneration, providesEntrance: false)
         .videoCardAnimationSource(.watchLater)
         .toolbar {
             if !isTabRoot {

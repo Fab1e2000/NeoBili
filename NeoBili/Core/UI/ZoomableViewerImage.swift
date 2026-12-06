@@ -86,6 +86,8 @@ final class ViewerZoomScrollView: UIScrollView, UIScrollViewDelegate {
 actor ViewerImageFrames {
     private let source: CGImageSource
     nonisolated let count: Int
+    private var cachedDurations: [Int: Double] = [:]
+    private var cachedLongestSide: [Int: Int] = [:]
 
     init(file: URL) async throws {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
@@ -107,29 +109,41 @@ actor ViewerImageFrames {
 
     struct Frame: Sendable { let image: CGImage; let duration: Double }
 
-    func frame(_ index: Int) throws -> Frame {
+    func frame(_ index: Int, maximumPixelSize: Int = 4096) throws -> Frame {
         try Task.checkCancellation()
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] ?? [:]
-        let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 1
-        let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 1
+        let longestSide: Int
+        let duration: Double
+        if let cachedSide = cachedLongestSide[index], let cachedDuration = cachedDurations[index] {
+            longestSide = cachedSide
+            duration = cachedDuration
+        } else {
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] ?? [:]
+            let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 1
+            let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 1
+            longestSide = max(1, max(width, height))
+            var delay = 0.1
+            for (dictionary, unclamped, clamped) in [
+                (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
+                (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
+                (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime)
+            ] {
+                if let metadata = properties[dictionary] as? [CFString: Any],
+                   let value = (metadata[unclamped] ?? metadata[clamped]) as? NSNumber {
+                    delay = value.doubleValue
+                    break
+                }
+            }
+            duration = delay.isFinite && delay >= 0.02 ? delay : 0.1
+            cachedLongestSide[index] = longestSide
+            cachedDurations[index] = duration
+        }
+        let targetSide = min(longestSide, max(1, maximumPixelSize))
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+            kCGImageSourceThumbnailMaxPixelSize: targetSide,
             kCGImageSourceShouldCacheImmediately: true
         ] as CFDictionary) else { throw URLError(.cannotDecodeContentData) }
-        var delay = 0.1
-        for (dictionary, unclamped, clamped) in [
-            (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
-            (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
-            (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime)
-        ] {
-            if let metadata = properties[dictionary] as? [CFString: Any],
-               let value = (metadata[unclamped] ?? metadata[clamped]) as? NSNumber {
-                delay = value.doubleValue
-                break
-            }
-        }
-        return Frame(image: image, duration: delay.isFinite && delay >= 0.02 ? delay : 0.1)
+        return Frame(image: image, duration: duration)
     }
 }

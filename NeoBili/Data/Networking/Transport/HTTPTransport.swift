@@ -15,23 +15,28 @@ public struct HTTPTransport: Sendable {
     }
 
     func data(for request: URLRequest, retries: Int) async throws -> (Data, URLResponse) {
+        let diagnosticsEnabled = diagnostics.isEnabled
         var attempt = 0
         while true {
             try Task.checkCancellation()
-            let diagnosticID = await diagnostics.begin(request, attempt: attempt)
+            let diagnosticID = diagnosticsEnabled ? await diagnostics.begin(request, attempt: attempt) : nil
             do {
                 let result = try await session.data(for: request)
-                if !AppNetwork.isRegression, let http = result.1 as? HTTPURLResponse {
+                if !AppNetwork.isRegression,
+                   request.value(forHTTPHeaderField: "x-bili-ticket") != nil,
+                   let http = result.1 as? HTTPURLResponse {
                     await observeResponse(http, request)
                 }
-                await diagnostics.finish(diagnosticID, data: result.0, response: result.1)
+                if let diagnosticID {
+                    await diagnostics.finish(diagnosticID, data: result.0, response: result.1)
+                }
                 return result
             } catch let error as URLError where attempt < retries && Self.isRetryable(error) {
-                await diagnostics.fail(diagnosticID, error: error)
+                if let diagnosticID { await diagnostics.fail(diagnosticID, error: error) }
                 attempt += 1
                 try await Task.sleep(for: .milliseconds(500 * attempt))
             } catch {
-                await diagnostics.fail(diagnosticID, error: error)
+                if let diagnosticID { await diagnostics.fail(diagnosticID, error: error) }
                 throw error
             }
         }

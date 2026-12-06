@@ -21,6 +21,8 @@ public actor RecommendationDiagnostics {
     private let directory: URL
     private let limit: Int
     private let enabled: @Sendable () -> Bool
+    private let iso8601 = ISO8601DateFormatter()
+    nonisolated var isEnabled: Bool { enabled() }
     #if DEBUG
     private static let logsThisLaunch = ProcessInfo.processInfo.environment["NEOBILI_RECOMMENDATION_LOGGING"] == "1"
     #endif
@@ -108,7 +110,7 @@ public actor RecommendationDiagnostics {
     private func append(_ fields: [String: Any]) {
         do {
             var fields = fields
-            fields["time"] = ISO8601DateFormatter().string(from: Date())
+            fields["time"] = iso8601.string(from: Date())
             var data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
             data.append(10)
             guard data.count <= limit else { return }

@@ -263,8 +263,12 @@ private struct ThreePointEntry: Decodable {
 
 private extension KeyedDecodingContainer {
     func integer(_ key: Key) -> Int? {
+        guard contains(key), (try? decodeNil(forKey: key)) != true else { return nil }
         if let value = try? decode(Int.self, forKey: key) { return value }
         return (try? decode(String.self, forKey: key)).flatMap(Int.init)
     }
-    func text(_ key: Key) -> String? { try? decode(String.self, forKey: key) }
+    func text(_ key: Key) -> String? {
+        guard contains(key) else { return nil }
+        return try? decodeIfPresent(String.self, forKey: key)
+    }
 }

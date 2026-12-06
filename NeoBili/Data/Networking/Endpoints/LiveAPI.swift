@@ -134,13 +134,16 @@ struct LiveAPI: Sendable {
         return url
     }
 
+    private static let queryAllowed = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~"
+    )
+
     static func makeURL(path: String, params: [String: String]) throws -> URL {
         guard var components = URLComponents(string: "https://api.live.bilibili.com/" + path) else {
             throw BiliAPIError.invalidURL
         }
-        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
         components.percentEncodedQueryItems = params.sorted { $0.key < $1.key }.map { key, value in
-            URLQueryItem(name: key, value: value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value)
+            URLQueryItem(name: key, value: value.addingPercentEncoding(withAllowedCharacters: queryAllowed) ?? value)
         }
         guard let url = components.url else { throw BiliAPIError.invalidURL }
         return url

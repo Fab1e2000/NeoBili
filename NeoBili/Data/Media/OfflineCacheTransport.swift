@@ -24,6 +24,7 @@ final class BackgroundCacheTransport: NSObject, OfflineCacheTransport, URLSessio
     private let spool: URL
     private var sessions: [Bool: URLSession] = [:]
     private let monitor: NWPathMonitor?
+    private var lastProgressTimestamp: [String: TimeInterval] = [:]
 
     init(directory: URL, enabled: Bool) {
         let stream = AsyncStream<OfflineTransferEvent>.makeStream()
@@ -90,11 +91,18 @@ final class BackgroundCacheTransport: NSObject, OfflineCacheTransport, URLSessio
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let token = downloadTask.taskDescription else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let isComplete = totalBytesExpectedToWrite > 0 && totalBytesWritten >= totalBytesExpectedToWrite
+        if !isComplete, let previous = lastProgressTimestamp[token], now - previous < 0.15 {
+            return
+        }
+        lastProgressTimestamp[token] = now
         continuation.yield(.progress(token, totalBytesWritten, totalBytesExpectedToWrite))
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard let token = downloadTask.taskDescription else { return }
+        lastProgressTimestamp.removeValue(forKey: token)
         do {
             try FileManager.default.createDirectory(at: spool, withIntermediateDirectories: true,
                 attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
@@ -113,6 +121,7 @@ final class BackgroundCacheTransport: NSObject, OfflineCacheTransport, URLSessio
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let token = task.taskDescription else { return }
+        lastProgressTimestamp.removeValue(forKey: token)
         let ns = error as NSError
         continuation.yield(.failed(token, error.localizedDescription,
             ns.userInfo[NSURLSessionDownloadTaskResumeData] as? Data,

@@ -18,8 +18,11 @@ private struct LiveRoomCardContent: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.room == rhs.room }
 
     var body: some View {
+        let topCoverShape = UnevenRoundedRectangle(topLeadingRadius: 7, bottomLeadingRadius: 0,
+                                                   bottomTrailingRadius: 0, topTrailingRadius: 7, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             CoverThumbnail(url: room.coverURL)
+                .clipShape(topCoverShape)
                 .overlay(alignment: .bottom) {
                     LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
                         .frame(height: 48)
@@ -46,7 +49,7 @@ private struct LiveRoomCardContent: View, Equatable {
 
                 HStack(spacing: 5) {
                     if let face = room.faceURL {
-                        BiliImage(url: face)
+                        BiliImage(url: face, targetSize: CGSize(width: 16, height: 16))
                             .aspectRatio(contentMode: .fill)
                             .frame(width: 16, height: 16)
                             .clipShape(Circle())
@@ -63,8 +66,7 @@ private struct LiveRoomCardContent: View, Equatable {
             .frame(minHeight: detailsHeight, alignment: .top)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .stroke(Color(uiColor: .separator).opacity(0.18), lineWidth: 0.5)

@@ -15,6 +15,7 @@ final class FollowingAllUpsModel {
     private let mid: Int
     private let loader: Loader
     private var pageSignatures: Set<Set<Int>> = []
+    @ObservationIgnored private var knownMIDs: Set<Int> = []
 
     convenience init(mid: Int, services: ApplicationServices) {
         self.init(mid: mid) { mid, page in
@@ -61,8 +62,7 @@ final class FollowingAllUpsModel {
                     hasMore = false
                     return
                 }
-                var known = Set(ups.map(\.mid))
-                let additions = result.ups.filter { known.insert($0.mid).inserted }
+                let additions = result.ups.filter { knownMIDs.insert($0.mid).inserted }
                 ups.append(contentsOf: additions)
                 hasMore = ups.count < result.total
                 if !additions.isEmpty { return }

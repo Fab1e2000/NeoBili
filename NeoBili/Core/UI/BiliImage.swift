@@ -42,9 +42,10 @@ struct BiliImage: View {
     }
 
     var body: some View {
-        let request = Request(url: url, pixelSize: pixelSize)
+        let resolvedImage = displayedImage
+        let request = resolvedImage == nil ? Request(url: url, pixelSize: pixelSize) : nil
         Group {
-            if let image = displayedImage {
+            if let image = resolvedImage {
                 image.resizable()
             } else {
                 placeholderView
@@ -52,6 +53,7 @@ struct BiliImage: View {
         }
         .modifier(MeasuredPixelSize(enabled: targetSize == nil, scale: displayScale, size: $measuredSize))
         .task(id: request) {
+            guard let request else { return }
             await load(request)
         }
     }

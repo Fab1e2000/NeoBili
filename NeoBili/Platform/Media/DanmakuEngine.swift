@@ -1,4 +1,5 @@
 import NeoBiliDomain
+import Synchronization
 import UIKit
 
 /// 弹幕渲染引擎。
@@ -82,6 +83,8 @@ final class DanmakuEngine: UIView {
     private var scrollTracks: [[ScrollItem]] = []
     private var staticTracks: [StaticItem?] = []
     private var displayLink: CADisplayLink?
+    private var staticExpiryTimer: Timer?
+    private var lastStaticTick: TimeInterval = 0
     private var lastTick: TimeInterval = 0
     private var isInBackground = false
 
@@ -90,34 +93,85 @@ final class DanmakuEngine: UIView {
     private static let disabledActions: [String: CAAction] = [
         "position": NSNull(),
         "bounds": NSNull(),
-        "contents": NSNull()
+        "contents": NSNull(),
+        "hidden": NSNull()
     ]
     private var activeCount = 0
+    private var scrollActiveCount = 0
     private var layerPool: [CALayer] = []
     private var prewarmTask: Task<Void, Never>?
     private var prewarmedThrough: TimeInterval = -.infinity
+
+    private final class BitmapKey: NSObject, @unchecked Sendable {
+        let scale: CGFloat
+        let fontSize: CGFloat
+        let color: UInt32
+        let framed: Bool
+        let text: String
+        private let cachedHash: Int
+
+        init(scale: CGFloat, fontSize: CGFloat, color: UInt32, framed: Bool, text: String) {
+            self.scale = scale
+            self.fontSize = fontSize
+            self.color = color
+            self.framed = framed
+            self.text = text
+            var hasher = Hasher()
+            hasher.combine(scale)
+            hasher.combine(fontSize)
+            hasher.combine(color)
+            hasher.combine(framed)
+            hasher.combine(text)
+            self.cachedHash = hasher.finalize()
+        }
+
+        override var hash: Int { cachedHash }
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? BitmapKey else { return false }
+            return cachedHash == other.cachedHash
+                && color == other.color
+                && framed == other.framed
+                && fontSize == other.fontSize
+                && scale == other.scale
+                && text == other.text
+        }
+    }
+
     private struct SendableBitmapCache: @unchecked Sendable {
-        let cache: NSCache<NSString, UIImage>
+        let cache: NSCache<BitmapKey, UIImage>
     }
 #if NEOBILI_REGRESSION
     /// Deterministic workload evidence for burst admission, without timing noise.
     private(set) var bitmapRequestCount = 0
     private(set) var timelineAdmissionCount = 0
-    var isTicking: Bool { displayLink != nil }
+    var isTicking: Bool { displayLink != nil || staticExpiryTimer != nil }
 #endif
 
-    private let bitmapCache: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
+    private let bitmapCache: NSCache<BitmapKey, UIImage> = {
+        let cache = NSCache<BitmapKey, UIImage>()
         cache.countLimit = 600
         cache.totalCostLimit = 24 * 1024 * 1024
         return cache
     }()
+    private nonisolated static let fontCache = Mutex<[CGFloat: UIFont]>([:])
+    private nonisolated static func cachedFont(size: CGFloat) -> UIFont {
+        fontCache.withLock { cache in
+            if let font = cache[size] { return font }
+            let font = UIFont.systemFont(ofSize: size, weight: .medium)
+            if cache.count >= 32 { cache.removeAll(keepingCapacity: true) }
+            cache[size] = font
+            return font
+        }
+    }
     // 2x keeps text legible while using 4/9 of the pixels of a 3x bitmap.
     private static let bitmapScaleLimit: CGFloat = 2
-    var renderingTime: () -> TimeInterval = { CACurrentMediaTime() }
-    var isResourceConstrained: () -> Bool = {
+    private var cachedResourceConstrained: Bool = {
         ProcessInfo.processInfo.isLowPowerModeEnabled ||
             ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+    }()
+    var renderingTime: () -> TimeInterval = { CACurrentMediaTime() }
+    lazy var isResourceConstrained: () -> Bool = { [weak self] in
+        self?.cachedResourceConstrained ?? false
     }
     private var rasterWindowStart: TimeInterval = -.infinity
     private var rasterCount = 0
@@ -156,6 +210,15 @@ final class DanmakuEngine: UIView {
             name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(willEnterForeground),
             name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(resourceStateDidChange),
+            name: .NSProcessInfoPowerStateDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(resourceStateDidChange),
+            name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
+    }
+
+    @objc private func resourceStateDidChange() {
+        cachedResourceConstrained = ProcessInfo.processInfo.isLowPowerModeEnabled ||
+            ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -234,7 +297,7 @@ final class DanmakuEngine: UIView {
     }
 
     private struct PrewarmJob: Sendable {
-        let key: String
+        let key: BitmapKey
         let text: String
         let color: UInt32
         let framed: Bool
@@ -264,9 +327,9 @@ final class DanmakuEngine: UIView {
             idx += 1
             if !item.isScroll && (item.isTop ? blockTop : blockBottom) { continue }
             let color = colored ? item.color : 0xFFFFFF
-            let keyString = Self.cacheKeyString(scale: scale, fontSize: fontSize, color: color, framed: item.isSelf, text: item.text)
-            if cache.object(forKey: keyString as NSString) == nil {
-                jobs.append(PrewarmJob(key: keyString, text: item.text, color: color, framed: item.isSelf))
+            let key = BitmapKey(scale: scale, fontSize: fontSize, color: color, framed: item.isSelf, text: item.text)
+            if cache.object(forKey: key) == nil {
+                jobs.append(PrewarmJob(key: key, text: item.text, color: color, framed: item.isSelf))
             }
         }
         guard !jobs.isEmpty else { return }
@@ -275,12 +338,11 @@ final class DanmakuEngine: UIView {
         prewarmTask = Task.detached(priority: .utility) { [jobs, sendableCache, fontSize, scale] in
             for job in jobs {
                 if Task.isCancelled { return }
-                let nsKey = job.key as NSString
-                if sendableCache.cache.object(forKey: nsKey) != nil { continue }
+                if sendableCache.cache.object(forKey: job.key) != nil { continue }
                 let (image, cost) = Self.renderBitmap(text: job.text, color: job.color, fontSize: fontSize,
                                                       framed: job.framed, scale: scale)
                 if Task.isCancelled { return }
-                sendableCache.cache.setObject(image, forKey: nsKey, cost: cost)
+                sendableCache.cache.setObject(image, forKey: job.key, cost: cost)
             }
         }
     }
@@ -296,10 +358,16 @@ final class DanmakuEngine: UIView {
         prewarmTask?.cancel()
         prewarmTask = nil
         prewarmedThrough = -.infinity
-        for sublayer in self.layer.sublayers ?? [] { recycle(sublayer) }
+        for track in scrollTracks {
+            for item in track { recycle(item.layer) }
+        }
+        for item in staticTracks {
+            if let item { recycle(item.layer) }
+        }
         scrollTracks = scrollTracks.map { _ in [] }
         staticTracks = staticTracks.map { _ in nil }
         activeCount = 0
+        scrollActiveCount = 0
         stopTicking()
         injectedThrough = time
         // 时间轴已排序，长视频 seek 不必从开头扫描全部弹幕。
@@ -356,7 +424,7 @@ final class DanmakuEngine: UIView {
             scrollTracks.append(contentsOf: Array(repeating: [], count: scroll - scrollTracks.count))
         } else if scrollTracks.count > scroll {
             for track in scrollTracks.dropFirst(scroll) {
-                for item in track { recycle(item.layer); activeCount -= 1 }
+                for item in track { recycle(item.layer); activeCount -= 1; scrollActiveCount -= 1 }
             }
             scrollTracks.removeLast(scrollTracks.count - scroll)
         }
@@ -434,6 +502,7 @@ final class DanmakuEngine: UIView {
         let y = rowHeight / 2 + rowHeight * CGFloat(trackIndex)
         if isScroll {
             scrollTracks[trackIndex].append(ScrollItem(layer: layer, width: width, speed: scrollSpeed, x: viewportWidth))
+            scrollActiveCount += 1
             layer.position = CGPoint(x: viewportWidth + width / 2, y: y)
         } else {
             staticTracks[trackIndex] = StaticItem(layer: layer, remaining: max(staticDuration, 1))
@@ -462,6 +531,7 @@ final class DanmakuEngine: UIView {
     }
 
     private func install(_ layer: CALayer) {
+        layer.isHidden = false
         if layer.superlayer == nil { self.layer.addSublayer(layer) }
         activeCount += 1
         startTickingIfNeeded()
@@ -482,25 +552,56 @@ final class DanmakuEngine: UIView {
     }
 
     private func startTickingIfNeeded() {
-        guard window != nil, displayLink == nil, activeCount > 0,
+        guard window != nil, activeCount > 0,
               !isInBackground, !isSuppressed,
               !(mode == .video && isTimelinePaused) else { return }
-        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        // 视频页弹幕不设 preferred=60，避免在 ProMotion 屏幕上把系统刷新率仲裁拉向 60Hz 而拖慢下方列表滚动。
-        let maximum = mode == .video ? Float(window?.windowScene?.screen.maximumFramesPerSecond ?? 60) : 60
-        link.preferredFrameRateRange = CAFrameRateRange(
-            minimum: min(30, maximum),
-            maximum: maximum,
-            preferred: mode == .video ? nil : min(60, maximum)
-        )
-        link.add(to: .main, forMode: .common)
-        displayLink = link
-        lastTick = CACurrentMediaTime()
+        if scrollActiveCount > 0 {
+            staticExpiryTimer?.invalidate()
+            staticExpiryTimer = nil
+            guard displayLink == nil else { return }
+            let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            // 视频页弹幕不设 preferred=60，避免在 ProMotion 屏幕上把系统刷新率仲裁拉向 60Hz 而拖慢下方列表滚动。
+            let maximum = mode == .video ? Float(window?.windowScene?.screen.maximumFramesPerSecond ?? 60) : 60
+            link.preferredFrameRateRange = CAFrameRateRange(
+                minimum: min(30, maximum),
+                maximum: maximum,
+                preferred: mode == .video ? nil : min(60, maximum)
+            )
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+            lastTick = CACurrentMediaTime()
+        } else {
+            // Only static (top/bottom) danmaku are on screen: schedule a one-shot timer
+            // for the earliest expiry instead of waking MainActor at 60-120Hz.
+            displayLink?.invalidate()
+            displayLink = nil
+            scheduleStaticExpiryTimer()
+        }
+    }
+
+    private func scheduleStaticExpiryTimer() {
+        staticExpiryTimer?.invalidate()
+        staticExpiryTimer = nil
+        guard let soonest = staticTracks.compactMap({ $0?.remaining }).min() else { return }
+        lastStaticTick = CACurrentMediaTime()
+        let timer = Timer(timeInterval: max(0.05, soonest), repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let now = CACurrentMediaTime()
+                let dt = min(max(0, now - self.lastStaticTick), 10)
+                self.lastStaticTick = now
+                self.advance(by: dt)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        staticExpiryTimer = timer
     }
 
     private func stopTicking() {
         displayLink?.invalidate()
         displayLink = nil
+        staticExpiryTimer?.invalidate()
+        staticExpiryTimer = nil
     }
 
     @objc private func tick(_ link: CADisplayLink) {
@@ -518,7 +619,9 @@ final class DanmakuEngine: UIView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         for index in scrollTracks.indices {
-            activeCount -= advanceTrack(&scrollTracks[index], by: CGFloat(max(0, dt)))
+            let expired = advanceTrack(&scrollTracks[index], by: CGFloat(max(0, dt)))
+            activeCount -= expired
+            scrollActiveCount -= expired
         }
         for index in staticTracks.indices {
             guard var item = staticTracks[index] else { continue }
@@ -531,7 +634,15 @@ final class DanmakuEngine: UIView {
                 staticTracks[index] = item
             }
         }
-        if activeCount == 0 { stopTicking() }
+        if activeCount == 0 {
+            stopTicking()
+        } else if scrollActiveCount == 0 {
+            if displayLink != nil {
+                displayLink?.invalidate()
+                displayLink = nil
+            }
+            if window != nil { scheduleStaticExpiryTimer() }
+        }
     }
 
     /// Stable in-place compaction keeps each lane's buffer across display-link
@@ -570,10 +681,12 @@ final class DanmakuEngine: UIView {
     }
 
     private func recycle(_ layer: CALayer) {
-        layer.removeFromSuperlayer()
+        layer.isHidden = true
         layer.contents = nil
         if layerPool.count < Self.maximumActiveLayers {
             layerPool.append(layer)
+        } else {
+            layer.removeFromSuperlayer()
         }
     }
 
@@ -584,26 +697,16 @@ final class DanmakuEngine: UIView {
     private nonisolated static let selfFrameWidth: CGFloat = 1.5
     private nonisolated static let selfFramePadding: CGFloat = 2
 
-    private nonisolated static func cacheKeyString(scale: CGFloat, fontSize: CGFloat, color: UInt32,
-                                                   framed: Bool, text: String) -> String {
-        "\(scale)|\(fontSize)|\(color)|\(framed)|\(text)"
-    }
-
-    private nonisolated static func cacheKey(scale: CGFloat, fontSize: CGFloat, color: UInt32,
-                                             framed: Bool, text: String) -> NSString {
-        cacheKeyString(scale: scale, fontSize: fontSize, color: color, framed: framed, text: text) as NSString
-    }
-
     private static func bitmapImage(for text: String, color: UInt32, fontSize: CGFloat, framed: Bool,
-                                    cache: NSCache<NSString, UIImage>, scale: CGFloat,
+                                    cache: NSCache<BitmapKey, UIImage>, scale: CGFloat,
                                     canPlace: (CGFloat) -> Bool, hasBudget: () -> Bool, canRasterize: () -> Bool) -> UIImage? {
-        let key = cacheKey(scale: scale, fontSize: fontSize, color: color, framed: framed, text: text)
+        let key = BitmapKey(scale: scale, fontSize: fontSize, color: color, framed: framed, text: text)
         if let image = cache.object(forKey: key) {
             guard canPlace(image.size.width) else { return nil }
             return image
         }
         guard hasBudget() else { return nil }
-        let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+        let font = cachedFont(size: fontSize)
         let textColor = Self.color(from: color)
         let stroke: CGFloat = 8
         let attributes: [NSAttributedString.Key: Any] = [
@@ -627,7 +730,7 @@ final class DanmakuEngine: UIView {
 
     private nonisolated static func renderBitmap(text: String, color: UInt32, fontSize: CGFloat,
                                                  framed: Bool, scale: CGFloat) -> (UIImage, Int) {
-        let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+        let font = cachedFont(size: fontSize)
         let textColor = Self.color(from: color)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
@@ -651,14 +754,17 @@ final class DanmakuEngine: UIView {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = false
+        // Standard 8-bit sRGB halves bitmap memory and GPU texture upload bandwidth vs RGBA16F on P3 screens.
+        format.preferredRange = .standard
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let fillAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textColor]
+        let nsText = text as NSString
         let image = renderer.image { _ in
             let origin = CGPoint(x: horizontalInset, y: inset)
             // Stroke and fill in separate passes: an attributed-string stroke
             // is centered on the glyph edge and otherwise eats into the stems.
-            (text as NSString).draw(at: origin, withAttributes: strokeAttributes)
-            (text as NSString).draw(at: origin, withAttributes: fillAttributes)
+            nsText.draw(at: origin, withAttributes: strokeAttributes)
+            nsText.draw(at: origin, withAttributes: fillAttributes)
             if framed {
                 let frame = CGRect(origin: .zero, size: size).insetBy(dx: selfFrameWidth / 2, dy: selfFrameWidth / 2)
                 selfFrameColor.setStroke()

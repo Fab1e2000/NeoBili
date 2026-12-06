@@ -1,6 +1,13 @@
 import NeoBiliDomain
 import SwiftUI
 
+/// Isolate 60-120Hz scrub position updates so dragging the timeline never
+/// invalidates PlayerControlsOverlay or rebuilds Liquid Glass chrome.
+@MainActor @Observable
+private final class PlayerScrubProgressBox {
+    var time: Double = 0
+}
+
 /// 原生按钮、菜单与滑杆组成媒体控制层；手势区域与稳定的视频渲染层分别管理。
 struct PlayerControlsOverlay: View {
     @Environment(\.applicationServices) private var services
@@ -26,7 +33,7 @@ struct PlayerControlsOverlay: View {
     var hasEpisodes = false
 
     @State private var isScrubbing = false
-    @State private var scrubTime: Double = 0
+    @State private var scrubBox = PlayerScrubProgressBox()
     @State private var isGestureSeeking = false
     @State private var seekTask: Task<Void, Never>?
     @State private var hideTask: Task<Void, Never>?
@@ -40,9 +47,11 @@ struct PlayerControlsOverlay: View {
     // Defer observable reads to the timeline, storyboard warmup and seek start.
     // Reading currentTime here in the overlay body would invalidate all menus at 10Hz.
     private var progressSource: PlayerProgressSource {
-        PlayerProgressSource(previewStore: viewModel.isOffline ? nil : viewModel.storyboardStore) {
-            .init(position: isScrubbing ? scrubTime : viewModel.currentTime,
-                  duration: viewModel.duration, buffered: viewModel.bufferedTime,
+        let scrubbing = isScrubbing
+        let box = scrubBox
+        return PlayerProgressSource(previewStore: viewModel.isOffline ? nil : viewModel.storyboardStore) {
+            .init(position: scrubbing ? box.time : viewModel.currentTime,
+                  duration: viewModel.duration, buffered: 0,
                   previewVideo: viewModel.isOffline ? nil : VideoPreviewID(bvid: viewModel.bvid, cid: viewModel.cid),
                   chapters: viewModel.chapters)
         }
@@ -105,8 +114,8 @@ struct PlayerControlsOverlay: View {
                 .transition(.opacity)
             }
         }
-        .task(id: canControlPlayback) {
-            guard canControlPlayback, !viewModel.isOffline else { return }
+        .task(id: showsControls && canControlPlayback) {
+            guard showsControls, canControlPlayback, !viewModel.isOffline else { return }
             await viewModel.storyboardStore.load(VideoPreviewID(bvid: viewModel.bvid, cid: viewModel.cid))
             await viewModel.storyboardStore.prepare(at: viewModel.currentTime)
         }
@@ -271,14 +280,14 @@ struct PlayerControlsOverlay: View {
         keepsControlsForMenu = false
         hideTask?.cancel()
         seekTask?.cancel()
-        isScrubbing = true
-        scrubTime = time
+        if !isScrubbing { isScrubbing = true }
+        scrubBox.time = time
     }
 
     private func endScrub(at time: Double) {
         guard canControlPlayback else { return }
-        isScrubbing = true
-        scrubTime = time
+        if !isScrubbing { isScrubbing = true }
+        scrubBox.time = time
         seekTask?.cancel()
         seekTask = Task {
             await viewModel.seek(to: time)

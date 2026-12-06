@@ -54,11 +54,6 @@ struct RootView: View {
         _appUpdate = State(initialValue: appUpdate)
     }
 
-    private var onlinePlaybackActive: Bool {
-        nowPlaying.offline == nil && (nowPlaying.player != nil || nowPlaying.livePlayer != nil)
-            && (nowPlaying.isLoading || nowPlaying.isPlaying)
-    }
-
     var body: some View {
         TabView(selection: tabSelection) {
             // 顺序和显示与否来自设置；各页以自身为 id，调整顺序不会重建页面和丢失状态。
@@ -87,13 +82,16 @@ struct RootView: View {
             }.frame(width: 0, height: 0)
         }
         .tint(AppTheme.selected(themeID).color)
-        .tabBarMinimizeBehavior(miniPlayerEnabled && !nowPlaying.holdsTabBarMinimize ? .onScrollDown : .never)
+        .modifier(RootTabBarMinimizeModifier(nowPlaying: nowPlaying, miniPlayerEnabled: miniPlayerEnabled))
         #if PERFORMANCE_DEMO
         .onChange(of: StallContext(selectedTab: displayedTab.rawValue, playerExpanded: nowPlaying.isExpanded,
                                    playing: nowPlaying.isPlaying), initial: true) { _, context in
             StallMonitor.shared.context = context
         }
         #endif
+        .background {
+            OnlinePlaybackOfflineBridge(nowPlaying: nowPlaying, offlineCache: offlineCache)
+        }
         .onChange(of: miniPlayerEnabled) { nowPlaying.applyMiniPlayerSetting() }
         .tabMiniPlayerHost(isActive: { !nowPlaying.isServiceSheetPresented }, transitionNamespace: videoTransition)
         // 提示浮层只包住 TabView，不要包住下面那个 fullScreenCover。
@@ -127,9 +125,6 @@ struct RootView: View {
         // 「我的」页在恢复完成前不会闪出登录按钮。
         .task { await account.restoreSessionIfNeeded() }
         .task { await appUpdate.checkAutomaticallyIfNeeded() }
-        .task(id: onlinePlaybackActive) { [active = onlinePlaybackActive] in
-            await offlineCache.service.setOnlinePlaybackActive(active)
-        }
         .task(id: "\(themeID)-\(scenePhase == .active)") {
             guard scenePhase == .active else { return }
             // Coalesce rapid taps before asking the system to change the icon.
@@ -263,6 +258,37 @@ struct RootView: View {
 
 #Preview {
     RootView()
+}
+
+/// Isolate playback/loading state from RootView.body so play/pause/buffer changes
+/// never rebuild the root TabView or any mounted tab.
+private struct OnlinePlaybackOfflineBridge: View {
+    let nowPlaying: NowPlayingStore
+    let offlineCache: OfflineCacheStore
+
+    private var onlinePlaybackActive: Bool {
+        nowPlaying.offline == nil && (nowPlaying.player != nil || nowPlaying.livePlayer != nil)
+            && (nowPlaying.isLoading || nowPlaying.isPlaying)
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task(id: onlinePlaybackActive) { [active = onlinePlaybackActive] in
+                await offlineCache.service.setOnlinePlaybackActive(active)
+            }
+    }
+}
+
+private struct RootTabBarMinimizeModifier: ViewModifier {
+    let nowPlaying: NowPlayingStore
+    let miniPlayerEnabled: Bool
+
+    func body(content: Content) -> some View {
+        content.tabBarMinimizeBehavior(miniPlayerEnabled && !nowPlaying.holdsTabBarMinimize ? .onScrollDown : .never)
+    }
 }
 
 /// Search typing observes the query inside its own tab, leaving the root's
