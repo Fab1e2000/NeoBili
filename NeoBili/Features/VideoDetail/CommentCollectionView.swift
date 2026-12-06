@@ -98,6 +98,7 @@ struct CommentCollectionView: UIViewRepresentable {
         private var requestedEnvironment: CommentGeometryEnvironment?
         private var environment = EnvironmentValues()
         private var actions: CommentRowActions
+        private var cachedNativeActions: NativeCommentActions?
         private var layoutTask: Task<Void, Never>?
         private var layoutVersion = 0
         private var requestedRevision: Int?
@@ -197,6 +198,7 @@ struct CommentCollectionView: UIViewRepresentable {
             self.worker = worker
             self.environment = environment
             if modelChanged { resetRowsForModelChange() }
+            if registryChanged { cachedNativeActions = nil }
             let registry = environment.commentMenuRegistry?.markers
             if menuCoordinator?.registry !== registry || modelChanged {
                 menuCoordinator?.detach()
@@ -524,8 +526,9 @@ struct CommentCollectionView: UIViewRepresentable {
             bind(cell, row: rows[index], geometry: rowGeometries[index])
         }
 
-        private func bind(_ cell: NativeCommentCell, row: CommentRowModel, geometry: CommentRowGeometry) {
-            let actions = NativeCommentActions(
+        private func nativeActions() -> NativeCommentActions {
+            if let cached = cachedNativeActions { return cached }
+            let built = NativeCommentActions(
                 author: { [weak self] in self?.environment.openCommentAuthor?($0) },
                 link: { [weak self] url in
                     if let time = CommentTimeLinks.seconds(from: url) { self?.environment.commentTimeJump?(time) }
@@ -540,7 +543,12 @@ struct CommentCollectionView: UIViewRepresentable {
                 thread: { [weak self] in self?.environment.openCommentThread($0) },
                 picture: { [weak self] in self?.environment.openImageViewer($0) },
                 menu: environment.commentMenuRegistry)
-            cell.configure(row: row, layout: geometry, actions: actions,
+            cachedNativeActions = built
+            return built
+        }
+
+        private func bind(_ cell: NativeCommentCell, row: CommentRowModel, geometry: CommentRowGeometry) {
+            cell.configure(row: row, layout: geometry, actions: nativeActions(),
                            store: environment.commentEmoteStore, pipeline: environment.imagePipeline)
         }
 

@@ -45,6 +45,8 @@ final class DanmakuEngine: UIView {
         guard oldValue != isSuppressed else { return }
         if isSuppressed {
             suppressedTime = nil
+            prewarmTask?.cancel()
+            prewarmTask = nil
             stopTicking()
         } else if let time = suppressedTime {
             // 播放继续而画面收起时，只同步游标；恢复不能补发整段历史弹幕。
@@ -85,7 +87,18 @@ final class DanmakuEngine: UIView {
 
     /// 活动图层硬上限：防御异常刷屏把合成器压垮，超出的直接丢弃。
     private static let maximumActiveLayers = 90
+    private static let disabledActions: [String: CAAction] = [
+        "position": NSNull(),
+        "bounds": NSNull(),
+        "contents": NSNull()
+    ]
     private var activeCount = 0
+    private var layerPool: [CALayer] = []
+    private var prewarmTask: Task<Void, Never>?
+    private var prewarmedThrough: TimeInterval = -.infinity
+    private struct SendableBitmapCache: @unchecked Sendable {
+        let cache: NSCache<NSString, UIImage>
+    }
 #if NEOBILI_REGRESSION
     /// Deterministic workload evidence for burst admission, without timing noise.
     private(set) var bitmapRequestCount = 0
@@ -152,7 +165,13 @@ final class DanmakuEngine: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { stopTicking() } else { startTickingIfNeeded() }
+        if window == nil {
+            prewarmTask?.cancel()
+            prewarmTask = nil
+            stopTicking()
+        } else {
+            startTickingIfNeeded()
+        }
     }
 
     override func layoutSubviews() {
@@ -211,6 +230,59 @@ final class DanmakuEngine: UIView {
             }
         }
         injectedThrough = currentTime
+        schedulePrewarmIfNeeded(at: currentTime)
+    }
+
+    private struct PrewarmJob: Sendable {
+        let key: String
+        let text: String
+        let color: UInt32
+        let framed: Bool
+    }
+
+    /// 后台预渲染未来 1.5 秒内即将进入画面的弹幕位图，避免主线程在滚动/播放时被 CoreText 光栅化卡顿。
+    private func schedulePrewarmIfNeeded(at currentTime: TimeInterval) {
+        guard !RuntimePolicy.isRegression, mode == .video, window != nil,
+              !isInBackground, !isSuppressed, !isTimelinePaused,
+              !isResourceConstrained(),
+              currentTime + 0.5 >= prewarmedThrough,
+              cursorIndex < items.count else { return }
+        let horizon = currentTime + 1.5
+        prewarmedThrough = horizon
+        let scale = min(window?.screen.scale ?? traitCollection.displayScale, Self.bitmapScaleLimit)
+        let fontSize = self.fontSize
+        let colored = self.coloredEnabled
+        let blockTop = self.blockTop
+        let blockBottom = self.blockBottom
+        let cache = bitmapCache
+        var jobs: [PrewarmJob] = []
+        jobs.reserveCapacity(24)
+        var idx = cursorIndex
+        while idx < items.count && jobs.count < 24 {
+            let item = items[idx]
+            if item.time > horizon { break }
+            idx += 1
+            if !item.isScroll && (item.isTop ? blockTop : blockBottom) { continue }
+            let color = colored ? item.color : 0xFFFFFF
+            let keyString = Self.cacheKeyString(scale: scale, fontSize: fontSize, color: color, framed: item.isSelf, text: item.text)
+            if cache.object(forKey: keyString as NSString) == nil {
+                jobs.append(PrewarmJob(key: keyString, text: item.text, color: color, framed: item.isSelf))
+            }
+        }
+        guard !jobs.isEmpty else { return }
+        prewarmTask?.cancel()
+        let sendableCache = SendableBitmapCache(cache: cache)
+        prewarmTask = Task.detached(priority: .utility) { [jobs, sendableCache, fontSize, scale] in
+            for job in jobs {
+                if Task.isCancelled { return }
+                let nsKey = job.key as NSString
+                if sendableCache.cache.object(forKey: nsKey) != nil { continue }
+                let (image, cost) = Self.renderBitmap(text: job.text, color: job.color, fontSize: fontSize,
+                                                      framed: job.framed, scale: scale)
+                if Task.isCancelled { return }
+                sendableCache.cache.setObject(image, forKey: nsKey, cost: cost)
+            }
+        }
     }
 
     func seek(to time: TimeInterval) {
@@ -221,7 +293,10 @@ final class DanmakuEngine: UIView {
     /// 清空画面并重置注入游标；`keepTimelineAt` 为 seek 后的新位置。
     func clear(keepTimelineAt time: TimeInterval) {
         suppressedTime = nil
-        for sublayer in self.layer.sublayers ?? [] { sublayer.removeFromSuperlayer() }
+        prewarmTask?.cancel()
+        prewarmTask = nil
+        prewarmedThrough = -.infinity
+        for sublayer in self.layer.sublayers ?? [] { recycle(sublayer) }
         scrollTracks = scrollTracks.map { _ in [] }
         staticTracks = staticTracks.map { _ in nil }
         activeCount = 0
@@ -281,14 +356,14 @@ final class DanmakuEngine: UIView {
             scrollTracks.append(contentsOf: Array(repeating: [], count: scroll - scrollTracks.count))
         } else if scrollTracks.count > scroll {
             for track in scrollTracks.dropFirst(scroll) {
-                for item in track { item.layer.removeFromSuperlayer(); activeCount -= 1 }
+                for item in track { recycle(item.layer); activeCount -= 1 }
             }
             scrollTracks.removeLast(scrollTracks.count - scroll)
         }
         let staticCount = max(1, Int(bounds.height / rowHeight))
         if staticTracks.count != staticCount {
             resizeTracked(&staticTracks, to: staticCount) { item in
-                item.layer.removeFromSuperlayer()
+                recycle(item.layer)
                 activeCount -= 1
             }
         }
@@ -338,22 +413,23 @@ final class DanmakuEngine: UIView {
 #endif
         var trackIndex = firstTrackIndex
         var scrollSpeed: CGFloat = 0
-        guard let layer = Self.bitmap(for: item.text, color: coloredEnabled ? item.color : 0xFFFFFF, fontSize: fontSize,
-                                      framed: item.isSelf, cache: bitmapCache,
-                                      scale: min(window?.screen.scale ?? traitCollection.displayScale,
-                                                 Self.bitmapScaleLimit),
-                                      canPlace: { [self] width in
-                                          guard isScroll else { return true }
-                                          let speed = (viewportWidth + width) / CGFloat(max(scrollDuration, 1))
-                                          guard let index = scrollTrackIndex(startingAt: firstTrackIndex,
-                                                                             viewportWidth: viewportWidth,
-                                                                             speed: speed) else { return false }
-                                          trackIndex = index
-                                          scrollSpeed = speed
-                                          return true
-                                      },
-                                      hasBudget: { [self] in hasRasterizationBudget() },
-                                      canRasterize: { [self] in admitRasterization() }) else { return nil }
+        guard let image = Self.bitmapImage(for: item.text, color: coloredEnabled ? item.color : 0xFFFFFF, fontSize: fontSize,
+                                           framed: item.isSelf, cache: bitmapCache,
+                                           scale: min(window?.screen.scale ?? traitCollection.displayScale,
+                                                      Self.bitmapScaleLimit),
+                                           canPlace: { [self] width in
+                                               guard isScroll else { return true }
+                                               let speed = (viewportWidth + width) / CGFloat(max(scrollDuration, 1))
+                                               guard let index = scrollTrackIndex(startingAt: firstTrackIndex,
+                                                                                  viewportWidth: viewportWidth,
+                                                                                  speed: speed) else { return false }
+                                               trackIndex = index
+                                               scrollSpeed = speed
+                                               return true
+                                           },
+                                           hasBudget: { [self] in hasRasterizationBudget() },
+                                           canRasterize: { [self] in admitRasterization() }) else { return nil }
+        let layer = dequeueLayer(for: image)
         let width = layer.bounds.width
         let y = rowHeight / 2 + rowHeight * CGFloat(trackIndex)
         if isScroll {
@@ -395,6 +471,8 @@ final class DanmakuEngine: UIView {
 
     @objc private func didEnterBackground() {
         isInBackground = true
+        prewarmTask?.cancel()
+        prewarmTask = nil
         stopTicking()
     }
 
@@ -408,9 +486,13 @@ final class DanmakuEngine: UIView {
               !isInBackground, !isSuppressed,
               !(mode == .video && isTimelinePaused) else { return }
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        // Text motion does not need to drive a ProMotion display at 120 Hz.
-        // Let the system lower the rate when energy constraints require it.
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        // 视频页弹幕不设 preferred=60，避免在 ProMotion 屏幕上把系统刷新率仲裁拉向 60Hz 而拖慢下方列表滚动。
+        let maximum = mode == .video ? Float(window?.windowScene?.screen.maximumFramesPerSecond ?? 60) : 60
+        link.preferredFrameRateRange = CAFrameRateRange(
+            minimum: min(30, maximum),
+            maximum: maximum,
+            preferred: mode == .video ? nil : min(60, maximum)
+        )
         link.add(to: .main, forMode: .common)
         displayLink = link
         lastTick = CACurrentMediaTime()
@@ -436,13 +518,13 @@ final class DanmakuEngine: UIView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         for index in scrollTracks.indices {
-            activeCount -= Self.advanceTrack(&scrollTracks[index], by: CGFloat(max(0, dt)))
+            activeCount -= advanceTrack(&scrollTracks[index], by: CGFloat(max(0, dt)))
         }
         for index in staticTracks.indices {
             guard var item = staticTracks[index] else { continue }
             item.remaining -= max(0, dt)
             if item.remaining <= 0 {
-                item.layer.removeFromSuperlayer()
+                recycle(item.layer)
                 activeCount -= 1
                 staticTracks[index] = nil
             } else {
@@ -455,13 +537,13 @@ final class DanmakuEngine: UIView {
     /// Stable in-place compaction keeps each lane's buffer across display-link
     /// ticks, including frames that expire multiple comments. The last survivor
     /// must remain the newest one because admission uses it for collision checks.
-    private static func advanceTrack(_ track: inout [ScrollItem], by dt: CGFloat) -> Int {
+    private func advanceTrack(_ track: inout [ScrollItem], by dt: CGFloat) -> Int {
         var survivorCount = 0
         for index in track.indices {
             var item = track[index]
             item.x -= dt * item.speed
             if item.x + item.width <= 0 {
-                item.layer.removeFromSuperlayer()
+                recycle(item.layer)
             } else {
                 item.layer.position.x = item.x + item.width / 2
                 track[survivorCount] = item
@@ -473,32 +555,60 @@ final class DanmakuEngine: UIView {
         return expiredCount
     }
 
+    private func dequeueLayer(for image: UIImage) -> CALayer {
+        let layer: CALayer
+        if let reused = layerPool.popLast() {
+            layer = reused
+        } else {
+            layer = CALayer()
+            layer.actions = Self.disabledActions
+        }
+        layer.bounds = CGRect(origin: .zero, size: image.size)
+        layer.contents = image.cgImage
+        layer.contentsScale = image.scale
+        return layer
+    }
+
+    private func recycle(_ layer: CALayer) {
+        layer.removeFromSuperlayer()
+        layer.contents = nil
+        if layerPool.count < Self.maximumActiveLayers {
+            layerPool.append(layer)
+        }
+    }
+
     // MARK: - 位图渲染
 
     /// 自己发送的弹幕外框：颜色、线宽与 PiliPlus（canvas_danmaku）一致，左右比文字多留一点空隙。
-    private static let selfFrameColor = UIColor.systemGreen
-    private static let selfFrameWidth: CGFloat = 1.5
-    private static let selfFramePadding: CGFloat = 2
+    private nonisolated static let selfFrameColor = UIColor.systemGreen
+    private nonisolated static let selfFrameWidth: CGFloat = 1.5
+    private nonisolated static let selfFramePadding: CGFloat = 2
 
-    private static func bitmap(for text: String, color: UInt32, fontSize: CGFloat, framed: Bool,
-                               cache: NSCache<NSString, UIImage>, scale: CGFloat,
-                               canPlace: (CGFloat) -> Bool, hasBudget: () -> Bool, canRasterize: () -> Bool) -> CALayer? {
-        let key = "\(scale)|\(fontSize)|\(color)|\(framed)|\(text)" as NSString
+    private nonisolated static func cacheKeyString(scale: CGFloat, fontSize: CGFloat, color: UInt32,
+                                                   framed: Bool, text: String) -> String {
+        "\(scale)|\(fontSize)|\(color)|\(framed)|\(text)"
+    }
+
+    private nonisolated static func cacheKey(scale: CGFloat, fontSize: CGFloat, color: UInt32,
+                                             framed: Bool, text: String) -> NSString {
+        cacheKeyString(scale: scale, fontSize: fontSize, color: color, framed: framed, text: text) as NSString
+    }
+
+    private static func bitmapImage(for text: String, color: UInt32, fontSize: CGFloat, framed: Bool,
+                                    cache: NSCache<NSString, UIImage>, scale: CGFloat,
+                                    canPlace: (CGFloat) -> Bool, hasBudget: () -> Bool, canRasterize: () -> Bool) -> UIImage? {
+        let key = cacheKey(scale: scale, fontSize: fontSize, color: color, framed: framed, text: text)
         if let image = cache.object(forKey: key) {
             guard canPlace(image.size.width) else { return nil }
-            let layer = CALayer()
-            layer.bounds = CGRect(origin: .zero, size: image.size)
-            layer.contents = image.cgImage
-            layer.contentsScale = image.scale
-            layer.actions = ["position": NSNull(), "bounds": NSNull(), "contents": NSNull()]
-            return layer
+            return image
         }
         guard hasBudget() else { return nil }
         let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+        let textColor = Self.color(from: color)
         let stroke: CGFloat = 8
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: Self.color(from: color),
+            .foregroundColor: textColor,
             .strokeColor: UIColor.black,
             .strokeWidth: stroke
         ]
@@ -507,18 +617,48 @@ final class DanmakuEngine: UIView {
         let horizontalInset = inset + (framed ? selfFramePadding : 0)
         let size = CGSize(width: ceil(rawSize.width) + horizontalInset * 2, height: ceil(rawSize.height) + inset * 2)
         guard canPlace(size.width), canRasterize() else { return nil }
+        let (image, cost) = Self.renderBitmap(text: text, font: font, textColor: textColor,
+                                              strokeAttributes: attributes, size: size,
+                                              horizontalInset: horizontalInset, inset: inset,
+                                              framed: framed, scale: scale)
+        cache.setObject(image, forKey: key, cost: cost)
+        return image
+    }
+
+    private nonisolated static func renderBitmap(text: String, color: UInt32, fontSize: CGFloat,
+                                                 framed: Bool, scale: CGFloat) -> (UIImage, Int) {
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+        let textColor = Self.color(from: color)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: textColor,
+            .strokeColor: UIColor.black,
+            .strokeWidth: CGFloat(8)
+        ]
+        let rawSize = (text as NSString).size(withAttributes: attributes)
+        let inset: CGFloat = 2
+        let horizontalInset = inset + (framed ? selfFramePadding : 0)
+        let size = CGSize(width: ceil(rawSize.width) + horizontalInset * 2, height: ceil(rawSize.height) + inset * 2)
+        return renderBitmap(text: text, font: font, textColor: textColor, strokeAttributes: attributes,
+                            size: size, horizontalInset: horizontalInset, inset: inset,
+                            framed: framed, scale: scale)
+    }
+
+    private nonisolated static func renderBitmap(text: String, font: UIFont, textColor: UIColor,
+                                                 strokeAttributes: [NSAttributedString.Key: Any],
+                                                 size: CGSize, horizontalInset: CGFloat, inset: CGFloat,
+                                                 framed: Bool, scale: CGFloat) -> (UIImage, Int) {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        let image = renderer.image { context in
+        let fillAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textColor]
+        let image = renderer.image { _ in
             let origin = CGPoint(x: horizontalInset, y: inset)
             // Stroke and fill in separate passes: an attributed-string stroke
             // is centered on the glyph edge and otherwise eats into the stems.
-            (text as NSString).draw(at: origin, withAttributes: attributes)
-            (text as NSString).draw(at: origin, withAttributes: [
-                .font: font, .foregroundColor: Self.color(from: color)
-            ])
+            (text as NSString).draw(at: origin, withAttributes: strokeAttributes)
+            (text as NSString).draw(at: origin, withAttributes: fillAttributes)
             if framed {
                 let frame = CGRect(origin: .zero, size: size).insetBy(dx: selfFrameWidth / 2, dy: selfFrameWidth / 2)
                 selfFrameColor.setStroke()
@@ -528,16 +668,10 @@ final class DanmakuEngine: UIView {
             }
         }
         let cost = Int(size.width * size.height * scale * scale * 4)
-        cache.setObject(image, forKey: key, cost: cost)
-        let layer = CALayer()
-        layer.bounds = CGRect(origin: .zero, size: image.size)
-        layer.contents = image.cgImage
-            layer.contentsScale = image.scale
-            layer.actions = ["position": NSNull(), "bounds": NSNull(), "contents": NSNull()]
-        return layer
+        return (image, cost)
     }
 
-    private static func color(from value: UInt32) -> UIColor {
+    private nonisolated static func color(from value: UInt32) -> UIColor {
         UIColor(red: CGFloat((value >> 16) & 0xFF) / 255,
                 green: CGFloat((value >> 8) & 0xFF) / 255,
                 blue: CGFloat(value & 0xFF) / 255,

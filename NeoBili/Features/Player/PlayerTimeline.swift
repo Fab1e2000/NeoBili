@@ -42,7 +42,20 @@ struct PlayerTimeline: View {
             let progress = progressSource.read()
             HStack(spacing: 6) {
                 if showsChapterMenuWhileEditing ?? !progress.chapters.isEmpty {
-                    chapterMenu(progress.chapters, position: progress.position, duration: progress.duration)
+                    let hasKnownDuration = progress.duration.isFinite && progress.duration > 0
+                    let currentChapter = progress.chapters.chapter(at: progress.position).flatMap {
+                        (!hasKnownDuration || $0.from < progress.duration) ? $0 : nil
+                    }
+                    PlayerChapterMenu(
+                        chapters: progress.chapters,
+                        current: currentChapter,
+                        duration: progress.duration,
+                        menuWidth: Self.chapterMenuWidth(in: width, isFullScreen: isFullScreen),
+                        canControlPlayback: canControlPlayback,
+                        onSelect: onScrubEnd,
+                        onMenuInteraction: onMenuInteraction
+                    )
+                    .equatable()
                 }
                 scrubber(progress)
             }
@@ -96,19 +109,36 @@ struct PlayerTimeline: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("player.timeline")
     }
+}
 
-    private func chapterMenu(_ chapters: [VideoChapter], position: Double, duration: Double) -> some View {
+/// 章节菜单只在章节列表、当前所处章节或可用状态变化时重建，不随 10Hz 播放进度反复重绘。
+private struct PlayerChapterMenu: View, Equatable {
+    let chapters: [VideoChapter]
+    let current: VideoChapter?
+    let duration: Double
+    let menuWidth: CGFloat
+    let canControlPlayback: Bool
+    let onSelect: (Double) -> Void
+    let onMenuInteraction: () -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.chapters == rhs.chapters
+            && lhs.current == rhs.current
+            && lhs.duration == rhs.duration
+            && lhs.menuWidth == rhs.menuWidth
+            && lhs.canControlPlayback == rhs.canControlPlayback
+    }
+
+    var body: some View {
         let hasKnownDuration = duration.isFinite && duration > 0
         func canJump(to chapter: VideoChapter) -> Bool { !hasKnownDuration || chapter.from < duration }
-        let current = chapters.chapter(at: position).flatMap { canJump(to: $0) ? $0 : nil }
         let title = current?.title ?? String(localized: "章节")
-        let menuWidth = Self.chapterMenuWidth(in: width, isFullScreen: isFullScreen)
         let isEnabled = canControlPlayback && !chapters.isEmpty
         return ZStack {
             Menu {
                 ForEach(chapters) { chapter in
                     Button {
-                        onScrubEnd(chapter.from)
+                        onSelect(chapter.from)
                     } label: {
                         let label = "\(PlaybackTime.text(chapter.from, minimumMinuteDigits: 2)) \(chapter.title)"
                         if chapter == current { Label(label, systemImage: "checkmark") }

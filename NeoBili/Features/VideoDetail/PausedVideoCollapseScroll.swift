@@ -49,6 +49,7 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
         var consume: ((CGFloat) -> CGFloat)?
         var canConsume: ((CGFloat) -> Bool)?
         private weak var scroll: UIScrollView?
+        private weak var horizontalPager: UIScrollView?
         private var geometry: VideoScrollContext?
         private var page = VideoPageSection.comments
         private var ownsInsets = false
@@ -87,6 +88,7 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
                     guard scroll !== target else { return }
                     detach()
                     scroll = target; originalInsets = target.contentInset
+                    horizontalPager = findHorizontalPager(above: target)
                     originalIndicatorTop = target.verticalScrollIndicatorInsets.top
                     readingOffset = max(0, target.contentOffset.y + target.adjustedContentInset.top)
                     lastOffset = target.contentOffset.y + target.adjustedContentInset.top
@@ -153,6 +155,7 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
             let offset = target.contentOffset.y + target.adjustedContentInset.top
             let delta = offset - lastOffset
             lastOffset = offset
+            let previousDistance = representedDistance
             let userDriven = target.isDragging || target.isDecelerating
             if geometry.isActive(page), userDriven, !horizontalPagerIsMoving() {
                 let distance = geometry.distance()
@@ -163,7 +166,9 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
                 representedDistance = geometry.distance()
             }
             readingOffset = max(0, offset - representedDistance)
-            synchronizeIndicator()
+            if representedDistance != previousDistance {
+                synchronizeIndicator()
+            }
         }
 
         /// The fixed canvas extends behind the player. Keep the thumb in its
@@ -178,12 +183,25 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
             }
         }
 
-        private func horizontalPagerIsMoving() -> Bool {
-            var parent = scroll?.superview
+        private func findHorizontalPager(above scrollView: UIScrollView) -> UIScrollView? {
+            var parent = scrollView.superview
             while let view = parent {
-                if let pager = view as? UIScrollView, pager.contentSize.width > pager.bounds.width + 1,
-                   pager.isDragging || pager.isDecelerating { return true }
+                if let pager = view as? UIScrollView, pager.contentSize.width > pager.bounds.width + 1 {
+                    return pager
+                }
                 parent = view.superview
+            }
+            return nil
+        }
+
+        private func horizontalPagerIsMoving() -> Bool {
+            if let pager = horizontalPager {
+                return pager.isDragging || pager.isDecelerating
+            }
+            guard let scroll else { return false }
+            if let pager = findHorizontalPager(above: scroll) {
+                horizontalPager = pager
+                return pager.isDragging || pager.isDecelerating
             }
             return false
         }
@@ -202,7 +220,7 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
                     scroll.verticalScrollIndicatorInsets.top = originalIndicatorTop
                 }
             }
-            scroll = nil; representedDistance = 0
+            scroll = nil; horizontalPager = nil; representedDistance = 0
         }
     }
 }

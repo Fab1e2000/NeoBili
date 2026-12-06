@@ -3,7 +3,23 @@ import SwiftUI
 /// 保存手势消费的逻辑距离，原生列表据此同步滚动偏移。
 @MainActor @Observable
 final class VideoCollapseMotion {
-    var distance: CGFloat = 0
+    var distance: CGFloat = 0 {
+        didSet {
+            let compact = distance > 0
+            if isCompact != compact { isCompact = compact }
+        }
+    }
+    /// 仅在跨过 0 阈值时翻转，避免控件层在逐帧拖动时反复失效。
+    private(set) var isCompact = false
+    /// 仅在画面完全收进标题条的边界翻转，避免逐帧重建播放器与弹幕视图。
+    private(set) var isVideoHidden = false
+    /// 插值中的展开高度，仅在画幅变化过渡期间更新；普通滚动拖动保持不变。
+    private(set) var expandedHeight: CGFloat?
+
+    func updatePresentation(isVideoHidden hidden: Bool, expandedHeight height: CGFloat) {
+        if isVideoHidden != hidden { isVideoHidden = hidden }
+        if expandedHeight != height { expandedHeight = height }
+    }
 
     @ObservationIgnored private var context: VideoScrollContext?
     @ObservationIgnored private var contextOwner: UUID?
@@ -38,12 +54,12 @@ struct CollapsibleVideoSlot<Content: View>: View {
     let phase: InlineVideoPlaybackPhase
     let isFullScreen: Bool
     let size: CGSize
-    let content: (Bool) -> Content
+    let content: Content
 
     var body: some View {
         let height = isFullScreen ? size.height : layout.containerHeight(for: distance)
         let progress = isFullScreen ? 0 : layout.visualProgress(for: distance, phase: phase)
-        content(!isFullScreen && layout.hidesVideo(for: distance))
+        content
             .frame(width: size.width, height: height)
             .allowsHitTesting(progress == 0)
             .accessibilityHidden(progress > 0)

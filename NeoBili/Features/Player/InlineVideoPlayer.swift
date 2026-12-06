@@ -21,6 +21,7 @@ struct InlineVideoPlayer: View {
     var isCompact = false
     var isDanmakuSuppressed = false
     var expandedSurfaceHeight: CGFloat?
+    var collapseMotion: VideoCollapseMotion? = nil
     var controlsSafeAreaInsets = EdgeInsets()
     var onDismiss: (() -> Void)? = nil
     var videoTitle = ""
@@ -54,7 +55,8 @@ struct InlineVideoPlayer: View {
             GeometryReader { viewport in
                 let size = viewport.size
                 let ratio = viewModel.displayAspectRatio
-                let height = !isFullScreen && ratio != nil ? expandedSurfaceHeight ?? size.height : size.height
+                let resolvedExpandedHeight = collapseMotion?.expandedHeight ?? expandedSurfaceHeight
+                let height = !isFullScreen && ratio != nil ? resolvedExpandedHeight ?? size.height : size.height
                 let fittedHeight = ratio.flatMap { $0.isFinite && $0 > 0 ? min(height, size.width / $0) : nil }
                 let scale = fittedHeight.map { $0 > 0 ? min(1, size.height / $0) : 1 } ?? 1
                 PlayerSurface(session: viewModel.session, videoAspect: ratio ?? InlineVideoLayout.defaultAspectRatio)
@@ -65,11 +67,13 @@ struct InlineVideoPlayer: View {
             .clipped()
 
             if let danmaku = viewModel.danmaku {
-                DanmakuView(controller: danmaku, isFullScreen: isFullScreen, isSuppressed: isDanmakuSuppressed)
-                    // 视频保持铺满屏幕，只有弹幕画布从灵动岛下方开始。
-                    .padding(.top, isFullScreen ? controlsSafeAreaInsets.top : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                InlineDanmakuLayer(
+                    controller: danmaku,
+                    isFullScreen: isFullScreen,
+                    isSuppressed: isDanmakuSuppressed,
+                    collapseMotion: collapseMotion,
+                    topInset: isFullScreen ? controlsSafeAreaInsets.top : 0
+                )
             }
 
             if !viewModel.hasRenderedFirstFrame, coverURL != nil || isReplacement {
@@ -119,7 +123,7 @@ struct InlineVideoPlayer: View {
                     onToggleFullScreen: onToggleFullScreen,
                     onSendDanmaku: onSendDanmaku,
                     onToggleCompact: onToggleCompact,
-                    isCompact: isCompact,
+                    isCompact: collapseMotion?.isCompact ?? isCompact,
                     controlsSafeAreaInsets: controlsSafeAreaInsets,
                     onDismiss: onDismiss,
                     videoTitle: videoTitle,
@@ -467,5 +471,26 @@ struct InlineVideoPlayer: View {
     private func exitCasting() {
         guard let castSession else { return }
         Task { await viewModel.resumeAfterCasting(in: castSession) }
+    }
+}
+
+/// 隔离弹幕隐藏状态观察：仅在视频收进标题条的边界失效，不触发播放器主体重算。
+private struct InlineDanmakuLayer: View {
+    let controller: DanmakuController
+    let isFullScreen: Bool
+    let isSuppressed: Bool
+    let collapseMotion: VideoCollapseMotion?
+    let topInset: CGFloat
+
+    var body: some View {
+        DanmakuView(
+            controller: controller,
+            isFullScreen: isFullScreen,
+            isSuppressed: collapseMotion?.isVideoHidden ?? isSuppressed
+        )
+        // 视频保持铺满屏幕，只有弹幕画布从灵动岛下方开始。
+        .padding(.top, topInset)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

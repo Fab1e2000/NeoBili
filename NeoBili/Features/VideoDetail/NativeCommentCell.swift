@@ -365,10 +365,7 @@ private final class CommentLabelButton: UIControl {
                 addSubview(imageView)
                 icon = imageView
             }
-            let configuration = trailingSymbol
-                ? UIImage.SymbolConfiguration(pointSize: symbolSide, weight: .semibold)
-                : UIImage.SymbolConfiguration(font: spec.font)
-            icon?.image = UIImage(systemName: symbol, withConfiguration: configuration)
+            icon?.image = Self.cachedSymbol(symbol, trailing: trailingSymbol, symbolSide: symbolSide, font: spec.font)
             icon?.tintColor = color
         } else {
             icon?.image = nil
@@ -391,6 +388,18 @@ private final class CommentLabelButton: UIControl {
         }
         let titleX = trailingSymbol ? x : x + symbolSide + symbolSpacing
         title.frame = CGRect(x: titleX, y: 0, width: textWidth, height: bounds.height)
+    }
+
+    private static var symbolCache: [String: UIImage] = [:]
+    private static func cachedSymbol(_ symbol: String, trailing: Bool, symbolSide: CGFloat, font: UIFont) -> UIImage? {
+        let key = trailing ? "\(symbol)|t|\(symbolSide)" : "\(symbol)|f|\(font.pointSize)|\(font.fontName)"
+        if let cached = symbolCache[key] { return cached }
+        let configuration = trailing
+            ? UIImage.SymbolConfiguration(pointSize: symbolSide, weight: .semibold)
+            : UIImage.SymbolConfiguration(font: font)
+        guard let image = UIImage(systemName: symbol, withConfiguration: configuration) else { return nil }
+        symbolCache[key] = image
+        return image
     }
 }
 
