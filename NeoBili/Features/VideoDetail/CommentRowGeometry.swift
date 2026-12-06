@@ -27,7 +27,7 @@ struct CommentGeometryEnvironment: Hashable, Sendable {
 }
 
 /// Each TextKit stack belongs to one prepared paragraph. After construction its
-/// only mutable state is TextKit's internal drawing cache, serialized by the lock.
+/// drawing state is serialized by the lock, including transient attachment images.
 final class CommentTextLayout: @unchecked Sendable {
     struct Emote: Hashable, Sendable {
         let url: URL
@@ -86,6 +86,7 @@ final class CommentTextLayout: @unchecked Sendable {
     let emoteFramesByURL: [URL: [Emote: [CGRect]]]
     let links: [Link]
     let cacheCost: Int
+    private let emoteAttachments: [(Emote, NSTextAttachment)]
     private let badge: (CGRect, String, UIFont)?
     private let storage: NSTextStorage
     private let manager: NSLayoutManager
@@ -101,6 +102,7 @@ final class CommentTextLayout: @unchecked Sendable {
         let ink = environment.scheme == .dark ? UIColor.white : .black
         let text = NSMutableAttributedString()
         var pendingEmotes: [(Int, Emote)] = []
+        var attachments: [(Emote, NSTextAttachment)] = []
         var pendingLinks: [(NSRange, URL, String)] = []
         var pendingBadge: (Int, String, UIFont)?
         var spoken = ""
@@ -109,13 +111,14 @@ final class CommentTextLayout: @unchecked Sendable {
             text.append(NSAttributedString(string: value, attributes: [.font: font, .foregroundColor: color]))
             spoken += value
         }
-        func attachment(_ size: CGSize, baseline: CGFloat) {
+        @discardableResult func attachment(_ size: CGSize, baseline: CGFloat) -> NSTextAttachment {
             let attachment = NSTextAttachment()
             attachment.image = Self.emptyAttachmentImage
             attachment.bounds = CGRect(x: 0, y: baseline, width: size.width, height: size.height)
             let run = NSMutableAttributedString(attachment: attachment)
             run.addAttribute(.font, value: font, range: NSRange(location: 0, length: run.length))
             text.append(run)
+            return attachment
         }
         if let prefix = key.prefix {
             let url = prefix.authorID.flatMap { URL(string: "neobili://comment-author/\($0)") }
@@ -144,9 +147,11 @@ final class CommentTextLayout: @unchecked Sendable {
             case .text(let value): appendMessage(value)
             case .emote(let literal, let emote):
                 guard let url = emote.secureURL else { appendMessage(literal); continue }
-                let height = CommentEmoteText.emoteHeight(for: emote, font: font)
-                pendingEmotes.append((text.length, Emote(url: url, size: .init(height: height, scale: environment.scale))))
-                attachment(CGSize(width: height, height: height), baseline: (font.descender * 0.5).rounded())
+                let size = CommentEmoteText.renderSize(for: emote, font: font, scale: environment.scale)
+                let variant = Emote(url: url, size: size)
+                pendingEmotes.append((text.length, variant))
+                let baseline = CommentEmoteText.baseline(for: emote, height: size.points.height, font: font)
+                attachments.append((variant, attachment(size.points, baseline: baseline)))
                 spoken += literal
             }
         }
@@ -210,8 +215,14 @@ final class CommentTextLayout: @unchecked Sendable {
                           y: line.minY + location.y - bounds.maxY, width: bounds.width, height: bounds.height)
         }
         let placements = pendingEmotes.compactMap { index, emote in
-            attachmentFrame(at: index).map { Placement(emote: emote, frame: $0) }
+            attachmentFrame(at: index).map { frame in
+                let glyph = manager.glyphIndexForCharacter(at: index)
+                let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                return Placement(emote: emote, frame: CGRect(x: frame.minX.rounded(.down), y: line.minY,
+                    width: frame.width.rounded(.up) + 1, height: line.height).union(frame))
+            }
         }
+        emoteAttachments = attachments
         emotes = placements
         var framesByURL: [URL: [Emote: [CGRect]]] = [:]
         for placement in placements {
@@ -234,15 +245,12 @@ final class CommentTextLayout: @unchecked Sendable {
         lock.withLock {
             let intersecting = manager.glyphRange(forBoundingRect: dirtyRect, in: container)
             let visible = NSIntersectionRange(glyphs, intersecting)
-            if visible.length > 0 { manager.drawGlyphs(forGlyphRange: visible, at: .zero) }
-        }
-        for placement in emotes where dirtyRect.intersects(placement.frame) {
-            if let image = images[placement.emote] {
-                image.draw(in: placement.frame)
-            } else {
-                UIColor.secondaryLabel.withAlphaComponent(0.18).setFill()
-                UIBezierPath(roundedRect: placement.frame.insetBy(dx: 1, dy: 1),
-                             cornerRadius: placement.frame.height / 4).fill()
+            if visible.length > 0 {
+                for (emote, attachment) in emoteAttachments {
+                    attachment.image = images[emote] ?? CommentEmoteText.placeholder(size: emote.size)
+                }
+                manager.drawGlyphs(forGlyphRange: visible, at: .zero)
+                for (_, attachment) in emoteAttachments { attachment.image = Self.emptyAttachmentImage }
             }
         }
         if let (frame, title, font) = badge, dirtyRect.intersects(frame) {

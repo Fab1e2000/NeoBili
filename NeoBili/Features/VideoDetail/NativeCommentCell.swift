@@ -297,7 +297,7 @@ final class NativeCommentCell: UICollectionViewCell {
             var missing: [URL: Set<CommentEmoteStore.RenderSize>] = [:]
             for (url, sizes) in resources.emotes {
                 for size in sizes {
-                    if let bitmap = store.image(for: url, height: size.height, scale: size.scale, observesChanges: false) {
+                    if let bitmap = store.image(for: url, size: size, observesChanges: false) {
                         applyEmote(bitmap, for: .init(url: url, size: size))
                     } else {
                         missing[url, default: []].insert(size)
@@ -467,7 +467,7 @@ class NativeCommentTextView: UIView {
         for (url, variants) in item.text.emoteFramesByURL {
             for emote in variants.keys {
                 // A visible paragraph can still use its bitmap after cache eviction.
-                if let image = store.image(for: url, height: emote.size.height, scale: emote.size.scale, observesChanges: false),
+                if let image = store.image(for: url, size: emote.size, observesChanges: false),
                    images[emote] !== image {
                     images[emote] = image
                     needsRedraw = true

@@ -28,6 +28,7 @@ __pycache__/
 # Private captures, local reference checkout and account-bearing screenshots
 /audits/
 /references/PiliPlus/
+/references/cilicili/
 /screenshot_home.png
 /design/website-screenshots/
 

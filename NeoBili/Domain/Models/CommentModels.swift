@@ -26,7 +26,7 @@ public struct CommentPage: Decodable, Sendable {
         page = try c.decode(CommentPageInfo.self, forKey: .page)
         replies = try c.decodeIfPresent([Comment].self, forKey: .replies)
         let upper = try? c.nestedContainer(keyedBy: UpperKeys.self, forKey: .upper)
-        uploaderID = upper?.commentID(forKey: .mid)
+        uploaderID = upper?.positiveInteger(forKey: .mid)
         let top = try? c.nestedContainer(keyedBy: TopKeys.self, forKey: .top)
         let listed = (try? c.decode(LenientList<Comment>.self, forKey: .topReplies).elements) ?? []
         let individual = [try? upper?.decode(Comment.self, forKey: .top),
@@ -81,15 +81,14 @@ public struct CommentMember: Decodable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey { case mid, uname, avatar }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        mid = c.commentID(forKey: .mid)
+        mid = c.positiveInteger(forKey: .mid)
         uname = try c.decode(String.self, forKey: .uname)
         avatar = try c.decode(String.self, forKey: .avatar)
     }
 }
 
 private extension KeyedDecodingContainer {
-    /// IDs are integers, never truncated floating-point values or display names.
-    func commentID(forKey key: Key) -> Int? {
+    func positiveInteger(forKey key: Key) -> Int? {
         let value = (try? decode(Int.self, forKey: key)) ?? (try? decode(String.self, forKey: key)).flatMap(Int.init)
         return value.flatMap { $0 > 0 ? $0 : nil }
     }
@@ -198,6 +197,26 @@ public struct CommentEmote: Decodable, Hashable, Sendable {
     public let url: String
     public let meta: Meta?
 
+    public let width: Int?
+    public let height: Int?
+
+    private enum CodingKeys: String, CodingKey { case url, meta, width, height, size }
+
+    init(url: String, meta: Meta?, width: Int? = nil, height: Int? = nil) {
+        self.url = url
+        self.meta = meta
+        self.width = width
+        self.height = height
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let nested = try? c.decode(Meta.self, forKey: .meta)
+        self.init(url: try c.decode(String.self, forKey: .url),
+                  meta: c.positiveInteger(forKey: .size).map { Meta(size: $0) } ?? nested,
+                  width: c.positiveInteger(forKey: .width), height: c.positiveInteger(forKey: .height))
+    }
+
     public struct Meta: Decodable, Hashable, Sendable {
         /// 1 是跟文字同高的行内小表情，2 是单独占一行的大表情。
         public let size: Int?
@@ -205,8 +224,7 @@ public struct CommentEmote: Decodable, Hashable, Sendable {
 
     public var secureURL: URL? { URL.biliSecure(url) }
 
-    /// 大表情画得比正文高一截，和官方一致。
-    public var heightMultiplier: CGFloat { (meta?.size ?? 1) >= 2 ? 2.4 : 1.3 }
+    public var isLarge: Bool { (meta?.size ?? 1) >= 2 }
 }
 
 public struct Comment: Decodable, Identifiable, Hashable, Sendable {
@@ -247,7 +265,7 @@ public struct Comment: Decodable, Identifiable, Hashable, Sendable {
         replies = try c.decodeIfPresent([Comment].self, forKey: .replies)
         replyControl = try? c.decode(CommentReplyControl.self, forKey: .replyControl)
         upAction = try? c.decode(CommentUPAction.self, forKey: .upAction)
-        rootID = c.commentID(forKey: .rootID)
+        rootID = c.positiveInteger(forKey: .rootID)
     }
 
     public var authorID: Int? { member.mid }

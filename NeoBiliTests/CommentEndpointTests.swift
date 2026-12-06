@@ -1,11 +1,56 @@
 @testable import NeoBiliDomain
 @testable import NeoBiliData
+import UIKit
 import XCTest
 import Synchronization
 @testable import NeoBili
 
 @MainActor
 final class CommentEndpointTests: XCTestCase {
+    func testInlineEmoteDimensionsAndBaselines() throws {
+        let font = UIFont.systemFont(ofSize: 16)
+        for (metadata, expectedRatio, large) in [
+            (#""width":"120","height":40"#, 3.0, false),
+            (#""width":9999,"height":1,"meta":{"size":2}"#, 4.0, true),
+            (#""width":60,"height":0"#, 1.0, false),
+            (#""size":2"#, 1.0, true)
+        ] {
+            let data = Data("{\"url\":\"https://example.com/e.png\",\(metadata)}".utf8)
+            let emote = try JSONDecoder().decode(CommentEmote.self, from: data)
+            let points = CommentEmoteText.renderSize(for: emote, font: font, scale: 3).points
+            XCTAssertEqual(points.width / points.height, expectedRatio, accuracy: 0.01)
+            let baseline = CommentEmoteText.baseline(for: emote, height: points.height, font: font)
+            let center = large ? font.capHeight / 2 : (font.ascender + font.descender) / 2
+            XCTAssertEqual(baseline + points.height / 2, center, accuracy: 0.5)
+        }
+    }
+
+    func testCommentEmoteRendersInTextKit() throws {
+        let fixture = #"{"rpid":1,"ctime":0,"like":0,"rcount":0,"member":{"uname":"白毛","avatar":""},"content":{"message":"人坏，狐狸好。[doge]","emote":{"[doge]":{"url":"https://example.com/doge.png"}}}}"#
+        let comment = try JSONDecoder().decode(Comment.self, from: Data(fixture.utf8))
+        let environment = CommentGeometryEnvironment(width: 300, size: .large, scale: 3, bold: false,
+            scheme: .light, theme: .blue, includesTimes: false, allowsReply: true)
+        let layout = CommentTextLayout.prepared(comment: comment, width: 300, environment: environment, prefix: false)
+        let placement = try XCTUnwrap(layout.emotes.first)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 160, height: layout.height), format: format)
+        func render(_ image: UIImage?) -> UIImage {
+            renderer.image { context in
+                UIColor.white.setFill()
+                context.fill(context.cgContext.boundingBoxOfClipPath)
+                layout.draw(theme: .blue, images: image.map { [placement.emote: $0] } ?? [:], in: context.cgContext.boundingBoxOfClipPath)
+            }
+        }
+        let placeholder = render(nil)
+        let bitmap = UIGraphicsImageRenderer(size: placement.emote.size.points).image { context in
+            UIColor.red.setFill()
+            context.fill(context.cgContext.boundingBoxOfClipPath)
+        }
+        XCTAssertNotEqual(render(bitmap).pngData(), placeholder.pngData())
+        XCTAssertEqual(render(nil).pngData(), placeholder.pngData())
+    }
+
     func testSortingUsesServerParametersForVideosAndDynamics() async throws {
         let context = try await makeContext()
         defer { context.close() }

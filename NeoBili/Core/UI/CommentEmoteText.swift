@@ -64,7 +64,7 @@ final class CommentEmoteStore {
     }
 
     struct RenderSize: Hashable, Sendable {
-        let height: CGFloat
+        let points: CGSize
         let scale: CGFloat
     }
 
@@ -78,8 +78,8 @@ final class CommentEmoteStore {
     }
 
     /// 返回已按目标高度缩放的表情。未就绪时调用方使用同尺寸占位图。
-    func image(for url: URL, height: CGFloat, scale: CGFloat = 1, observesChanges: Bool = true) -> UIImage? {
-        let request = RenderRequest(url: url, size: RenderSize(height: height, scale: scale))
+    func image(for url: URL, size: RenderSize, observesChanges: Bool = true) -> UIImage? {
+        let request = RenderRequest(url: url, size: size)
         if let cached = scaledCache.value(for: request) { return cached }
         if observesChanges { _ = state(for: url).renderRevision }
         return nil
@@ -154,7 +154,7 @@ final class CommentEmoteStore {
                                cache: ImageMemoryCache<RenderRequest, UIImage>) async throws -> Bool {
         try Task.checkCancellation()
         guard cache.value(for: request) == nil else { return false }
-        let bitmap = scaled(image, toHeight: request.size.height, scale: request.size.scale)
+        let bitmap = scaled(image, to: request.size.points, scale: request.size.scale)
         try Task.checkCancellation()
         cache.insert(bitmap, for: request, cost: pixelCost(bitmap))
         return true
@@ -175,7 +175,7 @@ final class CommentEmoteStore {
                 image.draw(in: CGRect(origin: .zero, size: size))
             }
         } else { normalized = image }
-        return trimmed(normalized) ?? normalized
+        return normalized
     }
 
     private nonisolated static func pixelCost(_ image: UIImage) -> Int {
@@ -183,69 +183,16 @@ final class CommentEmoteStore {
         return cg.bytesPerRow * cg.height
     }
 
-    /// 裁掉表情四周的透明留白。
-    ///
-    /// `Text` 里的图片按「图片底边贴文字基线」排版（已用像素级实验验证）。
-    /// 很多表情 PNG 自带一圈透明边，底部那一段会把画面整个架高，表情看
-    /// 起来浮在文字上方；裁掉之后画面本体真正贴住基线，与文字底边对齐。
-    private nonisolated static func trimmed(_ image: UIImage) -> UIImage? {
-        guard let cg = image.cgImage else { return nil }
-        let width = cg.width, height = cg.height
-        guard width > 0, height > 0 else { return nil }
-
-        // 统一绘制为预乘 alpha 的 RGBA 位图，再按 alpha 通道定位有效边界。
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        guard let context = CGContext(
-            data: &pixels,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
-
-        var minX = width, minY = height, maxX = -1, maxY = -1
-        for y in 0..<height {
-            let row = y * width * 4
-            for x in 0..<width {
-                // 几乎透明的边缘（alpha ≤ 8/255）不算画面。
-                if pixels[row + x * 4 + 3] > 8 {
-                    if x < minX { minX = x }
-                    if x > maxX { maxX = x }
-                    if y < minY { minY = y }
-                    if y > maxY { maxY = y }
-                }
-            }
-        }
-        guard maxX >= minX, maxY >= minY else { return nil }
-
-        // 全图都是画面就不用裁。
-        if minX == 0, minY == 0, maxX == width - 1, maxY == height - 1 { return nil }
-
-        // CGContext 的 y 轴朝上，cropping 用的是图像坐标（y 朝下），翻一下。
-        let rect = CGRect(
-            x: minX,
-            y: height - 1 - maxY,
-            width: maxX - minX + 1,
-            height: maxY - minY + 1
-        )
-        guard let cropped = cg.cropping(to: rect) else { return nil }
-        return UIImage(cgImage: cropped, scale: image.scale, orientation: image.imageOrientation)
-    }
-
     /// `Text` 里的图片是按点尺寸原样画的，没法再 resize，所以在这里就缩到位。
-    private nonisolated static func scaled(_ image: UIImage, toHeight height: CGFloat, scale: CGFloat) -> UIImage {
-        let size = CGSize(width: height, height: height)
-        let ratio = height / max(image.size.width, image.size.height)
+    private nonisolated static func scaled(_ image: UIImage, to size: CGSize, scale: CGFloat) -> UIImage {
+        let ratio = min(size.width / image.size.width, size.height / image.size.height)
         let fitted = CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = scale
         format.preferredRange = .standard
         format.opaque = false
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            image.draw(in: CGRect(x: (height - fitted.width) / 2, y: (height - fitted.height) / 2,
+            image.draw(in: CGRect(x: (size.width - fitted.width) / 2, y: (size.height - fitted.height) / 2,
                                   width: fitted.width, height: fitted.height))
         }
     }
@@ -308,7 +255,7 @@ struct CommentEmoteText: View {
         var sizes: [URL: Set<CommentEmoteStore.RenderSize>] = [:]
         for emote in emotes.values {
             guard let url = emote.secureURL else { continue }
-            sizes[url, default: []].insert(.init(height: emoteHeight(for: emote, font: font), scale: scale))
+            sizes[url, default: []].insert(renderSize(for: emote, font: font, scale: scale))
         }
         await store.preload(renderSizes: sizes)
     }
@@ -316,7 +263,6 @@ struct CommentEmoteText: View {
     private func composed(using store: CommentEmoteStore?) -> (text: Text, hasMissingImages: Bool) {
         // 一次组合只求一次字号；每个表情不再反复创建 UIFontMetrics / traits。
         let scaledFont = emotes.isEmpty ? nil : Self.scaledFont(textStyle: textStyle, typeSize: typeSize)
-        let baseline = ((scaledFont?.descender ?? 0) * Self.baselineOffsetRatio).rounded()
         guard let store else {
             let text = CommentLinks.attributed(message, metadata: [:], includesTimes: timeJump != nil)
             return (Text(text), false)
@@ -329,10 +275,11 @@ struct CommentEmoteText: View {
                 return partial + Text(CommentLinks.attributed(value, metadata: [:], includesTimes: timeJump != nil))
             case .emote(let literal, let emote):
                 guard let url = emote.secureURL, let font = scaledFont else { return partial + Text(literal) }
-                let height = Self.emoteHeight(for: emote, font: font)
-                let bitmap = store.image(for: url, height: height, scale: displayScale)
+                let size = Self.renderSize(for: emote, font: font, scale: displayScale)
+                let baseline = Self.baseline(for: emote, height: size.points.height, font: font)
+                let bitmap = store.image(for: url, size: size)
                 if bitmap == nil { hasMissingImages = true }
-                let image = bitmap ?? Self.placeholder(height: height, scale: displayScale)
+                let image = bitmap ?? Self.placeholder(size: size)
                 return partial + Text(Image(uiImage: image)).baselineOffset(baseline)
             }
         }
@@ -345,43 +292,39 @@ struct CommentEmoteText: View {
         return cache
     }()
 
-    private static func placeholder(height: CGFloat, scale: CGFloat) -> UIImage {
-        let key = "\(height)|\(scale)" as NSString
+    static func placeholder(size renderSize: CommentEmoteStore.RenderSize) -> UIImage {
+        let size = renderSize.points
+        let key = "\(size.width)|\(size.height)|\(renderSize.scale)" as NSString
         if let cached = placeholders.object(forKey: key) { return cached }
         let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        let size = CGSize(width: height, height: height)
+        format.scale = renderSize.scale
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
             UIColor.secondaryLabel.withAlphaComponent(0.18).setFill()
             UIBezierPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1),
-                         cornerRadius: height / 4).fill()
+                         cornerRadius: size.height / 4).fill()
         }
         placeholders.setObject(image, forKey: key)
         return image
     }
 
-    /// 降部高度的取用比例。0 就是回到 SwiftUI 默认的基线对齐。
-    private static let baselineOffsetRatio: CGFloat = 0.5
-
-    // MARK: - 表情高度
-
-    /// 小表情的画布高度：当前档位下这套字体的**上行高度**（ascent）。
-    ///
-    /// `Text` 里的图片底边贴文字基线、整幅都在基线以上，一旦高过上行高度，
-    /// 行高就被撑大（中文字面只到 cap 高度，顶部还会明显高出文字一截）。
-    /// 参考 PiliPlus：小表情底边贴基线、比字面大一些，行高靠 Flutter 的
-    /// strut 定死；SwiftUI 没有 strut，等价做法是把画布夹在上行高度以内，
-    /// 底边仍与文字底边对齐。大表情（倍率 ≥ 2）刻意保留大尺寸、允许撑高行，
-    /// 与 PiliPlus 的 40pt 大表情一致。
-    ///
-    /// 高度从 `UIFontMetrics` 按当前档位现算，不经过 `@ScaledMetric`——
-    /// 后者不跟随本 App 注入的档位（文字在变、表情基准值不变），
-    /// 表情大小会和文字脱节。
-    nonisolated static func emoteHeight(for emote: CommentEmote, font: UIFont) -> CGFloat {
-        if emote.heightMultiplier >= 2 {
-            return (font.pointSize * emote.heightMultiplier).rounded()
+    nonisolated static func renderSize(for emote: CommentEmote, font: UIFont, scale: CGFloat) -> CommentEmoteStore.RenderSize {
+        let envelope = font.ascender - font.descender
+        let nominal = font.pointSize * 1.4
+        let height = emote.isLarge ? min(max((nominal * 1.9).rounded(), envelope * 1.4), 44)
+                                   : min(nominal, font.lineHeight, envelope)
+        var width = height
+        if let w = emote.width, let h = emote.height, w > 0, h > 0 {
+            let ratio = min(4, max(0.75, CGFloat(w) / CGFloat(h)))
+            width = (height * ratio * scale).rounded() / scale
         }
-        return font.ascender.rounded()
+        return .init(points: CGSize(width: width, height: height), scale: scale)
+    }
+
+    nonisolated static func baseline(for emote: CommentEmote, height: CGFloat, font: UIFont) -> CGFloat {
+        if emote.isLarge {
+            return ((font.capHeight - height) / 2).rounded()
+        }
+        return font.descender + max(0, (font.ascender - font.descender - height) / 2)
     }
 
     /// 当前档位下这套样式的实际字体。

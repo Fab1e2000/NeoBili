@@ -184,6 +184,7 @@ NeoBili's source code is released under the [MIT License](LICENSE). The license 
 - [youshen2/MeloX](https://github.com/youshen2/MeloX): a native SwiftUI, Liquid Glass third-party client for NetEase Cloud Music, and the model for this README.
 - [guozhigq/pilipala](https://github.com/guozhigq/pilipala): the Flutter Bilibili client PiliPlus grew out of.
 - [bggRGjQaUbCoE/PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus): reference for API usage and playback behavior. The pinned revision is recorded in [references/README.md](references/README.md).
+- [Rone89/cilicili](https://github.com/Rone89/cilicili) is a SwiftUI Bilibili client for iOS and a reference for video playback and danmaku interactions. See the [pinned revision and checkout instructions](references/README.md#cilicili).
 - [mpvkit/MPVKit](https://github.com/mpvkit/MPVKit): the libmpv-based playback engine (LGPL build).
 
 These projects remain under their own licenses.
