@@ -4,45 +4,22 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// 点击分享时才后台生成 256px 小图，避免每次左右翻页都额外解码一次。
-struct ImageShareButton: View {
-    let file: URL
-    var onPresentationChanged: (Bool) -> Void = { _ in }
-    @State private var request: ImageShareRequest?
-    @State private var preparingTask: Task<Void, Never>?
-
-    var body: some View {
-        Button {
-            preparingTask?.cancel()
-            let targetFile = file
-            preparingTask = Task {
-                let preview: UIImage?
-                if let frames = try? await ViewerImageFrames(file: targetFile),
-                   let image = try? await frames.thumbnail() {
-                    preview = UIImage(cgImage: image)
-                } else {
-                    preview = nil
-                }
-                guard !Task.isCancelled else { return }
-                request = ImageShareRequest(file: targetFile, preview: preview)
-                onPresentationChanged(true)
-            }
-        } label: {
-            Label("分享图片", systemImage: "square.and.arrow.up")
-        }
-        .accessibilityIdentifier("imageViewer.share")
-        .sheet(item: $request, onDismiss: { onPresentationChanged(false) }) { request in
-            ImageShareSheet(source: ImageShareSource(file: request.file, preview: request.preview))
-        }
-        .onChange(of: file) { preparingTask?.cancel() }
-        .onDisappear { preparingTask?.cancel() }
-    }
-}
-
-private struct ImageShareRequest: Identifiable {
+/// 准备分享请求时才后台生成 256px 缩略图，避免每次左右翻页都额外解码一次。
+struct ImageShareRequest: Identifiable {
     let id = UUID()
     let file: URL
     let preview: UIImage?
+
+    static func prepare(for file: URL) async -> ImageShareRequest {
+        let preview: UIImage?
+        if let frames = try? await ViewerImageFrames(file: file),
+           let image = try? await frames.thumbnail() {
+            preview = UIImage(cgImage: image)
+        } else {
+            preview = nil
+        }
+        return ImageShareRequest(file: file, preview: preview)
+    }
 }
 
 struct ImageShareSheet: UIViewControllerRepresentable {

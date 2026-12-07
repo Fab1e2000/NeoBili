@@ -39,6 +39,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于发现局域网内的投屏设备并将视频投送到电视</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>用于将查看的图片保存到系统相册</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>SourceHanSerifCN-Regular.otf</string>

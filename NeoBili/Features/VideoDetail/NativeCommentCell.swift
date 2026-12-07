@@ -125,6 +125,10 @@ final class NativeCommentCell: UICollectionViewCell {
 
         var elements: [UIView] = openAuthor == nil ? [name] : [avatar, name]
         elements += [badge, pin, message, expansion]
+        let currentCommentID = comment.id
+        let viewerImages = comment.pictures.map {
+            ViewerImage(url: $0.secureURL, pixelWidth: $0.imgWidth, pixelHeight: $0.imgHeight)
+        }
         for (index, picture) in layout.pictures.enumerated() {
             let button = reuse(&pictureViews, index: index) { CommentImageButton() }
             if !retainsImages { button.imageView.image = nil }
@@ -133,8 +137,26 @@ final class NativeCommentCell: UICollectionViewCell {
             button.isHidden = false
             button.frame = picture.frame
             button.accessibilityLabel = String(localized: "第 \(index + 1) 张图片，共 \(comment.pictures.count) 张")
-            button.setAction {
-                actions.picture(ImageViewerPayload(urls: comment.pictures.map(\.secureURL), startIndex: index))
+            button.setAction { [weak self] in
+                var placeholders: [Int: UIImage] = [:]
+                if let self, self.commentID == currentCommentID {
+                    for (idx, view) in self.pictureViews.enumerated() where !view.isHidden {
+                        if let image = view.imageView.image {
+                            placeholders[idx] = image
+                        }
+                    }
+                }
+                actions.picture(ImageViewerPayload(
+                    images: viewerImages,
+                    startIndex: index,
+                    placeholders: placeholders,
+                    sourceViewProvider: { [weak self] targetIndex in
+                        guard let self, self.commentID == currentCommentID,
+                              self.pictureViews.indices.contains(targetIndex) else { return nil }
+                        let view = self.pictureViews[targetIndex]
+                        return !view.isHidden && view.window != nil ? view : nil
+                    }
+                ))
             }
             elements.append(button)
         }
