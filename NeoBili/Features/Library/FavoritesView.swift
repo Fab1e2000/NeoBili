@@ -18,6 +18,9 @@ struct FavoritesView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var folders: [FavFolder] = []
     @State private var folderRemovals = ListRemovalState<Int>()
+    @State private var refresh = ListRefreshController()
+    /// 暂存刷新结果及其移除版本号；换入前若发生过移除操作则丢弃该快照。
+    @State private var stagedFolders: (folders: [FavFolder], revision: UUID)?
     @State private var isLoading = false
     @State private var loadID = UUID()
     @State private var ownerSession: UUID?
@@ -50,8 +53,10 @@ struct FavoritesView: View {
             } else {
                 FavoriteFolderList(
                     folders: folders,
+                    contentOpacity: animatesExit ? refresh.contentOpacity : 1,
                     animatesChanges: animatesExit,
-                    onRefresh: refreshFolders,
+                    canRefresh: canRefresh,
+                    onRefresh: startRefresh,
                     onCreate: { folderEditorMode = .create },
                     onEdit: { folderEditorMode = .edit($0) },
                     onDelete: { folderPendingDeletion = $0 }
@@ -69,12 +74,10 @@ struct FavoritesView: View {
             // 从「我的服务」进入时右上角提供刷新。
             if !isTabRoot {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("刷新", systemImage: "arrow.clockwise") {
-                        Task { await refreshFolders() }
-                    }
-                    .labelStyle(.iconOnly)
-                    .disabled(!canRefresh)
-                    .accessibilityIdentifier("favorites.refresh")
+                    Button("刷新", systemImage: "arrow.clockwise", action: startRefresh)
+                        .labelStyle(.iconOnly)
+                        .disabled(!canRefresh)
+                        .accessibilityIdentifier("favorites.refresh")
                 }
             }
         }
@@ -97,6 +100,7 @@ struct FavoritesView: View {
             if ownerSession != context.sessionID {
                 ownerSession = context.sessionID
                 loadID = UUID()
+                refresh.reset(discard: { stagedFolders = nil })
                 folders = []
                 folderPendingDeletion = nil
                 folderEditorMode = nil
@@ -105,6 +109,10 @@ struct FavoritesView: View {
                 errorMessage = nil
             }
             await load()
+        }
+        .onDisappear { refresh.reset(discard: { stagedFolders = nil }) }
+        .onChange(of: reduceMotion) { _, reduced in
+            if reduced { refresh.restoreContent() }
         }
         // 居中提示。确认框会锚在来源上，从列表长按菜单弹出时会贴到标签栏。
         .alert(
@@ -173,7 +181,7 @@ struct FavoritesView: View {
     }
 
     private func delete(_ folder: FavFolder) async {
-        guard folderRemovals.begin(folder.id) else { return }
+        guard !refresh.isRefreshing, folderRemovals.begin(folder.id) else { return }
         let sessionID = account.sessionID
         let identitySession = services.session.currentID()
         defer { if account.sessionID == sessionID { folderRemovals.finish(folder.id) } }
@@ -198,30 +206,51 @@ struct FavoritesView: View {
                            isWaitingForAccount: accountID == nil && account.isRestoringSession)
     }
 
-    private var canRefresh: Bool { !isLoading && !loadContext.isWaitingForAccount && !folderRemovals.hasPending }
+    private var canRefresh: Bool { !refresh.isRefreshing && !isLoading && !loadContext.isWaitingForAccount && !folderRemovals.hasPending }
 
-    private func refreshFolders() async {
+    /// 短距离下拉或点工具栏刷新：旧列表淡出的同时拉取新数据，两者都完成后一次换入并淡入。
+    private func startRefresh() {
         guard canRefresh else { return }
+        refresh.start(
+            hasContent: !folders.isEmpty,
+            animatesExit: animatesExit,
+            source: .favorites,
+            fadeIn: animatesExit,
+            fetch: { await stageFolders() },
+            commit: {
+                guard let staged = stagedFolders else { return }
+                stagedFolders = nil
+                guard staged.revision == folderRemovals.revision, !folderRemovals.hasPending else { return }
+                folders = staged.folders
+                errorMessage = nil
+            },
+            discard: { stagedFolders = nil }
+        )
+    }
+
+    private func stageFolders() async -> Bool {
         guard let mid = account.accountID else {
             feedback.show(String(localized: "登录状态已失效，请重新登录"))
-            return
+            return false
         }
         let requestID = UUID()
         loadID = requestID
         let sessionID = account.sessionID
         let revision = folderRemovals.revision
+        stagedFolders = nil
         isLoading = true
         defer { if loadID == requestID { isLoading = false } }
         do {
             let result = try await services.library.favoriteFolders(ownerMid: mid)
             guard loadID == requestID, account.sessionID == sessionID,
                   folderRemovals.revision == revision, !folderRemovals.hasPending,
-                  !Task.isCancelled else { return }
-            folders = LibraryPageRules.unique(result)
-            errorMessage = nil
+                  !Task.isCancelled else { return false }
+            stagedFolders = (LibraryPageRules.unique(result), revision)
+            return true
         } catch {
-            guard loadID == requestID, account.sessionID == sessionID, !error.isCancellation else { return }
+            guard loadID == requestID, account.sessionID == sessionID, !error.isCancellation else { return false }
             feedback.show(error.localizedDescription)
+            return false
         }
     }
 
