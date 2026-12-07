@@ -401,7 +401,11 @@ final class NowPlayingStore {
 
     /// 关闭视频页并彻底停止播放。
     func close() {
-        releaseOffline()
+        close(cancellingOfflineOpen: true)
+    }
+
+    private func close(cancellingOfflineOpen: Bool) {
+        releaseOffline(cancellingPendingOpen: cancellingOfflineOpen)
         awaitsPageEntrance = false
         minimizeReleaseTask?.cancel()
         holdsTabBarMinimize = false
@@ -440,7 +444,10 @@ final class NowPlayingStore {
     func finishDismissal() {
         guard !isExpanded, pendingPresentationID == nil else { return }
         releaseTabBarMinimize(after: .milliseconds(500))
-        guard PlaybackWindowSettings.isEnabled(in: defaults) else { close(); return }
+        guard PlaybackWindowSettings.isEnabled(in: defaults) else {
+            close(cancellingOfflineOpen: false)
+            return
+        }
         isVideoPageDismissalInProgress = false
         isVideoPageInteractionInProgress = false
         dismissalPlaybackPhase = nil
@@ -634,12 +641,18 @@ final class NowPlayingStore {
 
     func openOffline(_ id: String, service: OfflineCacheService, from sourceID: String) async throws {
         let request = UUID(); offlineOpenRequest = request
-        if offline?.entry.id == id { requestPageExpansion(from: sourceID); return }
+        if offline?.entry.id == id {
+            isVideoPageDismissalInProgress = false
+            isVideoPageInteractionInProgress = false
+            dismissalPlaybackPhase = nil
+            requestPageExpansion(from: sourceID)
+            return
+        }
         let descriptor = try await service.playback(id)
         guard offlineOpenRequest == request, !Task.isCancelled else {
             await service.releasePlayback(descriptor.leaseID); return
         }
-        close()
+        close(cancellingOfflineOpen: false)
         offline = descriptor; offlineService = service
         section = .description
         isDescriptionExpanded = false
@@ -737,8 +750,8 @@ final class NowPlayingStore {
         }
     }
 
-    private func releaseOffline() {
-        offlineOpenRequest = UUID()
+    private func releaseOffline(cancellingPendingOpen: Bool = true) {
+        if cancellingPendingOpen { offlineOpenRequest = UUID() }
         if let offline, let offlineService {
             if let player {
                 player.stop { Task { await offlineService.releasePlayback(offline.leaseID) } }

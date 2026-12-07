@@ -146,7 +146,11 @@ private struct MeasuredPixelSize: ViewModifier {
         if enabled {
             content.onGeometryChange(for: ImagePixelSize?.self) { proxy in
                 ImagePixelSize(points: proxy.size, scale: scale)
-            } action: { size = $0 }
+            } action: { newSize in
+                guard let newSize else { return }
+                let next = size?.expanded(to: newSize) ?? newSize
+                if next != size { size = next }
+            }
         } else {
             content
         }

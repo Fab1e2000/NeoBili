@@ -24,6 +24,8 @@ struct FollowingUpStrip: View {
             .padding(.top, 4)
             .padding(.bottom, 8)
         }
+        // LazyHStack 在交叉轴上会贪婪占满父级提案高度；固定纵向理想尺寸，避免把顶部 safeAreaBar 撑满整屏。
+        .fixedSize(horizontal: false, vertical: true)
         .scrollIndicators(.hidden)
     }
 

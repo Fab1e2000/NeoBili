@@ -13,6 +13,17 @@ struct ImagePixelSize: Hashable, Sendable {
         width = Int(ceil(min(points.width * scale, 16_384) / 64)) * 64
         height = Int(ceil(min(points.height * scale, 16_384) / 64)) * 64
     }
+
+    private init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+    }
+
+    /// 布局测量只允许单调扩大，不允许随图片自身宽高比回缩，
+    /// 避免外层 `.aspectRatio(contentMode: .fit)` 在缓存命中与未命中之间反复震荡卡死主线程。
+    func expanded(to other: ImagePixelSize) -> ImagePixelSize {
+        ImagePixelSize(width: max(width, other.width), height: max(height, other.height))
+    }
 }
 
 /// ImageIO decodes only the pixels needed by a card, rather than first expanding
