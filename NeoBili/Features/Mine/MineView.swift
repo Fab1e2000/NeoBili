@@ -1,12 +1,14 @@
 import NeoBiliDomain
 import SwiftUI
 
-/// 由主页面右上角头像打开的个人面板，提供账号、资料库和设置入口。
+/// 由主页面右上角头像以 zoom 动效展开的全屏个人页面，提供账号、资料库和设置入口。
+/// 各类服务与设置均在全屏导航栈内左右推入，支持边缘左滑返回「我的」。
 struct MineView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AccountStore.self) private var account
     @Environment(NowPlayingStore.self) private var nowPlaying
     @Environment(AppUpdateStore.self) private var appUpdate: AppUpdateStore?
+    @Namespace private var videoTransition
 
     private enum LoginSheet: String, Identifiable {
         case sms
@@ -15,16 +17,17 @@ struct MineView: View {
     }
 
     @State private var loginSheet: LoginSheet?
-    @State private var serviceSheet: MineService?
+    @State private var path = NavigationPath()
+    @State private var activeService: MineService?
     @State private var confirmLogout = false
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if let profile = account.profile {
                     loggedInView(profile)
                 } else if account.isRestoringSession {
-                    VStack { LoadingTaskAnchor(); offlineEntry.padding() }
+                    VStack { LoadingTaskAnchor(); standaloneOfflineEntry.padding() }
                 } else if account.isLoggedIn {
                     ContentUnavailableView {
                         Label("账号信息暂未加载", systemImage: "wifi.exclamationmark")
@@ -34,7 +37,7 @@ struct MineView: View {
                         Button("重试") { Task { await account.refreshProfile() } }
                             .disabled(account.isRefreshingProfile)
                         Button("退出登录", role: .destructive) { confirmLogout = true }
-                        offlineEntry
+                        standaloneOfflineEntry
                     }
                 } else {
                     loggedOutView
@@ -43,12 +46,11 @@ struct MineView: View {
             // 左缘一小条是触控死区：点击不生效，避免滑动返回时误触入口行。
             .leftEdgeTapDeadZone()
             .background(Color(uiColor: .systemGroupedBackground))
-            // 与服务卡片（收藏、历史等）一致：系统居中标题，右上角是关闭按钮。
             .navigationTitle("我的")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { presentService(.settings) } label: {
+                    Button { pushService(.settings) } label: {
                         Image(systemName: "gearshape")
                             .overlay(alignment: .topTrailing) {
                                 if appUpdate?.showsUpdateBadge == true {
@@ -69,18 +71,30 @@ struct MineView: View {
                         .labelStyle(.iconOnly)
                 }
             }
+            .navigationDestination(for: MineService.self) { service in
+                MineServiceDestination(service: service)
+                    .onAppear { activeService = service }
+            }
         }
+        // 二级及更深子页面禁用外层 fullScreenCover 的 zoom 退出手势，
+        // 让边缘左滑 / 页面内右滑只由 NavigationStack 负责返回上一级。
+        .interactiveDismissDisabled(!path.isEmpty)
+        .background {
+            PlayerReturnGestureGuard(enabled: !path.isEmpty)
+                .allowsHitTesting(false)
+        }
+        .environment(\.videoTransitionNamespace, videoTransition)
+        .actionFeedbackOverlay()
+        .miniPlayerHost(isActive: { nowPlaying.isServiceSheetPresented }, transitionNamespace: videoTransition)
+        .videoPagePresenter(namespace: videoTransition)
         .accountLogoutConfirmation(isPresented: $confirmLogout)
-        .sheet(item: $serviceSheet, onDismiss: {
-            nowPlaying.isServiceSheetPresented = false
-        }) { service in
-            MineServiceSheet(service: service)
-                .appTextSize()
+        .onChange(of: path.count) { _, count in
+            if count == 0 { activeService = nil }
         }
         .onChange(of: account.sessionID) {
-            guard serviceSheet != .offlineCache else { return }
-            serviceSheet = nil
-            nowPlaying.isServiceSheetPresented = false
+            guard activeService != .offlineCache else { return }
+            path = NavigationPath()
+            activeService = nil
         }
         .sheet(item: $loginSheet) { sheet in
             switch sheet {
@@ -103,8 +117,10 @@ struct MineView: View {
 
             Button("短信验证码登录") { loginSheet = .sms }
                 .buttonStyle(.borderedProminent)
-            .padding(.top, 4)
-            offlineEntry.padding(.top, 12)
+                .padding(.top, 4)
+
+            standaloneOfflineEntry
+                .padding(.top, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -130,7 +146,12 @@ struct MineView: View {
             .listRowSeparator(.hidden)
 
             Section {
-                offlineEntry
+                serviceRow(
+                    icon: "arrow.down.circle.fill",
+                    color: .green,
+                    title: String(localized: "离线缓存"),
+                    service: .offlineCache
+                )
                 serviceRow(
                     icon: "star.fill",
                     color: .orange,
@@ -155,9 +176,13 @@ struct MineView: View {
         }
     }
 
-    private var offlineEntry: some View {
-        serviceRow(icon: "arrow.down.circle.fill", color: .green,
-                   title: String(localized: "离线缓存"), service: .offlineCache)
+    /// 未登录或会话恢复阶段使用的独立离线缓存入口按钮。
+    private var standaloneOfflineEntry: some View {
+        Button { pushService(.offlineCache) } label: {
+            Label("离线缓存", systemImage: "arrow.down.circle.fill")
+        }
+        .buttonStyle(.bordered)
+        .tint(.green)
     }
 
     /// 个人资料竖排展示，昵称与等级、会员和硬币徽章各占一行。
@@ -211,16 +236,14 @@ struct MineView: View {
             .background(background, in: Capsule())
     }
 
-    /// Apple Music 式的服务入口行：圆角彩色底 + SF Symbol + 标题。
+    /// 系统设置风格的服务入口行：圆角彩色底 + SF Symbol + 标题，点击推入下一级页面。
     private func serviceRow(
         icon: String,
         color: Color,
         title: String,
         service: MineService
     ) -> some View {
-        Button {
-            presentService(service)
-        } label: {
+        NavigationLink(value: service) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .semibold))
@@ -231,21 +254,13 @@ struct MineView: View {
                 Text(title)
                     .font(.app(.subheadline))
                     .foregroundStyle(.primary)
-
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.app(.caption, weight: .semibold))
-                    .foregroundStyle(.tertiary)
             }
             .padding(.vertical, 2)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .tint(.primary)
     }
 
-    private func presentService(_ service: MineService) {
-        nowPlaying.isServiceSheetPresented = true
-        serviceSheet = service
+    private func pushService(_ service: MineService) {
+        activeService = service
+        path.append(service)
     }
 }

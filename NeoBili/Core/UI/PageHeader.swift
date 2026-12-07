@@ -2,8 +2,10 @@ import SwiftUI
 import UIKit
 
 extension EnvironmentValues {
-    /// 打开「我的」页面。由根视图的 `mineSheetHost()` 提供。
-    @Entry var openMine: EnvironmentAction<Void>? = nil
+    /// 打开「我的」全屏页面，传入触发该转场的头像源标识。由根视图的 `mineSheetHost()` 提供。
+    @Entry var openMine: EnvironmentAction<UUID>? = nil
+    /// 「我的」全屏页面与各主页右上角头像共用的原生 zoom 转场命名空间。
+    @Entry var mineTransitionNamespace: Namespace.ID? = nil
 }
 
 // MARK: - 原生大标题
@@ -15,7 +17,9 @@ private struct RootPageChrome: ViewModifier {
     let barFollowsCollapse: Bool
     @Environment(AccountStore.self) private var account
     @Environment(\.openMine) private var openMine
+    @Environment(\.mineTransitionNamespace) private var mineTransition
     @Environment(AppUpdateStore.self) private var appUpdate: AppUpdateStore?
+    @State private var mineSourceID = UUID()
 
     func body(content: Content) -> some View {
         content
@@ -24,15 +28,27 @@ private struct RootPageChrome: ViewModifier {
             .toolbarVisibility(.visible, for: .navigationBar)
             .modifier(MinimizingNavigationBar(adjustsSafeArea: barFollowsCollapse))
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { openMine?(()) } label: { avatar }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("我的")
-                        .accessibilityHint("打开个人页面")
+                if let mineTransition {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        mineButton
+                    }
+                    // 系统工具栏玻璃会按内容撑成胶囊；关掉它，圆形玻璃由头像自己绘制。
+                    .sharedBackgroundVisibility(.hidden)
+                    .matchedTransitionSource(id: mineSourceID, in: mineTransition)
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        mineButton
+                    }
+                    .sharedBackgroundVisibility(.hidden)
                 }
-                // 系统工具栏玻璃会按内容撑成胶囊；关掉它，圆形玻璃由头像自己绘制。
-                .sharedBackgroundVisibility(.hidden)
             }
+    }
+
+    private var mineButton: some View {
+        Button { openMine?(mineSourceID) } label: { avatar }
+            .buttonStyle(.plain)
+            .accessibilityLabel("我的")
+            .accessibilityHint("打开个人页面")
     }
 
     private var avatar: some View {
