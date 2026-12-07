@@ -18,6 +18,7 @@ struct DynamicDetailView: View {
     @Environment(AccountStore.self) private var account
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.videoTransitionNamespace) private var videoTransition
+    @ScaledMetric(relativeTo: .footnote) private var actionRowHeight: CGFloat = 20
 
     @State private var comments: CommentsViewModel
     @State private var isLiking = false
@@ -216,9 +217,12 @@ struct DynamicDetailView: View {
         HStack(spacing: 4) {
             Image(systemName: icon)
             Text(text)
+                .lineLimit(1)
+                .monospacedDigit()
         }
         .font(.app(.footnote))
         .foregroundStyle(isHighlighted ? AnyShapeStyle(themeColor) : AnyShapeStyle(.secondary))
+        .frame(height: actionRowHeight)
     }
 
     private func countText(_ count: Int, zero: String) -> String {

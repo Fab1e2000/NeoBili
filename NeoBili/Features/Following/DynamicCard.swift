@@ -35,6 +35,7 @@ struct DynamicCard: View {
     @Environment(\.videoTransitionNamespace) private var videoTransition
     @Environment(\.videoFiltering) private var filtering
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
+    @ScaledMetric(relativeTo: .caption) private var actionRowHeight: CGFloat = 18
     @State private var isTextExpanded = false
 
     var body: some View {
@@ -241,9 +242,14 @@ struct DynamicCard: View {
         HStack(spacing: 4) {
             Image(systemName: icon)
             Text(text)
+                .lineLimit(1)
+                .monospacedDigit()
         }
         .font(.app(.caption))
         .foregroundStyle(isHighlighted ? AnyShapeStyle(themeColor) : AnyShapeStyle(.secondary))
+        // `hand.thumbsup` 与 `hand.thumbsup.fill` 以及中文/数字的字形高度存在细微差异，
+        // 固定操作栏行高可避免点赞时卡片整体高度跳动。
+        .frame(height: actionRowHeight)
     }
 
     private func countText(_ count: Int, zero: String) -> String {
