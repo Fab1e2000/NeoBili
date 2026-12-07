@@ -28,27 +28,30 @@ private struct RootPageChrome: ViewModifier {
             .toolbarVisibility(.visible, for: .navigationBar)
             .modifier(MinimizingNavigationBar(adjustsSafeArea: barFollowsCollapse))
             .toolbar {
-                if let mineTransition {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        mineButton
-                    }
-                    // 系统工具栏玻璃会按内容撑成胶囊；关掉它，圆形玻璃由头像自己绘制。
-                    .sharedBackgroundVisibility(.hidden)
-                    .matchedTransitionSource(id: mineSourceID, in: mineTransition)
-                } else {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        mineButton
-                    }
-                    .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .topBarTrailing) {
+                    mineButton
                 }
+                // 系统工具栏玻璃会按内容撑成胶囊；关掉它，圆形玻璃由头像自己绘制。
+                .sharedBackgroundVisibility(.hidden)
             }
     }
 
+    @ViewBuilder
     private var mineButton: some View {
-        Button { openMine?(mineSourceID) } label: { avatar }
+        let button = Button { openMine?(mineSourceID) } label: { avatar }
             .buttonStyle(.plain)
             .accessibilityLabel("我的")
             .accessibilityHint("打开个人页面")
+        if let mineTransition {
+            // 转场源挂在头像按钮本身并固定圆形轮廓，避免 ToolbarItem 容器按方形绘制高亮边框。
+            button.matchedTransitionSource(id: mineSourceID, in: mineTransition) { source in
+                source
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .circular))
+                    .background(.clear)
+            }
+        } else {
+            button
+        }
     }
 
     private var avatar: some View {
