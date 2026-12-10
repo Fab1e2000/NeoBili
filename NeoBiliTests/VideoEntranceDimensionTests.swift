@@ -92,4 +92,63 @@ final class VideoEntranceDimensionTests: XCTestCase {
         await cache.invalidatePlaybackURL(bvid: route.bvid, cid: 11)
         XCTAssertNil(cache.cachedDimension(for: route))
     }
+
+    func testRouteReusesCardPreviewMetadataAndRetainsCommentsSectionOnInPlaceSwitch() async throws {
+        let suite = "neobili.switch-section-tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: DetailPlaybackSettings.storageKey)
+        let dependencies = PlaybackDependencies.isolated(defaults: defaults)
+        let store = NowPlayingStore(defaults: defaults, dependencies: dependencies)
+        defer { store.close() }
+
+        let firstVideo = VideoSummary(
+            bvid: "BV1FIRST",
+            aid: 101,
+            cid: 1001,
+            title: "第一条视频标题",
+            pic: "https://example.com/1.jpg",
+            desc: "这是简介正文",
+            duration: 180,
+            pubdate: 1_700_000_000,
+            owner: VideoOwner(mid: 42, name: "测试UP主", face: "https://example.com/face.jpg"),
+            stat: VideoStat(view: 25_000, danmaku: 320, like: 1200, favorite: 400, coin: 200, share: 50, reply: 88)
+        )
+        let firstRoute = VideoDetailRoute(video: firstVideo)
+        XCTAssertTrue(firstRoute.hasPreviewContent)
+        XCTAssertEqual(firstRoute.replyCount, 88)
+        XCTAssertEqual(firstRoute.preview?.ownerMid, 42)
+        XCTAssertEqual(firstRoute.preview?.ownerFace, "https://example.com/face.jpg")
+        XCTAssertEqual(firstRoute.preview?.likeCount, 1200)
+        XCTAssertFalse(firstRoute.preview?.metadataText.isEmpty ?? true)
+
+        store.open(firstRoute, from: firstVideo.bvid)
+        store.videoPageDidAppear()
+        XCTAssertEqual(store.section, .description)
+
+        // 用户切到「评论」页后，页内切换相关视频应保留停留在「评论」页。
+        store.section = .comments
+        let relatedVideo = VideoSummary(
+            bvid: "BV1SECOND",
+            aid: 202,
+            cid: 2002,
+            title: "第二条相关视频",
+            pic: "https://example.com/2.jpg",
+            desc: "",
+            duration: 90,
+            pubdate: 1_700_001_000,
+            owner: VideoOwner(mid: 99, name: "另一位UP", face: "https://example.com/face2.jpg"),
+            stat: VideoStat(view: 8_000, danmaku: 40, like: 300, favorite: 0, coin: 0, share: 0, reply: 19)
+        )
+        store.openRelated(relatedVideo)
+        XCTAssertEqual(store.section, .comments)
+        XCTAssertEqual(store.route?.replyCount, 19)
+        XCTAssertEqual(store.route?.preview?.ownerMid, 99)
+
+        // 回退上一条视频同样保留在「评论」页，且路由保留原预览信息。
+        store.goBack()
+        XCTAssertEqual(store.section, .comments)
+        XCTAssertEqual(store.route?.bvid, "BV1FIRST")
+        XCTAssertEqual(store.route?.preview?.ownerMid, 42)
+    }
 }

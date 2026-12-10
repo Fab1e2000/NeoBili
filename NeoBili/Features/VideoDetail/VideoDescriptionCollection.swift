@@ -122,8 +122,12 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             if typeSizeChanged { view.collectionViewLayout.invalidateLayout() }
         }
         if !c.initialized || stateChanged {
+            let isSwitchingVideo = c.initialized && stateChanged
             c.initialized = true
             let savedOffset = scrollState.offset
+            if isSwitchingVideo, !context.environment.accessibilityReduceMotion {
+                view.fadeVideoSkeleton()
+            }
             publish()
             view.reloadData()
             view.layoutIfNeeded()
@@ -135,21 +139,39 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             if section0Diff.reload { reloaded.insert(0) }
             if !reloaded.isEmpty || !section0Diff.inserted.isEmpty || !section0Diff.deleted.isEmpty
                 || !changes.updated.isEmpty || !changes.inserted.isEmpty {
-                if previous.first?.id == "introduction-loading",
-                   let first = components.first, first.id != "introduction-loading",
-                   !context.environment.accessibilityReduceMotion {
-                    view.fadeVideoSkeleton()
-                }
-                UIView.performWithoutAnimation {
+                let replacedIntroSkeleton = previous.first?.id == "introduction-loading"
+                    && components.first?.id != "introduction-loading"
+                let replacedRelatedSkeleton = previous.contains(where: { $0.id == "status" })
+                    && !components.contains(where: { $0.id == "status" })
+                    && !videos.isEmpty
+                let isPureSection0Insertion = reloaded.isEmpty
+                    && section0Diff.deleted.isEmpty
+                    && !section0Diff.inserted.isEmpty
+                    && changes.inserted.isEmpty
+                    && changes.updated.isEmpty
+
+                if isPureSection0Insertion, !context.environment.accessibilityReduceMotion {
+                    // 标签、合集或分P 在详情返回后补入时，用局部插入动画自然推开下方列表，避免生硬顶跳。
                     view.performBatchUpdates {
-                        // UIKit may lay out old items before entering the batch.
-                        // Publish the new data together with all section changes.
                         publish()
-                        if !reloaded.isEmpty { view.reloadSections(reloaded) }
-                        if !section0Diff.deleted.isEmpty { view.deleteItems(at: section0Diff.deleted) }
-                        if !section0Diff.inserted.isEmpty { view.insertItems(at: section0Diff.inserted) }
-                        if !changes.inserted.isEmpty { view.insertItems(at: changes.inserted) }
-                        if !changes.updated.isEmpty { view.reconfigureItems(at: changes.updated) }
+                        view.insertItems(at: section0Diff.inserted)
+                    }
+                } else {
+                    if (replacedIntroSkeleton || replacedRelatedSkeleton),
+                       !context.environment.accessibilityReduceMotion {
+                        view.fadeVideoSkeleton()
+                    }
+                    UIView.performWithoutAnimation {
+                        view.performBatchUpdates {
+                            // UIKit may lay out old items before entering the batch.
+                            // Publish the new data together with all section changes.
+                            publish()
+                            if !reloaded.isEmpty { view.reloadSections(reloaded) }
+                            if !section0Diff.deleted.isEmpty { view.deleteItems(at: section0Diff.deleted) }
+                            if !section0Diff.inserted.isEmpty { view.insertItems(at: section0Diff.inserted) }
+                            if !changes.inserted.isEmpty { view.insertItems(at: changes.inserted) }
+                            if !changes.updated.isEmpty { view.reconfigureItems(at: changes.updated) }
+                        }
                     }
                 }
             } else {

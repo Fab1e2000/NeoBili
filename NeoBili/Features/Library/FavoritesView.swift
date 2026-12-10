@@ -521,15 +521,7 @@ struct FavoriteFolderView: View {
             guard let summary else { return }
             // 收藏接口没有 cid，必须传 nil 让详情页去取（传 0 会让播放器拿空 cid 取流）。
             nowPlaying.open(
-                VideoDetailRoute(
-                    bvid: summary.bvid,
-                    cid: summary.cid > 0 ? summary.cid : nil,
-                    cover: summary.pic,
-                    title: summary.title,
-                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .favorites,
-                    dimension: summary.dimension,
-                    replyCount: summary.stat.reply
-                ),
+                VideoDetailRoute(video: summary, playbackEntry: .favorites, includesCid: false),
                 from: "fav-\(summary.bvid)"
             )
         } label: {

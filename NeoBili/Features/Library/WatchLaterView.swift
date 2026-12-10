@@ -149,15 +149,7 @@ struct WatchLaterView: View {
             if model.isSelecting { model.toggle(item); return }
             guard let summary else { return }
             nowPlaying.open(
-                VideoDetailRoute(
-                    bvid: summary.bvid,
-                    cid: summary.cid > 0 ? summary.cid : nil,
-                    cover: summary.pic,
-                    title: summary.title,
-                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .watchLater,
-                    dimension: summary.dimension,
-                    replyCount: summary.stat.reply
-                ),
+                VideoDetailRoute(video: summary, playbackEntry: .watchLater),
                 from: "wl-\(summary.bvid)"
             )
         } label: {

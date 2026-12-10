@@ -143,14 +143,7 @@ struct HistoryView: View {
             guard let summary else { return }
             // 历史自带 cid，可直接并行取详情和播放地址；缺 cid 的条目传 nil 让详情页补。
             nowPlaying.open(
-                VideoDetailRoute(
-                    bvid: summary.bvid,
-                    cid: summary.cid > 0 ? summary.cid : nil,
-                    cover: summary.pic,
-                    title: summary.title,
-                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .history,
-                    dimension: summary.dimension
-                ),
+                VideoDetailRoute(video: summary, playbackEntry: .history),
                 from: "history-\(summary.bvid)"
             )
         } label: {

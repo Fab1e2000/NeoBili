@@ -64,12 +64,7 @@ struct HomeFeedCellView: View {
                 viewModel.sheet = .dynamic(id: id)
             case nil:
                 services.telemetry.click(video)
-                nowPlaying.open(
-                    VideoDetailRoute(bvid: video.bvid, cid: video.cid > 0 ? video.cid : nil, cover: video.pic,
-                                     title: video.title, artist: video.owner.name, aid: video.aid, playbackEntry: video.playbackEntry,
-                                     dimension: video.dimension, replyCount: video.stat.reply),
-                    from: video.bvid
-                )
+                nowPlaying.open(VideoDetailRoute(video: video), from: video.bvid)
             }
         } label: {
             Group {

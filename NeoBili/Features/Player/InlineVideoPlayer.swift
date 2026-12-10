@@ -5,6 +5,7 @@ import SwiftUI
 struct InlineVideoPlayer: View {
     @Environment(\.applicationServices) private var services
     @Environment(\.castSession) private var castSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(ActionFeedback.self) private var feedback
     let viewModel: PlayerViewModel
     @Binding var controlsVisible: Bool
@@ -77,14 +78,20 @@ struct InlineVideoPlayer: View {
                 )
             }
 
-            if !viewModel.hasRenderedFirstFrame, coverURL != nil || isReplacement {
-                if let coverURL, coverURL.isFileURL {
-                    OfflineArtwork(url: coverURL).aspectRatio(contentMode: .fit)
-                } else {
-                    VideoPlaybackPoster(url: coverURL, upgradeURL: posterUpgradeURL, isReplacement: isReplacement)
-                        .aspectRatio(contentMode: .fit)
+            ZStack {
+                if !viewModel.hasRenderedFirstFrame, coverURL != nil || isReplacement {
+                    Group {
+                        if let coverURL, coverURL.isFileURL {
+                            OfflineArtwork(url: coverURL).aspectRatio(contentMode: .fit)
+                        } else {
+                            VideoPlaybackPoster(url: coverURL, upgradeURL: posterUpgradeURL, isReplacement: isReplacement)
+                                .aspectRatio(contentMode: .fit)
+                        }
+                    }
+                    .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: viewModel.hasRenderedFirstFrame)
 
             if viewModel.isOffline {
                 VStack { Spacer(); OfflineSubtitleOverlay(player: viewModel, controlsVisible: controlsVisible) }

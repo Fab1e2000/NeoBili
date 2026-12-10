@@ -12,6 +12,8 @@ struct VideoOwnerRow: View {
     /// 头像是进 UP 主空间页的入口。
     let onOpenSpace: () -> Void
     var isOffline = false
+    /// 详情尚未返回前的预览态：展示已拿到的 UP 主头像与昵称，关注按钮保持柔和占位直至详情就绪。
+    var isPreview = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -31,20 +33,27 @@ struct VideoOwnerRow: View {
                                 .font(.app(.caption))
                                 .foregroundStyle(.primary.opacity(0.6))
                                 .lineLimit(1)
+                                .transition(.opacity)
                         }
                     }
+                    .animation(.easeInOut(duration: VideoPageAnimation.contentDuration), value: subtitle)
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isOffline)
+            .disabled(isOffline || owner.mid <= 0)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(isOffline ? owner.name : "\(owner.name)的个人空间")
             .accessibilityValue(subtitle ?? "")
             .accessibilityIdentifier("video.owner.open")
 
-            if !isOffline { followButton }
+            if !isOffline {
+                followButton
+                    .disabled(isPreview)
+                    .opacity(isPreview ? 0.55 : 1)
+                    .animation(.easeInOut(duration: VideoPageAnimation.contentDuration), value: isPreview)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

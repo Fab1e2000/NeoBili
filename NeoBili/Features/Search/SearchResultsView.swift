@@ -34,7 +34,8 @@ struct SearchResultsView: View {
                                     title: item.plainTitle,
                                     artist: item.author, playbackEntry: .search,
                                     dimension: item.dimension,
-                                    replyCount: item.review
+                                    replyCount: item.review,
+                                    preview: .init(viewCount: item.play > 0 ? item.play : nil)
                                 ),
                                 from: item.bvid
                             )

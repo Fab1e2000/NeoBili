@@ -255,6 +255,7 @@ struct VideoPage: View {
                 video: videoArea(expandedHeight: fullHeight),
                 detailError: detailErrorBanner,
                 sectionBar: sectionBarView,
+                entrancePreview: { AnyView(entrancePreview()) },
                 pages: pages
             )
             .onChange(of: nextOwner, initial: true) { _, owner in
@@ -287,6 +288,13 @@ struct VideoPage: View {
         .onChange(of: store.descriptionScroll.id) {
             controlsVisibility.isVisible = false
             spacePath = NavigationPath()
+            // 切到新视频时，如果上一条视频正收起在粉色标题栏或半折叠态，立刻平滑展开，
+            // 避免等待未知画幅期间顶部卡死在折叠状态。
+            if collapseMotion.distance > 0 {
+                withAnimation(reduceMotion ? nil : VideoPageAnimation.height) {
+                    collapseMotion.distance = 0
+                }
+            }
         }
         .onChange(of: store.activeCid) { old, _ in
             if old != nil, !store.holdsReplacementLayout { collapseMotion.distance = 0; controlsVisibility.isVisible = false }
@@ -346,6 +354,7 @@ struct VideoPage: View {
         VideoSectionBar(selection: Binding(get: { store.section }, set: { store.section = $0 }),
                         commentCount: store.commentsViewModel?.displayCount ?? store.detailViewModel?.detail?.stat.reply ?? store.route?.replyCount ?? 0,
                         showsComments: store.offline == nil,
+                        showsDanmaku: store.offline == nil,
                         onSendDanmaku: sendDanmakuAction)
             .background(.bar)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sectionBarHeight = $0 }
@@ -477,24 +486,20 @@ struct VideoPage: View {
     /// 简介和评论使用原生横向 ScrollView 分页，与选项栏共享选中状态。
     /// 容器不预留页码指示器区域，纵向滚动仍由各自列表持有。
     private var sectionPages: some View {
-        let scrollState = store.descriptionScroll
-        let selection = Binding(get: { store.section }, set: {
-            if store.descriptionScroll === scrollState { store.section = $0 }
-        })
+        let selection = Binding(get: { store.section }, set: { store.section = $0 })
         return VideoSectionPager(selection: selection, showsComments: store.offline == nil,
             description: descriptionSection,
             comments: VisibleCommentsPage(selected: store.section == .comments,
                                           entranceComplete: !store.awaitsPageEntrance) {
                 commentsSection
             })
-            // 旧分页的滚动回调可能晚于换片。新分页从简介顶部建立自己的原生列表。
-            .id(scrollState.id)
     }
 
     private var contentFade: Animation? { reduceMotion ? nil : .easeInOut(duration: VideoPageAnimation.contentDuration) }
 
     private var commentsSection: some View {
         let model = store.commentsViewModel
+        let modelIdentity = model.map(ObjectIdentifier.init)
         return ZStack {
             if let model {
                 CommentsView(viewModel: model,
@@ -510,12 +515,12 @@ struct VideoPage: View {
                     .transition(.opacity)
             }
         }
-        .animation(contentFade, value: model != nil)
+        .animation(contentFade, value: modelIdentity)
     }
 
     @ViewBuilder private var descriptionSection: some View {
         if store.awaitsPageEntrance {
-            VideoEntranceSkeleton()
+            entrancePreview()
         } else {
             loadedDescriptionSection
         }
@@ -525,9 +530,113 @@ struct VideoPage: View {
         VideoDescriptionContent(store: store, viewModel: viewModel,
                                 components: store.offline.map(offlineInfoComponents)
                                     ?? viewModel?.detail.map(infoComponents)
+                                    ?? previewDescriptionComponents
                                     ?? loadingDescriptionComponents,
                                 showsRelated: store.offline == nil,
                                 consume: consumeVideoScroll, canConsume: canConsumeVideoScroll)
+    }
+
+    private var previewDescriptionComponents: [VideoDescriptionComponent]? {
+        guard store.offline == nil, viewModel?.errorMessage == nil,
+              let route = store.route, route.hasPreviewContent else { return nil }
+        let ownerMid = route.preview?.ownerMid ?? 0
+        let ownerName = route.artist ?? ""
+        let ownerFace = route.preview?.ownerFace ?? ""
+        return VideoDescriptionComponents(
+            viewModel: viewModel,
+            contentInset: Self.contentInset,
+            descriptionExpanded: Binding(get: { store.isDescriptionExpanded }, set: { store.isDescriptionExpanded = $0 }),
+            currentEpisodeIndex: currentEpisodeIndex,
+            currentPartIndex: currentPartIndex,
+            onToggleFollow: {},
+            onOpenSpace: {
+                guard ownerMid > 0 else { return }
+                spacePath.append(FollowedUp(mid: ownerMid, uname: ownerName, face: ownerFace, hasUpdate: false))
+            },
+            onOpenTag: { _ in },
+            onShowSeason: {},
+            onShowParts: {},
+            actionBar: actionBar
+        ).makePreview(route) {
+            previewActionBar(for: route)
+        }
+    }
+
+    private func previewActionBar(for route: VideoDetailRoute) -> some View {
+        VideoActionBar(
+            likeCount: route.preview?.likeCount ?? 0,
+            coinCount: route.preview?.coinCount ?? 0,
+            favoriteCount: route.preview?.favoriteCount ?? 0,
+            shareCount: route.preview?.shareCount ?? 0,
+            isLiked: false,
+            isDisliked: false,
+            isCoined: false,
+            isFavorited: false,
+            shareURL: URL(string: "https://www.bilibili.com/video/\(route.bvid)"),
+            onLike: {},
+            onTriple: {},
+            onDislike: {},
+            onCoin: {},
+            onFavorite: {},
+            onPickFavoriteFolder: {},
+            onCache: showCacheSelection,
+            isPreview: true
+        )
+    }
+
+    @ViewBuilder
+    private func entrancePreview() -> some View {
+        if let detail = store.detailViewModel?.detail {
+            VideoEntrancePreviewSurface(contentInset: Self.contentInset) {
+                VideoOwnerRow(
+                    owner: detail.owner,
+                    avatarURL: detail.secureAvatarURL,
+                    card: store.detailViewModel?.ownerCard,
+                    isFollowing: store.detailViewModel?.relation?.isFollowing ?? false,
+                    onToggleFollow: {},
+                    onOpenSpace: {}
+                )
+            } introduction: {
+                VideoIntroductionCard(
+                    title: detail.title,
+                    stat: detail.stat,
+                    pubdate: detail.pubdate,
+                    desc: detail.desc,
+                    isExpanded: .constant(false)
+                )
+            } actionBar: {
+                actionBar(detail)
+            }
+        } else if let route = store.route, route.hasPreviewContent {
+            let owner = VideoOwner(
+                mid: route.preview?.ownerMid ?? 0,
+                name: route.artist ?? "",
+                face: route.preview?.ownerFace ?? ""
+            )
+            let rawMetadata = route.preview?.metadataText ?? ""
+            VideoEntrancePreviewSurface(contentInset: Self.contentInset) {
+                VideoOwnerRow(
+                    owner: owner,
+                    avatarURL: route.preview?.secureAvatarURL,
+                    card: nil,
+                    isFollowing: false,
+                    onToggleFollow: {},
+                    onOpenSpace: {},
+                    isPreview: true
+                )
+            } introduction: {
+                VideoIntroductionCard(
+                    title: route.title ?? "",
+                    metadata: rawMetadata.isEmpty ? " " : rawMetadata,
+                    desc: route.preview?.desc ?? "",
+                    isExpanded: .constant(false)
+                )
+            } actionBar: {
+                previewActionBar(for: route)
+            }
+        } else {
+            VideoEntranceSkeleton()
+        }
     }
 
     private var loadingDescriptionComponents: [VideoDescriptionComponent] {
@@ -611,9 +720,9 @@ struct VideoPage: View {
         return showCacheSelection
     }
 
-    /// 详情加载好之后才显示「发弹幕」。
+    /// 详情加载好之后即可启用「发弹幕」；加载期间按钮常驻在位但变淡禁用。
     private var sendDanmakuAction: (() -> Void)? {
-        guard viewModel?.detail != nil else { return nil }
+        guard store.offline == nil, store.detailViewModel?.detail != nil else { return nil }
         return openDanmakuComposer
     }
 
@@ -761,6 +870,7 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
     let video: Video
     let detailError: DetailError
     let sectionBar: SectionBar
+    let entrancePreview: () -> AnyView
     let pages: Pages
 
     private var targetDistance: CGFloat {
@@ -802,8 +912,9 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
                                                - (hasDetailError ? detailErrorHeight : 0))
                         ZStack {
                             if store.awaitsPageEntrance && store.section == .description {
-                                // 系统 zoom 期间只挂可见骨架，结束后才创建滚动画布。
-                                VideoEntranceSkeleton().transition(.opacity)
+                                // 系统 zoom 期间只挂轻量首屏预览（复用卡片已有数据，布局与真实列表像素对齐），
+                                // 动画停稳后无缝交接给真正的原生滚动画布。
+                                entrancePreview().transition(.opacity)
                             } else {
                                 VideoSectionCanvas(height: canvasHeight,
                                     minimumHeight: max(0, canvasHeight - (layout.expandedHeight - layout.minimumHeight)
@@ -876,6 +987,34 @@ private struct InlineVideoHeightTransition<Content: View>: View, Animatable {
     var body: some View {
         content(height, distance)
             .transaction(value: animatableData) { $0.animation = nil }
+    }
+}
+
+private struct VideoEntrancePreviewSurface<Owner: View, Introduction: View, ActionBar: View>: View {
+    let contentInset: CGFloat
+    @ViewBuilder var owner: () -> Owner
+    @ViewBuilder var introduction: () -> Introduction
+    @ViewBuilder var actionBar: () -> ActionBar
+    @Environment(\.videoScrollContext) private var geometry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            owner()
+                .padding(.horizontal, contentInset)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
+            introduction()
+                .padding(.horizontal, contentInset)
+                .padding(.bottom, 12)
+            actionBar()
+                .padding(.horizontal, contentInset)
+                .padding(.bottom, 14)
+            RelatedVideosSkeleton()
+        }
+        .padding(.top, geometry?.indicatorTopInset ?? 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .clipped()
+        .allowsHitTesting(false)
     }
 }
 

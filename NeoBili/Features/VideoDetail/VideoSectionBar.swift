@@ -23,7 +23,8 @@ struct VideoSectionBar: View {
     /// 免得先出现一个 0 再跳成真实数字。
     var commentCount: Int = 0
     var showsComments = true
-    /// 打开发弹幕面板。为 nil（详情还没加载好）时不显示按钮。
+    var showsDanmaku = true
+    /// 打开发弹幕面板。为 nil（详情还没加载好）时按钮常驻在位但变淡暂不可点，避免反复消失再弹出。
     var onSendDanmaku: (() -> Void)?
     @State private var segmentHeight: CGFloat = 0
 
@@ -42,14 +43,20 @@ struct VideoSectionBar: View {
             .frame(maxWidth: VideoSectionBarLayout.pickerMaxWidth)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { segmentHeight = $0 }
 
-            if let onSendDanmaku {
-                Button(action: onSendDanmaku) {
+            if showsDanmaku {
+                let isReady = onSendDanmaku != nil
+                Button {
+                    onSendDanmaku?()
+                } label: {
                     Label("发弹幕", systemImage: "text.bubble")
+                        .opacity(isReady ? 1 : 0.45)
                 }
                 .buttonStyle(SectionBarDanmakuButtonStyle(height: segmentHeight))
+                .disabled(!isReady)
                 .fixedSize(horizontal: true, vertical: true)
                 .layoutPriority(1)
                 .accessibilityIdentifier("video.sendDanmaku")
+                .animation(.easeInOut(duration: VideoPageAnimation.contentDuration), value: isReady)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

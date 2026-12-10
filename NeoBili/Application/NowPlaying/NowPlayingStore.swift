@@ -284,13 +284,8 @@ final class NowPlayingStore {
         }
         start(
             VideoDetailRoute(
-                bvid: video.bvid,
-                cid: video.cid,
-                cover: video.pic,
-                title: video.title,
-                artist: video.owner.name, aid: video.aid, playbackEntry: video.playbackEntry.source == .other ? .related : video.playbackEntry,
-                dimension: video.dimension,
-                replyCount: video.stat.reply
+                video: video,
+                playbackEntry: video.playbackEntry.source == .other ? .related : video.playbackEntry
             ),
             forceAutoPlay: forceAutoPlay
         )
@@ -304,6 +299,7 @@ final class NowPlayingStore {
 
     func openEpisode(_ episode: UgcSeasonEpisode, forceAutoPlay: Bool) {
         guard let bvid = episode.bvid else { return }
+        let owner = detailViewModel?.detail?.owner
         if let route {
             history.record(route, activeCid: activeCid, detail: detailViewModel?.detail)
         }
@@ -313,8 +309,13 @@ final class NowPlayingStore {
                 cid: episode.cid,
                 cover: episode.arc?.pic,
                 title: episode.title,
-                artist: detailViewModel?.detail?.owner.name, aid: episode.aid, playbackEntry: .collection,
-                dimension: episode.dimension
+                artist: owner?.name, aid: episode.aid, playbackEntry: .collection,
+                dimension: episode.dimension,
+                preview: .init(
+                    ownerMid: owner.flatMap { $0.mid > 0 ? $0.mid : nil },
+                    ownerFace: owner.flatMap { $0.face.isEmpty ? nil : $0.face },
+                    viewCount: episode.arc?.stat?.view.flatMap { $0 > 0 ? $0 : nil }
+                )
             ),
             forceAutoPlay: forceAutoPlay
         )
@@ -494,7 +495,10 @@ final class NowPlayingStore {
         visitedBvids.insert(newRoute.bvid)
         hasRequestedPlayback = forceAutoPlay || DetailPlaybackSettings.isAutoPlayEnabled(in: defaults)
         selectedCid = newRoute.cid
-        section = .description
+        // 页内切换视频时保留用户当前停留在「简介」或「评论」的状态；外部首次打开才回到「简介」。
+        if !replacesVideo {
+            section = .description
+        }
         isDescriptionExpanded = false
         descriptionScroll = VideoDescriptionScrollState()
         commentScrollBox = CommentScrollBox()
