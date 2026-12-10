@@ -12,7 +12,8 @@ struct SpaceView: View {
     @Environment(\.videoFiltering) private var filtering
 
     var body: some View {
-        SpacePage(up: up, services: services, filtering: filtering, likeStore: stores.likes)
+        SpacePage(up: up, services: services, filtering: filtering,
+                  likeStore: stores.likes, relationStore: stores.relations)
     }
 }
 
@@ -67,10 +68,12 @@ private struct SpacePage: View {
         var scrollingPages: Set<Tab> = []
     }
 
-    init(up: FollowedUp, services: ApplicationServices, filtering: VideoFilterDependencies, likeStore: VideoLikeStore) {
+    init(up: FollowedUp, services: ApplicationServices, filtering: VideoFilterDependencies,
+         likeStore: VideoLikeStore, relationStore: UserRelationStore) {
         self.up = up
         self.services = services
-        _viewModel = State(initialValue: SpaceViewModel(mid: up.mid, services: services, filtering: filtering, likeStore: likeStore))
+        _viewModel = State(initialValue: SpaceViewModel(mid: up.mid, services: services, filtering: filtering,
+                                                        likeStore: likeStore, relationStore: relationStore))
     }
 
     var body: some View {
@@ -315,36 +318,49 @@ private struct SpacePage: View {
         .init(sessionID: account.sessionID, isLoggedIn: account.isLoggedIn, accountID: account.accountID)
     }
 
+    private var spaceFollowPhase: FollowButtonPhase {
+        if !account.isLoggedIn { return .notFollowing }
+        if let known = viewModel.displayedIsFollowing {
+            return known ? .following : .notFollowing
+        }
+        return viewModel.isLoadingCard ? .pending : .retry
+    }
+
     @ViewBuilder
     private var followButton: some View {
         if !viewModel.isOwnAccount(followContext) {
-            if viewModel.isFollowing == nil && account.isLoggedIn {
-                if viewModel.isLoadingCard {
-                    ProgressView().controlSize(.small)
-                } else {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Button("重试") { Task { await viewModel.loadCard(followContext) } }
-                            .controlSize(.small)
-                            .accessibilityLabel("关注状态尚未加载，请重试")
-                        if let error = viewModel.followError {
-                            Text(error).font(.app(.caption2)).foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                    }
-                }
-            } else {
+            VStack(alignment: .trailing, spacing: 4) {
                 FollowCapsuleButton(
-                    title: viewModel.isFollowing == true ? String(localized: "已关注") : String(localized: "follow.action", defaultValue: "关注"),
-                    isActive: viewModel.isFollowing == true, compact: true
-                ) {
-                    Task {
-                        if let message = await viewModel.toggleFollow(followContext) {
-                            feedback.show(message)
+                    phase: spaceFollowPhase,
+                    targetName: viewModel.card?.name ?? up.uname,
+                    compact: true,
+                    isBusy: viewModel.isTogglingFollow,
+                    onFollow: {
+                        Task {
+                            if let message = await viewModel.setFollow(true, followContext) {
+                                feedback.show(message)
+                            }
                         }
+                    },
+                    onUnfollow: {
+                        Task {
+                            if let message = await viewModel.setFollow(false, followContext) {
+                                feedback.show(message)
+                            }
+                        }
+                    },
+                    onRetry: {
+                        Task { await viewModel.loadCard(followContext) }
                     }
+                )
+                .accessibilityIdentifier("space.owner.follow")
+
+                if spaceFollowPhase == .retry, let error = viewModel.followError {
+                    Text(error)
+                        .font(.app(.caption2))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
-                .controlSize(.small)
-                .disabled(viewModel.isTogglingFollow)
             }
         }
     }

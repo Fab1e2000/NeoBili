@@ -37,6 +37,7 @@ final class AccountStore {
     private let client: AccountSessionClient
     private let defaults: UserDefaults
     private let likeStore: VideoLikeStore
+    private let relationStore: UserRelationStore
     private var refreshID = UUID()
     private var didStartRestoring = false
     @ObservationIgnored private var credentialObserver: AnyCancellable?
@@ -44,10 +45,12 @@ final class AccountStore {
     private static let profileKey = "neobili.cachedAccountProfile"
 
     init(client: AccountSessionClient = .live, defaults: UserDefaults = .standard,
-         likeStore: VideoLikeStore = .shared, monitorNetwork: Bool = true) {
+         likeStore: VideoLikeStore = .shared, relationStore: UserRelationStore = .shared,
+         monitorNetwork: Bool = true) {
         self.client = client
         self.defaults = defaults
         self.likeStore = likeStore
+        self.relationStore = relationStore
         credentialObserver = NotificationCenter.default.publisher(for: .appCredentialStateDidChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -243,5 +246,6 @@ final class AccountStore {
         sessionExpired = false
         defaults.removeObject(forKey: Self.profileKey)
         likeStore.resetSession()
+        relationStore.resetSession()
     }
 }

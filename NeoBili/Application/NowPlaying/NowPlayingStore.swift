@@ -210,7 +210,7 @@ final class NowPlayingStore {
         self.detailModelFactory = { route, cached in
             if let detailModelFactory { return detailModelFactory(route) }
             return VideoDetailViewModel(bvid: route.bvid, aid: route.aid ?? 0, playbackEntry: route.playbackEntry,
-                likeStore: dependencies.likes, services: dependencies.services,
+                likeStore: dependencies.likes, relationStore: dependencies.relations, services: dependencies.services,
                 cachedDetail: cached,
                 fetchDetail: { try await dependencies.preparation.detail(for: $0) })
         }

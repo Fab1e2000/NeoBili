@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 struct ApplicationStores {
     let likes: VideoLikeStore
+    var relations = UserRelationStore()
     let followingRead: FollowingReadStore
     let searchHistory: SearchHistory
 }

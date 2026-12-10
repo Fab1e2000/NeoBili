@@ -10,17 +10,18 @@ struct LiveRoomOwnerRow: View {
     let isLoading: Bool
     let isToggling: Bool
     let isOwnAccount: Bool
-    let onToggleFollow: () -> Void
+    let onFollow: () -> Void
+    let onUnfollow: () -> Void
+    let onRetry: () -> Void
 
     private var name: String {
         if let card, !card.name.isEmpty { return card.name }
         return room.username
     }
-    private var followTitle: String {
-        if isOwnAccount { return String(localized: "自己") }
-        if room.uid <= 0 { return String(localized: "加载中") }
-        if isFollowing == nil { return isLoading ? String(localized: "加载中") : String(localized: "重试") }
-        return isFollowing == true ? String(localized: "已关注") : String(localized: "follow.action", defaultValue: "关注")
+    private var followPhase: FollowButtonPhase {
+        if room.uid <= 0 { return .pending }
+        if let isFollowing { return isFollowing ? .following : .notFollowing }
+        return isLoading ? .pending : .retry
     }
 
     var body: some View {
@@ -45,7 +46,9 @@ struct LiveRoomOwnerRow: View {
             }
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
 
-            followButton
+            if !isOwnAccount {
+                followButton
+            }
 
         }
         .padding(.vertical, 8)
@@ -54,10 +57,16 @@ struct LiveRoomOwnerRow: View {
     }
 
     private var followButton: some View {
-        FollowCapsuleButton(title: followTitle, isActive: isFollowing == true || isOwnAccount, action: onToggleFollow)
-            .disabled(room.uid <= 0 || isOwnAccount || isToggling || isFollowing == nil && isLoading)
-            .accessibilityLabel(isFollowing == true ? "取消关注 \(name)" : "\(followTitle) \(name)")
-            .accessibilityIdentifier("live.owner.follow")
+        FollowCapsuleButton(
+            phase: followPhase,
+            targetName: name,
+            isBusy: isToggling,
+            onFollow: onFollow,
+            onUnfollow: onUnfollow,
+            onRetry: onRetry
+        )
+        .disabled(room.uid <= 0)
+        .accessibilityIdentifier("live.owner.follow")
     }
 }
 

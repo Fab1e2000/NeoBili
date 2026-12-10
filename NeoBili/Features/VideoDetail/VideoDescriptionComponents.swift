@@ -9,7 +9,12 @@ struct VideoDescriptionComponents<ActionBar: View> {
     let descriptionExpanded: Binding<Bool>
     let currentEpisodeIndex: (UgcSeason) -> Int?
     let currentPartIndex: (VideoDetail) -> Int?
-    let onToggleFollow: () -> Void
+    let followPhase: FollowButtonPhase
+    let showsFollowButton: Bool
+    let isFollowBusy: Bool
+    let onFollow: () -> Void
+    let onUnfollow: () -> Void
+    let onRetryFollow: () -> Void
     let onOpenSpace: () -> Void
     let onOpenTag: (VideoTag) -> Void
     let onShowSeason: () -> Void
@@ -20,12 +25,16 @@ struct VideoDescriptionComponents<ActionBar: View> {
     /// resizes or rebinds the owner row above it.
     func make(_ detail: VideoDetail) -> [VideoDescriptionComponent] {
         var result: [VideoDescriptionComponent] = []
-        result.append(VideoDescriptionComponent("owner", revision: [AnyHashable(detail.owner), AnyHashable(viewModel?.ownerCard), viewModel?.relation?.isFollowing ?? false],
+        result.append(VideoDescriptionComponent("owner", revision: [AnyHashable(detail.owner), AnyHashable(viewModel?.ownerCard), followPhase, showsFollowButton, isFollowBusy],
                                                 bottomSpacing: 10) {
             VideoOwnerRow(owner: detail.owner, avatarURL: detail.secureAvatarURL,
                           card: viewModel?.ownerCard,
-                          isFollowing: viewModel?.relation?.isFollowing ?? false,
-                          onToggleFollow: onToggleFollow,
+                          followPhase: followPhase,
+                          showsFollowButton: showsFollowButton,
+                          isFollowBusy: isFollowBusy,
+                          onFollow: onFollow,
+                          onUnfollow: onUnfollow,
+                          onRetryFollow: onRetryFollow,
                           onOpenSpace: onOpenSpace)
                 .padding(.horizontal, contentInset)
                 .padding(.top, 12)
@@ -94,13 +103,13 @@ struct VideoDescriptionComponents<ActionBar: View> {
         // 尚无任何统计字段时保留单行空格高度，防止详情返回后元信息行把下方操作栏突然顶下去。
         let metadata = rawMetadata.isEmpty ? " " : rawMetadata
         let result: [VideoDescriptionComponent] = [
-            VideoDescriptionComponent("owner", revision: [owner.mid, owner.name, owner.face, true], bottomSpacing: 10) {
+            VideoDescriptionComponent("owner", revision: [owner.mid, owner.name, owner.face, followPhase, showsFollowButton, true], bottomSpacing: 10) {
                 VideoOwnerRow(
                     owner: owner,
                     avatarURL: avatarURL,
                     card: nil,
-                    isFollowing: false,
-                    onToggleFollow: {},
+                    followPhase: followPhase,
+                    showsFollowButton: showsFollowButton,
                     onOpenSpace: onOpenSpace,
                     isPreview: true
                 )
@@ -143,7 +152,8 @@ enum OfflineDescriptionComponents {
         let video = descriptor.entry.video
         var components = [VideoDescriptionComponent("owner", revision: [video.author]) {
             VideoOwnerRow(owner: VideoOwner(mid: 0, name: video.author, face: ""), avatarURL: nil,
-                          card: nil, isFollowing: false, onToggleFollow: {}, onOpenSpace: {}, isOffline: true)
+                          card: nil, followPhase: .pending, showsFollowButton: false,
+                          onOpenSpace: {}, isOffline: true)
                 .padding(.horizontal, contentInset).padding(.top, 12).padding(.bottom, 10)
         }, VideoDescriptionComponent(introduction: VideoIntroductionCard(
             title: video.title,

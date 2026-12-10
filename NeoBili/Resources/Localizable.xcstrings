@@ -1659,6 +1659,16 @@
         }
       }
     },
+    "关注状态加载中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading follow status"
+          }
+        }
+      }
+    },
     "关注状态尚未加载，请重试": {
       "localizations": {
         "en": {
@@ -2231,6 +2241,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Undo Dislike"
+          }
+        }
+      }
+    },
+    "取消关注": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unfollow"
           }
         }
       }

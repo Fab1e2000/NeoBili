@@ -7,6 +7,7 @@ import SwiftUI
 /// 退出转场结束后，按缩略播放器设置继续或结束播放。
 struct VideoPage: View {
     @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.applicationStores) private var stores
     @Environment(NowPlayingStore.self) private var store
     /// 点赞、投币这些操作都要求登录，按钮点下去时据此决定是执行还是提示登录。
     @Environment(AccountStore.self) private var account
@@ -571,7 +572,12 @@ struct VideoPage: View {
             descriptionExpanded: Binding(get: { store.isDescriptionExpanded }, set: { store.isDescriptionExpanded = $0 }),
             currentEpisodeIndex: currentEpisodeIndex,
             currentPartIndex: currentPartIndex,
-            onToggleFollow: {},
+            followPhase: previewFollowPhase(for: ownerMid),
+            showsFollowButton: showsFollowButton(for: ownerMid),
+            isFollowBusy: false,
+            onFollow: {},
+            onUnfollow: {},
+            onRetryFollow: {},
             onOpenSpace: {
                 guard ownerMid > 0 else { return }
                 spacePath.append(FollowedUp(mid: ownerMid, uname: ownerName, face: ownerFace, hasUpdate: false))
@@ -615,8 +621,8 @@ struct VideoPage: View {
                     owner: detail.owner,
                     avatarURL: detail.secureAvatarURL,
                     card: store.detailViewModel?.ownerCard,
-                    isFollowing: store.detailViewModel?.relation?.isFollowing ?? false,
-                    onToggleFollow: {},
+                    followPhase: entranceDetailFollowPhase(for: detail.owner.mid),
+                    showsFollowButton: showsFollowButton(for: detail.owner.mid),
                     onOpenSpace: {}
                 )
             } introduction: {
@@ -642,8 +648,8 @@ struct VideoPage: View {
                     owner: owner,
                     avatarURL: route.preview?.secureAvatarURL,
                     card: nil,
-                    isFollowing: false,
-                    onToggleFollow: {},
+                    followPhase: previewFollowPhase(for: owner.mid),
+                    showsFollowButton: showsFollowButton(for: owner.mid),
                     onOpenSpace: {},
                     isPreview: true
                 )
@@ -676,11 +682,51 @@ struct VideoPage: View {
             onShowParts: { sheet = .init(content: .offlineParts(entries)) })
     }
 
+    private func showsFollowButton(for ownerMid: Int) -> Bool {
+        guard ownerMid > 0 else { return true }
+        return !(account.isLoggedIn && account.accountID == ownerMid)
+    }
+
+    private func detailFollowPhase(for ownerMid: Int) -> FollowButtonPhase {
+        if !account.isLoggedIn { return .notFollowing }
+        if let known = viewModel?.displayedFollowState ?? stores.relations.knownValue(for: ownerMid) {
+            return known ? .following : .notFollowing
+        }
+        if viewModel?.relationLoadFailed == true { return .retry }
+        return .pending
+    }
+
+    private func entranceDetailFollowPhase(for ownerMid: Int) -> FollowButtonPhase {
+        if !account.isLoggedIn { return .notFollowing }
+        if let known = store.detailViewModel?.displayedFollowState ?? stores.relations.knownValue(for: ownerMid) {
+            return known ? .following : .notFollowing
+        }
+        return .pending
+    }
+
+    private func previewFollowPhase(for ownerMid: Int) -> FollowButtonPhase {
+        if account.isLoggedIn, let known = stores.relations.knownValue(for: ownerMid) {
+            return known ? .following : .notFollowing
+        }
+        return .pending
+    }
+
     private func infoComponents(_ detail: VideoDetail) -> [VideoDescriptionComponent] {
         VideoDescriptionComponents(viewModel: viewModel, contentInset: Self.contentInset,
             descriptionExpanded: Binding(get: { store.isDescriptionExpanded }, set: { store.isDescriptionExpanded = $0 }),
             currentEpisodeIndex: currentEpisodeIndex, currentPartIndex: currentPartIndex,
-            onToggleFollow: { Task { await viewModel?.toggleFollow(isLoggedIn: account.isLoggedIn) } },
+            followPhase: detailFollowPhase(for: detail.owner.mid),
+            showsFollowButton: showsFollowButton(for: detail.owner.mid),
+            isFollowBusy: viewModel?.isTogglingFollow == true,
+            onFollow: {
+                Task { await viewModel?.setFollow(true, isLoggedIn: account.isLoggedIn, currentAccountID: account.accountID) }
+            },
+            onUnfollow: {
+                Task { await viewModel?.setFollow(false, isLoggedIn: account.isLoggedIn, currentAccountID: account.accountID) }
+            },
+            onRetryFollow: {
+                Task { await viewModel?.retryRelation() }
+            },
             onOpenSpace: {
                 spacePath.append(FollowedUp(mid: detail.owner.mid, uname: detail.owner.name,
                     face: detail.owner.face, hasUpdate: false))

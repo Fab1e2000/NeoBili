@@ -10,6 +10,7 @@ struct PlaybackDependencies {
     let preparation: VideoPreparationCache
     let progress: PlaybackProgressStore
     let likes: VideoLikeStore
+    var relations: UserRelationStore = .shared
     let systemMedia: any SystemMediaControlling
     var cachedDimension: (String, Int?) -> VideoDimension? = { _, _ in nil }
     var offlineProgress: PlaybackProgressStore? = nil

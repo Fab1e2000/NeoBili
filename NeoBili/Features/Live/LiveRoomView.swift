@@ -4,6 +4,7 @@ import SwiftUI
 struct LiveRoomView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.applicationServices) private var services
+    @Environment(\.applicationStores) private var stores
     @Environment(AccountStore.self) private var account
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.castSession) private var castSession
@@ -90,9 +91,13 @@ struct LiveRoomView: View {
         .statusBarHidden(isFullScreen)
         .background { PlayerSafeAreaReader { controlsSafeAreaInsets = $0 }.allowsHitTesting(false) }
         .onAppear {
+            following.bindRelationStore(stores.relations)
             if !keepsPlaybackOnDismiss { player.requestLoad(quality: requestedQuality) }
         }
-        .task(id: followContext) { await following.load(followContext) }
+        .task(id: followContext) {
+            following.bindRelationStore(stores.relations)
+            await following.load(followContext)
+        }
         // 真实房间号在播放地址返回后才更新；跟着它（重）连弹幕服务器。
         // 列表常驻；飘幕开关只影响画面上的那层。
         .onChange(of: danmakuContext, initial: true) { previous, current in
@@ -253,9 +258,17 @@ struct LiveRoomView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 14) {
-                        LiveRoomOwnerRow(room: player.room, card: following.card, isFollowing: following.isFollowing,
-                                         isLoading: following.isLoading, isToggling: following.isToggling,
-                                         isOwnAccount: followContext.isOwnAccount, onToggleFollow: toggleFollow)
+                        LiveRoomOwnerRow(
+                            room: player.room,
+                            card: following.card,
+                            isFollowing: following.displayedIsFollowing,
+                            isLoading: following.isLoading,
+                            isToggling: following.isToggling,
+                            isOwnAccount: followContext.isOwnAccount,
+                            onFollow: { setLiveFollow(true) },
+                            onUnfollow: { setLiveFollow(false) },
+                            onRetry: retryLiveFollow
+                        )
                         LiveRoomIntroductionCard(room: player.room, isOffline: player.isOffline,
                                                  isExpanded: $isIntroductionExpanded)
                         if let error = player.errorMessage {
@@ -289,16 +302,21 @@ struct LiveRoomView: View {
         }
     }
 
-    private func toggleFollow() {
+    private func setLiveFollow(_ targetFollow: Bool) {
         let context = followContext
         Task {
             guard context.isLoggedIn else { feedback.show(String(localized: "请先登录")); return }
-            if following.isFollowing == nil {
-                await following.load(context, force: true)
-                if let message = following.errorMessage { feedback.show(message) }
-            } else if let message = await following.toggleFollow(context) {
+            if let message = await following.setFollow(targetFollow, context) {
                 feedback.show(message)
             }
+        }
+    }
+
+    private func retryLiveFollow() {
+        let context = followContext
+        Task {
+            await following.load(context, force: true)
+            if let message = following.errorMessage { feedback.show(message) }
         }
     }
 
