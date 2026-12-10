@@ -9,6 +9,8 @@ import UIKit
     var enabled = true
     let distance: @MainActor () -> CGFloat
     let isSelected: @MainActor (VideoPageSection) -> Bool
+    @ObservationIgnored private var readingOffsets: [VideoPageSection: CGFloat] = [:]
+    @ObservationIgnored fileprivate weak var topEdgeView: VideoTopScrollFeatherView?
 
     init(minimumContentHeight: CGFloat, reservation: CGFloat, distance: @escaping @MainActor () -> CGFloat,
          isActive: @escaping @MainActor (VideoPageSection) -> Bool) {
@@ -21,6 +23,31 @@ import UIKit
     @MainActor func isActive(_ page: VideoPageSection) -> Bool { enabled && isSelected(page) }
 
     @MainActor var indicatorTopInset: CGFloat { max(0, reservation - distance()) }
+
+    @MainActor func updateReadingOffset(_ offset: CGFloat, for page: VideoPageSection) {
+        let clamped = max(0, offset)
+        readingOffsets[page] = clamped
+        if isSelected(page) {
+            topEdgeView?.setProgress(Self.featherProgress(for: clamped), animated: false)
+        }
+    }
+
+    @MainActor fileprivate func attachTopEdge(_ view: VideoTopScrollFeatherView) {
+        topEdgeView = view
+        let activePage: VideoPageSection = isSelected(.comments) ? .comments : .description
+        let offset = readingOffsets[activePage] ?? 0
+        view.setProgress(Self.featherProgress(for: offset), animated: false)
+    }
+
+    @MainActor func synchronizeTopEdge(for page: VideoPageSection, animated: Bool) {
+        let offset = readingOffsets[page] ?? 0
+        topEdgeView?.setProgress(Self.featherProgress(for: offset), animated: animated)
+    }
+
+    private static func featherProgress(for readingOffset: CGFloat) -> CGFloat {
+        guard readingOffset.isFinite, readingOffset > 0 else { return 0 }
+        return min(1, readingOffset / 20)
+    }
 }
 
 extension EnvironmentValues {
@@ -150,6 +177,8 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
                 representedDistance = nextDistance
             }
             lastOffset = scroll.contentOffset.y + scroll.adjustedContentInset.top
+            readingOffset = max(0, lastOffset - representedDistance)
+            geometry.updateReadingOffset(readingOffset, for: page)
             correcting = false
         }
 
@@ -169,6 +198,7 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
                 representedDistance = geometry.distance()
             }
             readingOffset = max(0, offset - representedDistance)
+            geometry.updateReadingOffset(readingOffset, for: page)
             if representedDistance != previousDistance {
                 correcting = true
                 synchronizeIndicator()
@@ -247,5 +277,65 @@ struct VideoScrollCanvas<Content: View>: View {
                 .contentShape(.interaction, Rectangle())
         }
         .contentMargins(0, for: .scrollContent)
+    }
+}
+
+/// 悬浮顶栏下方的原生 `.soft` 风格顶部滚动柔化层：静止在顶部时完全透明，
+/// 内容上滑进入胶囊下方时由 UIKit 直接驱动透明度羽化过渡，逐帧滚动零 SwiftUI 重建。
+struct VideoTopScrollEdge: UIViewRepresentable {
+    let context: VideoScrollContext
+
+    func makeUIView(context: Context) -> VideoTopScrollFeatherView {
+        let view = VideoTopScrollFeatherView()
+        self.context.attachTopEdge(view)
+        return view
+    }
+
+    func updateUIView(_ uiView: VideoTopScrollFeatherView, context: Context) {
+        self.context.attachTopEdge(uiView)
+    }
+}
+
+final class VideoTopScrollFeatherView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
+    private var gradientLayer: CAGradientLayer { layer as! CAGradientLayer }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        alpha = 0
+        gradientLayer.startPoint = CGPoint(x: 0.5, y: 0)
+        gradientLayer.endPoint = CGPoint(x: 0.5, y: 1)
+        gradientLayer.locations = [0.0, 0.48, 0.78, 1.0]
+        applyColors()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: Self, _) in
+            view.applyColors()
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func applyColors() {
+        let base = UIColor.systemBackground.resolvedColor(with: traitCollection)
+        gradientLayer.colors = [
+            base.withAlphaComponent(0.94).cgColor,
+            base.withAlphaComponent(0.72).cgColor,
+            base.withAlphaComponent(0.28).cgColor,
+            base.withAlphaComponent(0.0).cgColor
+        ]
+    }
+
+    func setProgress(_ progress: CGFloat, animated: Bool) {
+        let target = min(1, max(0, progress))
+        guard abs(alpha - target) > 0.005 else { return }
+        if animated {
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut]) {
+                self.alpha = target
+            }
+        } else {
+            alpha = target
+        }
     }
 }

@@ -65,6 +65,7 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         view.showsHorizontalScrollIndicator = false
         view.automaticallyAdjustsScrollIndicatorInsets = false
         view.selfSizingInvalidation = .enabledIncludingConstraints
+        view.topEdgeEffect.isHidden = true
         view.bottomEdgeEffect.isHidden = true
         view.register(IntroductionCollectionCell.self, forCellWithReuseIdentifier: "introduction")
         view.register(DescriptionComponentCell.self, forCellWithReuseIdentifier: "header")

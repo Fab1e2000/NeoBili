@@ -148,7 +148,6 @@ struct VideoCommentsLoadingView: View {
             VStack(spacing: 0) {
                 if showsSkeleton {
                     VideoCommentSkeleton(rowCount: 3, label: "正在加载评论")
-                        .padding(.top, CommentSortHeader.minimumHeight)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: geometry?.minimumContentHeight ?? 0, alignment: .top)

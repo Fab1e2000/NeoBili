@@ -32,6 +32,8 @@ struct CommentCollectionView: UIViewRepresentable {
             view.contentInsetAdjustmentBehavior = .never
             view.topEdgeEffect.style = .soft
             view.bottomEdgeEffect.isHidden = true
+        } else {
+            view.topEdgeEffect.isHidden = true
         }
         view.delegate = context.coordinator
         view.prefetchDataSource = context.coordinator
@@ -80,7 +82,6 @@ struct CommentCollectionView: UIViewRepresentable {
                 case failure(String, isEmpty: Bool, paging: Bool)
             }
 
-            case sort
             case replyTitle
             case empty
             case paging
@@ -479,7 +480,8 @@ struct CommentCollectionView: UIViewRepresentable {
             if worker.scrollRevision != lastScrollRevision {
                 lastScrollRevision = worker.scrollRevision
                 restoredOffset = true
-                view.setContentOffset(CGPoint(x: 0, y: -view.adjustedContentInset.top), animated: false)
+                let collapseDistance = worker.thread == nil ? (environment.videoScrollContext?.distance() ?? 0) : 0
+                view.setContentOffset(CGPoint(x: 0, y: collapseDistance - view.adjustedContentInset.top), animated: false)
             } else if !restoredOffset, !rows.isEmpty {
                 restoredOffset = true
                 let offset = worker.initialOffset
@@ -586,7 +588,7 @@ struct CommentCollectionView: UIViewRepresentable {
                 else { footer = state.isEmpty ? .measured(.noReplies) : .empty }
             } else {
                 header = state.error.flatMap { state.reloadFailed && !state.isEmpty
-                    ? .measured(.failure($0, isEmpty: false, paging: false)) : nil } ?? .sort
+                    ? .measured(.failure($0, isEmpty: false, paging: false)) : nil } ?? .empty
                 if state.waiting { footer = .measured(.skeleton) }
                 else if let error = state.error, !state.reloadFailed, !state.isEmpty {
                     footer = .measured(.failure(error, isEmpty: false, paging: state.loading))
@@ -610,9 +612,6 @@ struct CommentCollectionView: UIViewRepresentable {
 
         private func chromeHeight(for id: ItemID, kind: ChromeHeight, spec: CommentGeometryEnvironment) -> CGFloat {
             switch kind {
-            case .sort:
-                // The sort button and count are single-line in the native list.
-                return spec.aligned(CommentSortHeader.height(forLineHeight: spec.font(.subheadline, weight: .semibold).lineHeight))
             case .replyTitle:
                 return Self.replyTitleTop + Self.replyTitleBottom + 1 / spec.scale
                     + spec.aligned(spec.font(.footnote, weight: .semibold).lineHeight)
@@ -676,11 +675,8 @@ struct CommentCollectionView: UIViewRepresentable {
                     ContentUnavailableView("还没有回复", systemImage: "bubble.left").padding(.vertical, 40)
                 }
             } else if id == .header {
-                VStack(spacing: 0) {
-                    CommentSortHeader(viewModel: worker.viewModel).lineLimit(1)
-                    if let message = chrome?.error, chrome?.isEmpty == false, chrome?.reloadFailed == true {
-                        CommentListLoadFailure(viewModel: worker.viewModel, message: message)
-                    }
+                if let message = chrome?.error, chrome?.isEmpty == false, chrome?.reloadFailed == true {
+                    CommentListLoadFailure(viewModel: worker.viewModel, message: message)
                 }
             } else {
                 CommentListFooter(viewModel: worker.viewModel)

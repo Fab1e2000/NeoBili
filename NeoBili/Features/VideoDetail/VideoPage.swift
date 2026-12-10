@@ -71,7 +71,7 @@ struct VideoPage: View {
     /// 同一段滚动距离先缩小竖屏画面，暂停后才继续将画面收进 56pt 标题栏。
     /// 放在独立观察盒子里：滚动逐帧只失效依赖它的子视图，不重建整页。
     @State private var collapseMotion = VideoCollapseMotion()
-    @State private var sectionBarHeight: CGFloat = 44
+    @State private var sectionBarHeight: CGFloat = 48
     @State private var detailErrorHeight: CGFloat = 0
     /// 内容区顶部的圆角半径（连续曲率），在预览页里调定。
     private let contentCornerRadius: CGFloat = 21
@@ -239,6 +239,7 @@ struct VideoPage: View {
                 store: store,
                 themeColor: themeColor,
                 contentCornerRadius: contentCornerRadius,
+                showsSectionBar: showsSectionBar,
                 sectionBarHeight: sectionBarHeight,
                 detailErrorHeight: detailErrorHeight,
                 hasDetailError: hasDetailError,
@@ -255,7 +256,7 @@ struct VideoPage: View {
                 video: videoArea(expandedHeight: fullHeight),
                 detailError: detailErrorBanner,
                 sectionBar: sectionBarView,
-                entrancePreview: { AnyView(entrancePreview()) },
+                entrancePreview: { topInset in AnyView(entrancePreview(topInset: topInset)) },
                 pages: pages
             )
             .onChange(of: nextOwner, initial: true) { _, owner in
@@ -350,14 +351,36 @@ struct VideoPage: View {
         }
     }
 
+    private var showsSectionBar: Bool {
+        store.offline == nil
+    }
+
+    @ViewBuilder
     private var sectionBarView: some View {
-        VideoSectionBar(selection: Binding(get: { store.section }, set: { store.section = $0 }),
-                        commentCount: store.commentsViewModel?.displayCount ?? store.detailViewModel?.detail?.stat.reply ?? store.route?.replyCount ?? 0,
-                        showsComments: store.offline == nil,
-                        showsDanmaku: store.offline == nil,
-                        onSendDanmaku: sendDanmakuAction)
-            .background(.bar)
+        if showsSectionBar {
+            let commentsModel = store.commentsViewModel
+            let displayedSort = commentsModel?.pendingSort ?? commentsModel?.sort ?? .hot
+            let isSorting = commentsModel?.pendingSort != nil && commentsModel?.pendingSort != commentsModel?.sort
+            let resolvedCommentCount = commentsModel?.displayCount
+                ?? store.detailViewModel?.detail?.stat.reply
+                ?? store.route?.replyCount
+                ?? 0
+            VideoSectionBar(
+                selection: Binding(get: { store.section }, set: { store.section = $0 }),
+                commentCount: resolvedCommentCount,
+                showsComments: true,
+                showsDanmaku: store.offline == nil,
+                commentSort: displayedSort,
+                isSortingComments: isSorting,
+                onSelectCommentSort: commentsModel.map { model in
+                    { sort in
+                        Task { await model.changeSort(to: sort) }
+                    }
+                },
+                onSendDanmaku: sendDanmakuAction
+            )
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sectionBarHeight = $0 }
+        }
     }
 
     private var onlinePosterUpgradeURL: URL? {
@@ -520,7 +543,7 @@ struct VideoPage: View {
 
     @ViewBuilder private var descriptionSection: some View {
         if store.awaitsPageEntrance {
-            entrancePreview()
+            entrancePreview(topInset: 0)
         } else {
             loadedDescriptionSection
         }
@@ -585,9 +608,9 @@ struct VideoPage: View {
     }
 
     @ViewBuilder
-    private func entrancePreview() -> some View {
+    private func entrancePreview(topInset: CGFloat) -> some View {
         if let detail = store.detailViewModel?.detail {
-            VideoEntrancePreviewSurface(contentInset: Self.contentInset) {
+            VideoEntrancePreviewSurface(topInset: topInset, contentInset: Self.contentInset) {
                 VideoOwnerRow(
                     owner: detail.owner,
                     avatarURL: detail.secureAvatarURL,
@@ -614,7 +637,7 @@ struct VideoPage: View {
                 face: route.preview?.ownerFace ?? ""
             )
             let rawMetadata = route.preview?.metadataText ?? ""
-            VideoEntrancePreviewSurface(contentInset: Self.contentInset) {
+            VideoEntrancePreviewSurface(topInset: topInset, contentInset: Self.contentInset) {
                 VideoOwnerRow(
                     owner: owner,
                     avatarURL: route.preview?.secureAvatarURL,
@@ -635,7 +658,7 @@ struct VideoPage: View {
                 previewActionBar(for: route)
             }
         } else {
-            VideoEntranceSkeleton()
+            VideoEntranceSkeleton(topInset: topInset)
         }
     }
 
@@ -859,6 +882,7 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
     let store: NowPlayingStore
     let themeColor: Color
     let contentCornerRadius: CGFloat
+    let showsSectionBar: Bool
     let sectionBarHeight: CGFloat
     let detailErrorHeight: CGFloat
     let hasDetailError: Bool
@@ -870,7 +894,7 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
     let video: Video
     let detailError: DetailError
     let sectionBar: SectionBar
-    let entrancePreview: () -> AnyView
+    let entrancePreview: (CGFloat) -> AnyView
     let pages: Pages
 
     private var targetDistance: CGFloat {
@@ -902,32 +926,42 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
                 }
 
                 if !isFullScreen {
-                    // 选择器固定在播放器下方，作为简介和评论两页的顶部栏：内容从它下面滑过，
-                    // 由系统给出与主页一致的原生顶部模糊。
+                    // 悬浮玻璃胶囊固定在播放器下方，列表内容真正从下方滑过并由顶部柔化边缘自然过渡。
                     detailError
-                    VStack(spacing: 0) {
-                        sectionBar
-                        let canvasHeight = max(0, geometrySize.height + safeAreaInsets.bottom
-                                               - layout.minimumHeight - sectionBarHeight
-                                               - (hasDetailError ? detailErrorHeight : 0))
+                    let effectiveBarHeight = showsSectionBar ? sectionBarHeight : 0
+                    let canvasHeight = max(0, geometrySize.height + safeAreaInsets.bottom
+                                           - layout.minimumHeight
+                                           - (hasDetailError ? detailErrorHeight : 0))
+                    ZStack(alignment: .top) {
                         ZStack {
                             if store.awaitsPageEntrance && store.section == .description {
                                 // 系统 zoom 期间只挂轻量首屏预览（复用卡片已有数据，布局与真实列表像素对齐），
                                 // 动画停稳后无缝交接给真正的原生滚动画布。
-                                entrancePreview().transition(.opacity)
+                                entrancePreview(effectiveBarHeight)
+                                    .transition(.opacity)
                             } else {
-                                VideoSectionCanvas(height: canvasHeight,
-                                    minimumHeight: max(0, canvasHeight - (layout.expandedHeight - layout.minimumHeight)
+                                VideoSectionCanvas(
+                                    height: canvasHeight,
+                                    minimumHeight: max(0, canvasHeight - effectiveBarHeight
+                                                       - (layout.expandedHeight - layout.minimumHeight)
                                                        + layout.maximumDistance(for: phase)),
-                                    // 原生列表持有逻辑折叠距离，顶部预留按本帧的可见高度校正。
-                                    reservation: layout.containerHeight(for: offset) - layout.minimumHeight + collapseMotion.distance,
-                                    enabled: canInteractWithVideoCollapse, store: store, motion: collapseMotion) {
+                                    // 原生列表持有逻辑折叠距离，顶部预留同时计入悬浮顶栏高度与本帧可见画幅。
+                                    reservation: layout.containerHeight(for: offset) - layout.minimumHeight
+                                        + effectiveBarHeight + collapseMotion.distance,
+                                    topFeatherHeight: effectiveBarHeight > 0 ? effectiveBarHeight + 14 : 0,
+                                    selectedSection: store.section,
+                                    enabled: canInteractWithVideoCollapse,
+                                    store: store,
+                                    motion: collapseMotion
+                                ) {
                                     pages.environment(\.commentBottomInset, safeAreaInsets.bottom)
-                                }
+                                 }
                                 .transition(.opacity)
                             }
                         }
                         .animation(contentFade, value: store.awaitsPageEntrance)
+
+                        sectionBar
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(uiColor: .systemBackground))
@@ -991,11 +1025,11 @@ private struct InlineVideoHeightTransition<Content: View>: View, Animatable {
 }
 
 private struct VideoEntrancePreviewSurface<Owner: View, Introduction: View, ActionBar: View>: View {
+    let topInset: CGFloat
     let contentInset: CGFloat
     @ViewBuilder var owner: () -> Owner
     @ViewBuilder var introduction: () -> Introduction
     @ViewBuilder var actionBar: () -> ActionBar
-    @Environment(\.videoScrollContext) private var geometry
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1011,7 +1045,7 @@ private struct VideoEntrancePreviewSurface<Owner: View, Introduction: View, Acti
                 .padding(.bottom, 14)
             RelatedVideosSkeleton()
         }
-        .padding(.top, geometry?.indicatorTopInset ?? 0)
+        .padding(.top, topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .clipped()
         .allowsHitTesting(false)
@@ -1019,14 +1053,14 @@ private struct VideoEntrancePreviewSurface<Owner: View, Introduction: View, Acti
 }
 
 private struct VideoEntranceSkeleton: View {
-    @Environment(\.videoScrollContext) private var geometry
+    var topInset: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
             VideoIntroductionSkeleton()
             RelatedVideosSkeleton()
         }
-        .padding(.top, geometry?.indicatorTopInset ?? 0)
+        .padding(.top, topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .clipped()
     }
@@ -1057,15 +1091,21 @@ private struct VideoSectionCanvas<Content: View>: View {
     let height: CGFloat
     let minimumHeight: CGFloat
     let reservation: CGFloat
+    let topFeatherHeight: CGFloat
+    let selectedSection: VideoPageSection
     let enabled: Bool
     let content: Content
     private let context: VideoScrollContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(height: CGFloat, minimumHeight: CGFloat, reservation: CGFloat, enabled: Bool,
+    init(height: CGFloat, minimumHeight: CGFloat, reservation: CGFloat,
+         topFeatherHeight: CGFloat, selectedSection: VideoPageSection, enabled: Bool,
          store: NowPlayingStore, motion: VideoCollapseMotion, @ViewBuilder content: () -> Content) {
         self.height = height
         self.minimumHeight = minimumHeight
         self.reservation = reservation
+        self.topFeatherHeight = topFeatherHeight
+        self.selectedSection = selectedSection
         self.enabled = enabled
         self.content = content()
         context = motion.scrollContext(store: store, minimumHeight: minimumHeight, reservation: reservation, enabled: enabled)
@@ -1073,9 +1113,20 @@ private struct VideoSectionCanvas<Content: View>: View {
 
     var body: some View {
         VideoScrollCanvas(height: height, content: content.environment(\.videoScrollContext, context))
+            .overlay(alignment: .top) {
+                if topFeatherHeight > 0 {
+                    VideoTopScrollEdge(context: context)
+                        .frame(height: topFeatherHeight)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .onChange(of: enabled, initial: true) { _, value in context.enabled = value }
             .onChange(of: minimumHeight, initial: true) { _, value in context.minimumContentHeight = value }
             .onChange(of: reservation, initial: true) { _, value in context.reservation = value }
+            .onChange(of: selectedSection) { _, section in
+                context.synchronizeTopEdge(for: section, animated: !reduceMotion)
+            }
     }
 }
 
