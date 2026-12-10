@@ -391,6 +391,7 @@ final class PlayerViewModel {
                 }
                 resumeState.prepareForOpen(at: currentTime)
                 try await sourceOpener(session, source, currentTime)
+                if qualityPlaybackIntent == false { session.pause() }
                 return
             }
             let payload = try await playbackURLLoader(bvid, cid)
@@ -412,6 +413,7 @@ final class PlayerViewModel {
             }
             resumeState.prepareForOpen(at: currentTime)
             try await sourceOpener(session, sourceCandidates[0], currentTime)
+            if qualityPlaybackIntent == false { session.pause() }
         } catch {
             guard !isStopped else { return }
             isLoading = false

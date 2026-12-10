@@ -76,6 +76,10 @@ private struct VideoZoomNavigationContainer<Root: View>: UIViewControllerReprese
         )
     }
 
+    static func dismantleUIViewController(_ nav: VideoZoomNavigationController, coordinator: VideoZoomNavigationCoordinator) {
+        coordinator.handleHostDismantled()
+    }
+
     private func makeRootView(environment: EnvironmentValues) -> AnyView {
         AnyView(
             root
@@ -145,6 +149,9 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     weak var navigationController: VideoZoomNavigationController?
     weak var rootController: UIHostingController<AnyView>?
     private weak var activeVideoController: VideoZoomPageController?
+    /// 独立于 weak 控制器的生命周期标记：pop 动画进行中 `viewControllers.count` 已变为 1，
+    /// 且动画结束瞬间控制器可能先于 `didShow` 的下一轮主线程回调析构，必须由值类型状态驱动收尾清理。
+    private var hasActiveVideoSession = false
 
     private weak var nowPlaying: NowPlayingStore?
     private let zoomSources: VideoZoomSourceRegistry
@@ -160,6 +167,15 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         self.namespace = namespace
     }
 
+    func handleHostDismantled() {
+        guard hasActiveVideoSession else { return }
+        hasActiveVideoSession = false
+        activeVideoController = nil
+        if let nowPlaying, !nowPlaying.isExpanded {
+            nowPlaying.finishDismissal()
+        }
+    }
+
     func update(environment: EnvironmentValues, shouldPresent: Bool, isLive: Bool) {
         latestEnvironment = environment
         desiredPresentation = shouldPresent
@@ -171,11 +187,16 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
 
     func syncPresentationIfNeeded(in nav: UINavigationController) {
         if desiredPresentation {
-            if let existing = activeVideoController,
-               nav.viewControllers.contains(where: { $0 === existing }) {
-                return
+            if let existing = activeVideoController {
+                if nav.viewControllers.contains(where: { $0 === existing }) {
+                    return
+                }
+                if !existing.hasCommittedDismissal,
+                   nav.transitionCoordinator?.viewController(forKey: .from) === existing {
+                    return
+                }
             }
-            // 对齐 NeoMusic：退出缩放尚在收尾（transitionCoordinator 未归零）时
+            // 对齐 NeoMusic：退出缩放已提交并在收尾（transitionCoordinator 未归零）时
             // 不阻塞新的 push，直接交由 UIKit 导航栈打断收尾并立即展开新页面。
             if nav.viewControllers.count == 1 {
                 pushVideoPage(in: nav)
@@ -183,20 +204,24 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
                 pushVideoPage(in: nav, replacingStackRoot: root)
             }
         } else {
-            guard nav.viewControllers.count > 1 else {
-                activeVideoController = nil
-                return
-            }
             if let top = nav.topViewController,
                top !== rootController,
                !top.isMovingFromParent {
-                nav.popToRootViewController(animated: true)
+                (top as? VideoZoomPageController)?.hasCommittedDismissal = true
+                let animated = nav.viewIfLoaded?.window != nil
+                nav.popToRootViewController(animated: animated)
+                if nav.transitionCoordinator == nil {
+                    scheduleRootSettlement(in: nav)
+                }
             }
         }
     }
 
     private func pushVideoPage(in nav: UINavigationController, replacingStackRoot root: UIViewController? = nil) {
         guard let nowPlaying else { return }
+        activeVideoController?.isSuperseded = true
+        interactionGeneration += 1
+
         let dismissPolicy = VideoZoomDismissPolicy()
         let layoutActivity = VideoPageLayoutActivity()
         let isLive = desiredIsLive || nowPlaying.livePlayer != nil
@@ -229,9 +254,11 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
             nowPlaying?.dismissVideoPage()
         }
         controller.onInteractivePopEnded = { [weak self, weak controller, weak nowPlaying] generation, cancelled in
-            guard let self, let controller, self.activeVideoController === controller else { return }
-            // 若旧取消动画收尾时已有更新一次打断手势开始，不能覆盖新交互状态。
-            guard self.interactionGeneration == generation else { return }
+            // 若旧取消/退场动画收尾时已有更新一次手势或新 push 开始，不能覆盖新交互状态。
+            guard let self, self.interactionGeneration == generation else { return }
+            if let active = self.activeVideoController, let controller, active !== controller {
+                return
+            }
             nowPlaying?.videoPageInteractionEnded(cancelled: cancelled)
         }
 
@@ -254,6 +281,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         }
 
         activeVideoController = controller
+        hasActiveVideoSession = true
         if let root {
             nav.setViewControllers([root, controller], animated: true)
         } else {
@@ -322,24 +350,28 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
            navigationController.transitionCoordinator == nil {
             zoomSources.restoreAllSourceGeometries(reattachIfNeeded: true)
         }
+        guard viewController === rootController else { return }
+        scheduleRootSettlement(in: navigationController)
+    }
+
+    private func scheduleRootSettlement(in navigationController: UINavigationController) {
         // 与 NeoMusic 一致：被中途打断的缩放转场可能在新交互启动后才回调 didShow，
         // 放到下一轮主线程事件核对当前真实栈顶后再结算。
-        DispatchQueue.main.async { [weak self, weak navigationController, weak viewController] in
-            guard let self, let navigationController else { return }
-            guard navigationController.topViewController === viewController else { return }
+        DispatchQueue.main.async { [weak self, weak navigationController] in
+            guard let self, let navigationController, let root = self.rootController else { return }
+            guard navigationController.topViewController === root else { return }
             if let destination = navigationController.transitionCoordinator?.viewController(forKey: .to),
-               destination !== viewController {
+               destination !== root {
                 return
             }
-            if viewController === self.rootController {
-                let hadVideo = self.activeVideoController != nil
-                self.activeVideoController = nil
-                self.zoomSources.restoreAllSourceGeometries(reattachIfNeeded: true)
-                if hadVideo {
-                    self.nowPlaying?.finishDismissal()
-                }
-                self.syncPresentationIfNeeded(in: navigationController)
+            let hadVideo = self.hasActiveVideoSession
+            self.hasActiveVideoSession = false
+            self.activeVideoController = nil
+            self.zoomSources.restoreAllSourceGeometries(reattachIfNeeded: true)
+            if hadVideo {
+                self.nowPlaying?.finishDismissal()
             }
+            self.syncPresentationIfNeeded(in: navigationController)
         }
     }
 }
@@ -349,6 +381,8 @@ final class VideoZoomPageController: UIHostingController<AnyView> {
     let dismissPolicy: VideoZoomDismissPolicy
     let touchProbe = VideoZoomTouchProbe()
     private(set) var isResizing = false
+    var hasCommittedDismissal = false
+    var isSuperseded = false
 
     var onDidAppear: (() -> Void)?
     var onInteractivePopBegan: (() -> Int)?
@@ -390,17 +424,25 @@ final class VideoZoomPageController: UIHostingController<AnyView> {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         appearanceGeneration += 1
-        guard isMovingFromParent,
-              let coordinator = transitionCoordinator,
-              coordinator.isInteractive else {
+        guard isMovingFromParent, !isSuperseded else { return }
+        guard let coordinator = transitionCoordinator, coordinator.isInteractive else {
+            if !hasCommittedDismissal {
+                hasCommittedDismissal = true
+                onInteractivePopCommitted?()
+            }
             return
         }
         let generation = onInteractivePopBegan?() ?? 0
         coordinator.notifyWhenInteractionChanges { [weak self] context in
-            guard let self, !context.isCancelled else { return }
+            guard let self, !self.isSuperseded, !context.isCancelled, !self.hasCommittedDismissal else { return }
+            self.hasCommittedDismissal = true
             self.onInteractivePopCommitted?()
         }
         coordinator.animate(alongsideTransition: nil) { [weak self] context in
+            if let self, !self.isSuperseded, !context.isCancelled, !self.hasCommittedDismissal {
+                self.hasCommittedDismissal = true
+                self.onInteractivePopCommitted?()
+            }
             self?.onInteractivePopEnded?(generation, context.isCancelled)
         }
     }

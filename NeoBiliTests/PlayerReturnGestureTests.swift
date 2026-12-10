@@ -398,4 +398,145 @@ final class PlayerReturnGestureTests: XCTestCase {
             }
         }
     }
+
+    func testExitingVideoPageWithoutMiniPlayerPausesImmediatelyAndReleasesSession() async throws {
+        let suiteName = "exit-stops-audio-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(false, forKey: PlaybackWindowSettings.storageKey)
+
+        let video = VideoSummary(
+            bvid: "BV1AUDIOSTOP1",
+            aid: 101,
+            cid: 1010,
+            title: "退出停止音频回归测试",
+            pic: "",
+            desc: "",
+            duration: 180,
+            pubdate: 0,
+            owner: VideoOwner(mid: 1, name: "UP 主", face: ""),
+            stat: VideoStat(view: 1000, danmaku: 10, like: 0, favorite: 0, coin: 0, share: 0, reply: 5),
+            isLargeRecommendationCard: true
+        )
+        let homeVM = HomeViewModel(
+            defaults: defaults,
+            source: .web,
+            fetchRecommendations: { _ in RecommendationBatch(videos: [video], nextRequest: nil) }
+        )
+        let payload = try JSONDecoder().decode(
+            PlayURLData.self,
+            from: Data(#"{"quality":80,"durl":[{"url":"https://example.invalid/video.mp4","length":180000}]}"#.utf8)
+        )
+        let sessionID = UUID()
+        let services = ApplicationServices(
+            session: .init(currentID: { sessionID }, homeAccount: { .init(accountID: nil, hasAppCredential: false) })
+        )
+        let baseDeps = PlaybackDependencies.isolated(defaults: defaults)
+        let dependencies = PlaybackDependencies(
+            services: services,
+            preparation: VideoPreparationCache(
+                detailLoader: { _ in throw URLError(.notConnectedToInternet) },
+                playbackLoader: { _, _ in payload },
+                scrollPrefetchEnabled: { false },
+                sessionProvider: { sessionID }
+            ),
+            progress: baseDeps.progress,
+            likes: baseDeps.likes,
+            systemMedia: baseDeps.systemMedia
+        )
+        let store = NowPlayingStore(defaults: defaults, dependencies: dependencies)
+        defer { store.close() }
+
+        let root = ColdLaunchHomeHarness(viewModel: homeVM)
+            .defaultAppStorage(defaults)
+            .environment(store)
+            .environment(AccountStore())
+            .environment(ActionFeedback())
+            .environment(AppUpdateStore(service: ApplicationServices.live.appUpdate))
+            .environment(ThemeIconController(endpoint: .uiKit))
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let host = UIHostingController(rootView: root)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        try? await Task.sleep(for: .milliseconds(500))
+        host.view.layoutIfNeeded()
+
+        func findZoomNav(in vc: UIViewController) -> VideoZoomNavigationController? {
+            if let nav = vc as? VideoZoomNavigationController { return nav }
+            for child in vc.children {
+                if let found = findZoomNav(in: child) { return found }
+            }
+            return nil
+        }
+
+        let nav = try XCTUnwrap(findZoomNav(in: host))
+        let coordinator = try XCTUnwrap(nav.delegate as? VideoZoomNavigationCoordinator)
+
+        // 1. 按钮/编程式退出：提交帧立即暂停，且 pop 期间多次重入 syncPresentation 仍能在结束时彻底释放播放器。
+        store.open(
+            VideoDetailRoute(bvid: video.bvid, cid: video.cid, cover: video.pic, title: video.title, artist: video.owner.name, aid: video.aid),
+            from: video.bvid
+        )
+        for _ in 0..<40 {
+            if nav.viewControllers.count == 2, !store.awaitsPageEntrance { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let firstPlayer = try XCTUnwrap(store.player)
+        firstPlayer.session.onEvent?(.firstFrame)
+        firstPlayer.session.onEvent?(.playing(true))
+        XCTAssertTrue(store.isPlaying)
+
+        store.dismissVideoPage()
+        XCTAssertFalse(store.isPlaying, "未开启缩略播放器时，退场提交帧应立即暂停音频")
+        host.view.layoutIfNeeded()
+        // 模拟退场动画中途（nav.viewControllers.count 已变为 1）SwiftUI 多次刷新容器。
+        coordinator.syncPresentationIfNeeded(in: nav)
+        coordinator.syncPresentationIfNeeded(in: nav)
+
+        for _ in 0..<50 {
+            if nav.viewControllers.count == 1, nav.transitionCoordinator == nil, store.player == nil {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(store.player, "退场转场完成后应调用 finishDismissal 彻底释放播放器")
+        XCTAssertFalse(store.hasMedia)
+        XCTAssertFalse(store.isVideoPageDismissalInProgress)
+
+        // 2. 导航栈原生 pop（如手势/系统返回）：由 UIKit 先弹出页面再同步 store，同样必须在收尾后彻底停止并释放。
+        store.open(
+            VideoDetailRoute(bvid: video.bvid, cid: video.cid, cover: video.pic, title: video.title, artist: video.owner.name, aid: video.aid),
+            from: video.bvid
+        )
+        for _ in 0..<40 {
+            if nav.viewControllers.count == 2, !store.awaitsPageEntrance { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let secondPlayer = try XCTUnwrap(store.player)
+        secondPlayer.session.onEvent?(.firstFrame)
+        secondPlayer.session.onEvent?(.playing(true))
+        XCTAssertTrue(store.isPlaying)
+
+        _ = nav.popToRootViewController(animated: true)
+        nav.view.layoutIfNeeded()
+        XCTAssertFalse(store.isPlaying, "导航栈原生弹出时也应立即暂停音频")
+        coordinator.syncPresentationIfNeeded(in: nav)
+
+        for _ in 0..<50 {
+            if nav.viewControllers.count == 1, nav.transitionCoordinator == nil, store.player == nil {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(store.player, "原生弹出动画结束后应彻底释放播放器")
+        XCTAssertFalse(store.hasMedia)
+        XCTAssertFalse(store.isVideoPageDismissalInProgress)
+    }
 }

@@ -356,13 +356,17 @@ final class NowPlayingStore {
         guard isVideoPageInteractionInProgress else { return }
         isVideoPageInteractionInProgress = false
         if cancelled, hasMedia {
-            let resume = isVideoPageDismissalInProgress && dismissalPlaybackPhase == .playing
+            let wasDismissing = isVideoPageDismissalInProgress
+            let resume = wasDismissing && dismissalPlaybackPhase == .playing
             isExpanded = true
             isMiniPlayerPresented = false
             isVideoPageDismissalInProgress = false
             dismissalPlaybackPhase = nil
             activeSession?.surfacePresentation = .page
             videoPageDidAppear()
+            if wasDismissing {
+                startPlayerIfPossible()
+            }
             if resume {
                 if let livePlayer { livePlayer.play() } else { player?.play() }
             }
@@ -382,8 +386,13 @@ final class NowPlayingStore {
         isVideoPageDismissalInProgress = true
         minimizeReleaseTask?.cancel()
         holdsTabBarMinimize = true
+        let keepsMiniPlayer = PlaybackWindowSettings.isEnabled(in: defaults)
+        if !keepsMiniPlayer {
+            livePlayer?.pause()
+            player?.pause()
+        }
         // 缩放退出完成前，视频像素仍留在原页面，底部缩略图提供转场目标。
-        isMiniPlayerPresented = PlaybackWindowSettings.isEnabled(in: defaults)
+        isMiniPlayerPresented = keepsMiniPlayer
         isExpanded = false
     }
 
@@ -558,6 +567,9 @@ final class NowPlayingStore {
 
     private func startPlayerIfPossible() {
         guard offline == nil else { return }
+        if isVideoPageDismissalInProgress, !PlaybackWindowSettings.isEnabled(in: defaults) {
+            return
+        }
         guard hasRequestedPlayback, let route, let cid = activeCid else { return }
         // 已经在放这一个了就不要重建，否则会打断正在进行的播放。
         if let player, player.bvid == route.bvid, player.cid == cid {
