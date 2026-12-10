@@ -14,6 +14,7 @@ struct PlayerGestureDrag {
 struct PlayerGestureInput: UIViewRepresentable {
     let canLongPress: Bool
     var allowsHorizontalPan = true
+    var leadingReturnEdgeWidth: CGFloat = 0
     let onTap: () -> Void
     let onDoubleTap: () -> Void
     let onLongPressChanged: (Bool) -> Void
@@ -30,6 +31,7 @@ struct PlayerGestureInput: UIViewRepresentable {
         view.onCancel = onCancel
         view.hold.isEnabled = canLongPress
         view.allowsHorizontalPan = allowsHorizontalPan
+        view.leadingReturnEdgeWidth = leadingReturnEdgeWidth
     }
 
     static func dismantleUIView(_ view: PlayerGestureInputView, coordinator: ()) {
@@ -42,6 +44,7 @@ final class PlayerGestureInputView: UIView, UIGestureRecognizerDelegate {
     let hold = UILongPressGestureRecognizer()
     let pan = UIPanGestureRecognizer()
     var allowsHorizontalPan = true
+    var leadingReturnEdgeWidth: CGFloat = 0
     var onTap: () -> Void = {}
     var onDoubleTap: () -> Void = {}
     var onLongPressChanged: (Bool) -> Void = { _ in }
@@ -68,6 +71,24 @@ final class PlayerGestureInputView: UIView, UIGestureRecognizerDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        shouldReceiveTouch(for: gestureRecognizer, at: touch.location(in: self))
+    }
+
+    func shouldReceiveTouch(for gestureRecognizer: UIGestureRecognizer, at point: CGPoint) -> Bool {
+        guard gestureRecognizer === pan || gestureRecognizer === hold else { return true }
+        return !isInLeadingReturnEdge(at: point)
+    }
+
+    func isInLeadingReturnEdge(at point: CGPoint) -> Bool {
+        VideoZoomDismissPolicy.isInLeadingBand(
+            point: point,
+            rect: bounds,
+            width: leadingReturnEdgeWidth,
+            isRightToLeft: effectiveUserInterfaceLayoutDirection == .rightToLeft
+        )
+    }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === pan else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }

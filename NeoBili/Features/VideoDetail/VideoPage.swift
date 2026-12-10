@@ -381,7 +381,8 @@ struct VideoPage: View {
                 videoSubtitle: viewModel?.detail?.owner.name ?? store.route?.artist ?? "",
                 shareURL: onlineShareURL,
                 onCache: onlineCacheAction,
-                hasEpisodes: !store.awaitsPageEntrance && store.hasCurrentEpisodes
+                hasEpisodes: !store.awaitsPageEntrance && store.hasCurrentEpisodes,
+                leadingReturnEdgeWidth: spacePath.isEmpty && !isFullScreen ? VideoZoomDismissPolicy.defaultLeadingReturnWidth : 0
             )
         } else {
             // 等待详情或等待用户点播放时都保留列表封面。
@@ -783,7 +784,10 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
                     content: video
                 )
                 .background {
-                    PlayerReturnGestureGuard(enabled: spacePathEmpty)
+                    VideoZoomRegionAnchor(
+                        isBlocked: !spacePathEmpty || isFullScreen,
+                        leadingReturnWidth: isFullScreen ? 0 : VideoZoomDismissPolicy.defaultLeadingReturnWidth
+                    )
                         .allowsHitTesting(false)
                 }
 
@@ -821,11 +825,6 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
                     .background(alignment: .top) {
                         CollapsedThemeStrip(distance: offset, layout: layout, phase: phase,
                                             color: themeColor, height: contentCornerRadius)
-                    }
-                    .background {
-                        PlayerReturnGestureGuard(enabled: spacePathEmpty,
-                                                 verticalOnly: true)
-                            .allowsHitTesting(false)
                     }
                     // 简介和相关视频、评论区与视频画面盖同一条左缘死区，
                     // 防止边缘误触点开相关视频。

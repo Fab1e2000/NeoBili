@@ -69,16 +69,15 @@ struct LiveRoomView: View {
                     .frame(width: geometry.size.width, height: playerHeight)
                     .clipped()
                     .background {
-                        PlayerReturnGestureGuard(enabled: true)
+                        VideoZoomRegionAnchor(
+                            isBlocked: isFullScreen,
+                            leadingReturnWidth: isFullScreen ? 0 : VideoZoomDismissPolicy.defaultLeadingReturnWidth
+                        )
                             .allowsHitTesting(false)
                     }
                 if !isFullScreen {
                     roomDetails(bottomInset: geometry.safeAreaInsets.bottom)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background {
-                            PlayerReturnGestureGuard(enabled: true, verticalOnly: true)
-                                .allowsHitTesting(false)
-                        }
                         .leftEdgeTapDeadZone()
                 }
             }
@@ -157,6 +156,7 @@ struct LiveRoomView: View {
             if !isCastingCurrentLive {
                 PlayerVerticalGestureLayer(
                     isFullScreen: isFullScreen, canSeek: false, canLongPress: false,
+                    leadingReturnEdgeWidth: isFullScreen ? 0 : VideoZoomDismissPolicy.defaultLeadingReturnWidth,
                     feedbackTopInset: isFullScreen ? controlsSafeAreaInsets.top : 0,
                     onDoubleTap: {
                         guard canControlPlayback else { return }

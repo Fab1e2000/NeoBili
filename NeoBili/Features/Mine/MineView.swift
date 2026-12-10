@@ -76,17 +76,17 @@ struct MineView: View {
                     .onAppear { activeService = service }
             }
         }
-        // 二级及更深子页面禁用外层 fullScreenCover 的 zoom 退出手势，
-        // 让边缘左滑 / 页面内右滑只由 NavigationStack 负责返回上一级。
-        .interactiveDismissDisabled(!path.isEmpty)
-        .background {
-            PlayerReturnGestureGuard(enabled: !path.isEmpty)
-                .allowsHitTesting(false)
-        }
         .environment(\.videoTransitionNamespace, videoTransition)
         .actionFeedbackOverlay()
         .miniPlayerHost(isActive: { nowPlaying.isServiceSheetPresented }, transitionNamespace: videoTransition)
-        .videoPagePresenter(namespace: videoTransition)
+        .videoPagePresenter(isActive: { nowPlaying.isServiceSheetPresented }, namespace: videoTransition)
+        // 二级及更深子页面或视频页展开时禁用外层「我的」fullScreenCover 的 zoom 退出手势，
+        // 让右滑只由内层 NavigationStack 或视频页导航容器负责返回上一级。
+        .interactiveDismissDisabled(!path.isEmpty || nowPlaying.isExpanded)
+        .background {
+            PlayerReturnGestureGuard(enabled: !path.isEmpty || nowPlaying.isExpanded)
+                .allowsHitTesting(false)
+        }
         .accountLogoutConfirmation(isPresented: $confirmLogout)
         .onChange(of: path.count) { _, count in
             if count == 0 { activeService = nil }

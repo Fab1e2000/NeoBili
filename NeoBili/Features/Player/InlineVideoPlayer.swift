@@ -29,6 +29,7 @@ struct InlineVideoPlayer: View {
     var shareURL: URL?
     var onCache: (() -> Void)? = nil
     var hasEpisodes = false
+    var leadingReturnEdgeWidth: CGFloat = 0
 
     @AppStorage(DanmakuSettings.videoEnabledKey) private var danmakuEnabled = DanmakuSettings.defaultValue
     @State private var isCastPickerPresented = false
@@ -131,7 +132,8 @@ struct InlineVideoPlayer: View {
                     shareURL: shareURL,
                     onCache: onCache,
                     onCast: castSession == nil ? nil : { isCastPickerPresented = true },
-                    hasEpisodes: hasEpisodes
+                    hasEpisodes: hasEpisodes,
+                    leadingReturnEdgeWidth: leadingReturnEdgeWidth
                 )
                 .opacity(transitioningFullscreen ? 0 : 1)
                 .allowsHitTesting(!transitioningFullscreen)

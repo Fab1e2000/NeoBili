@@ -22,6 +22,7 @@ struct PlayerProgressGestureLayer: View {
     var chapters: [VideoChapter] = []
     var canSeek = true
     var canLongPress = false
+    var leadingReturnEdgeWidth: CGFloat = 0
     var feedbackTopInset: CGFloat = 0
     var onDoubleTap: () -> Void = {}
     var onLongPressChanged: (Bool) -> Void = { _ in }
@@ -37,6 +38,7 @@ struct PlayerProgressGestureLayer: View {
                 let progress = progressSource.read()
                 return (progress.position, progress.duration)
             }, canSeek: canSeek, canLongPress: canLongPress,
+            leadingReturnEdgeWidth: leadingReturnEdgeWidth,
             feedbackTopInset: feedbackTopInset, chapters: chapters,
             onDoubleTap: { if canSeek { onDoubleTap() } }, onLongPressChanged: onLongPressChanged,
             onTap: onTap, onToggleFullScreen: onToggleFullScreen,

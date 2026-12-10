@@ -34,12 +34,19 @@ enum OrientationController {
             .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene
         else { return }
 
-        // Update the presented controller as well as the root before requesting rotation.
+        // Update the presented controller and navigation children as well as the root before requesting rotation.
         for controller in presentationChain(of: scene) {
-            controller.setNeedsUpdateOfSupportedInterfaceOrientations()
+            notifyOrientationUpdate(in: controller)
         }
 
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientation), errorHandler: geometryRequestFailed)
+    }
+
+    private static func notifyOrientationUpdate(in controller: UIViewController) {
+        controller.setNeedsUpdateOfSupportedInterfaceOrientations()
+        for child in controller.children {
+            notifyOrientationUpdate(in: child)
+        }
     }
 
     // UIKit may deliver this callback from a worker queue. Logging must not

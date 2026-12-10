@@ -5,6 +5,28 @@ import UIKit
 /// the exact same SwiftUI content, animation modifiers, and interaction handlers.
 final class PersistentFeedHostingCell: UICollectionViewCell {
     private var host: UIHostingController<AnyView>?
+    private weak var zoomRegistry: VideoZoomSourceRegistry?
+    private var zoomSourceID: String?
+
+    func bindZoomSource(id: String?, registry: VideoZoomSourceRegistry?) {
+        if let oldID = zoomSourceID, oldID != id || zoomRegistry !== registry {
+            zoomRegistry?.unregister(contentView, for: oldID)
+        }
+        zoomSourceID = id
+        zoomRegistry = registry
+        if let id, let registry {
+            registry.register(contentView, for: id)
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        if let zoomSourceID {
+            zoomRegistry?.unregister(contentView, for: zoomSourceID)
+            self.zoomSourceID = nil
+        }
+        zoomRegistry = nil
+    }
 
     func setContent(_ content: AnyView) {
         if let host {

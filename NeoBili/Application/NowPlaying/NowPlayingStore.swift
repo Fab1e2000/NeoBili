@@ -142,6 +142,8 @@ final class NowPlayingStore {
 
     /// Keep the entry identity for diagnostics; only the matching source moves.
     var transitionSourceID: String { presentationState.entrySourceID }
+    /// 当前缩放转场（进场或退场）应对齐的来源视图 ID。
+    var activeTransitionSourceID: String { presentationState.activeSourceID }
 
     func matchedTransitionSource(for id: String) -> MediaPresentationState.Source {
         if let slot = transitionSourceSlots[id] { return slot.source }
@@ -155,11 +157,11 @@ final class NowPlayingStore {
         return slot.source
     }
 
-    /// Mount the accessory before presenting so UIKit can resolve its zoom geometry.
+    /// 进场直接从点击的卡片原地 zoom 展开；进入完成后，若开启缩略播放器则由
+    /// `videoPageDidAppear` 将退场目标切到底部迷你播放条。
     private func requestPageExpansion(from cardID: String) {
-        let usesMini = PlaybackWindowSettings.isEnabled(in: defaults)
-        presentationState.prepareSource(usesMini ? Self.miniPlayerTransitionSourceID : cardID)
-        if usesMini && !isExpanded {
+        presentationState.prepareSource(cardID)
+        if cardID == Self.miniPlayerTransitionSourceID && !isExpanded {
             isMiniPlayerPresented = true
             activeSession?.surfacePresentation = .mini
             pendingPresentationID = UUID()

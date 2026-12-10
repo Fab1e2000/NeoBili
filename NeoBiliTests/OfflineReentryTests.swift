@@ -106,9 +106,14 @@ final class OfflineReentryTests: XCTestCase {
             .environment(ActionFeedback())
 
         let host = UIHostingController(rootView: root)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
         window.rootViewController = host
         window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
         defer { window.isHidden = true }
 
         try await store.openOffline(descriptor.entry.id, service: service, from: "offline-\(descriptor.entry.id)")
@@ -122,12 +127,21 @@ final class OfflineReentryTests: XCTestCase {
 
         XCTAssertTrue(store.isExpanded, "重入后应处于展开态")
         XCTAssertFalse(store.isVideoPageDismissalInProgress, "重入后不应残留在退出中状态")
-        XCTAssertNotNil(host.presentedViewController, "重入后视频页应呈现在屏幕上")
+        XCTAssertTrue(containsPresentedVideoPage(in: host), "重入后视频页应呈现在屏幕上")
 
         // 再次退出仍可正常触发，不被旧退出状态卡住。
         store.dismissVideoPage()
         XCTAssertFalse(store.isExpanded)
         XCTAssertTrue(store.isVideoPageDismissalInProgress)
+    }
+
+    private func containsPresentedVideoPage(in controller: UIViewController) -> Bool {
+        if controller.presentedViewController != nil { return true }
+        if let nav = controller as? VideoZoomNavigationController,
+           nav.topViewController is VideoZoomPageController {
+            return true
+        }
+        return controller.children.contains { containsPresentedVideoPage(in: $0) }
     }
 
     func testFinishDismissalDoesNotCancelInFlightOpenOfflineForAnotherEntry() async throws {

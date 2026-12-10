@@ -31,6 +31,7 @@ struct PlayerControlsOverlay: View {
     var onCache: (() -> Void)? = nil
     var onCast: (() -> Void)? = nil
     var hasEpisodes = false
+    var leadingReturnEdgeWidth: CGFloat = 0
 
     @State private var isScrubbing = false
     @State private var scrubBox = PlayerScrubProgressBox()
@@ -64,6 +65,7 @@ struct PlayerControlsOverlay: View {
                     progressSource: progressSource, isFullScreen: isFullScreen, chapters: viewModel.chapters,
                     canSeek: canControlPlayback,
                     canLongPress: canControlPlayback && viewModel.isPlaying,
+                    leadingReturnEdgeWidth: leadingReturnEdgeWidth,
                     feedbackTopInset: controlsSafeAreaInsets.top,
                     onDoubleTap: togglePlayback,
                     onLongPressChanged: { active in

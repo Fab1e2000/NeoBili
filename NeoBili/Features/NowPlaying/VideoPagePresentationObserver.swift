@@ -91,8 +91,15 @@ struct VideoPagePresentationObserver: UIViewControllerRepresentable {
 @MainActor
 final class VideoPageLayoutActivity {
     fileprivate weak var controller: VideoPagePresentationObserver.ObserverController?
+    weak var hostController: UIViewController?
+    var isHostResizing: () -> Bool = { false }
 
     var permitsAnimation: Bool {
+        if let hostController {
+            guard !isHostResizing(), hostController.transitionCoordinator == nil,
+                  let page = hostController.viewIfLoaded, page.window != nil else { return false }
+            return !containsActiveScroll(page)
+        }
         guard let controller, !controller.isResizing, controller.transitionCoordinator == nil,
               let page = controller.parent?.viewIfLoaded, page.window != nil else { return false }
         return !containsActiveScroll(page)

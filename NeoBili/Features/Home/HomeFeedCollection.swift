@@ -128,6 +128,7 @@ struct HomeFeedCollection: UIViewRepresentable {
         var account: AccountStore?
         var feedback: ActionFeedback?
         var namespace: Namespace.ID?
+        var zoomSources: VideoZoomSourceRegistry?
         var animationSource: VideoCardAnimationSource?
         var dynamicTypeSize: DynamicTypeSize = .large
         var services: ApplicationServices = .live
@@ -140,6 +141,7 @@ struct HomeFeedCollection: UIViewRepresentable {
             var account: ObjectIdentifier?
             var feedback: ObjectIdentifier?
             var namespace: Namespace.ID?
+            var zoomSources: ObjectIdentifier?
             var animationSource: VideoCardAnimationSource?
             var dynamicTypeSize: DynamicTypeSize
             var hidesPortraitVideos: Bool
@@ -150,6 +152,7 @@ struct HomeFeedCollection: UIViewRepresentable {
                       account: account.map(ObjectIdentifier.init),
                       feedback: feedback.map(ObjectIdentifier.init),
                       namespace: namespace,
+                      zoomSources: zoomSources.map(ObjectIdentifier.init),
                       animationSource: animationSource,
                       dynamicTypeSize: dynamicTypeSize,
                       hidesPortraitVideos: hidesPortraitVideos)
@@ -277,6 +280,7 @@ struct HomeFeedCollection: UIViewRepresentable {
                 account: values[AccountStore.self],
                 feedback: values[ActionFeedback.self],
                 namespace: values.videoTransitionNamespace,
+                zoomSources: values.videoZoomSources,
                 animationSource: values.videoCardAnimationSource,
                 dynamicTypeSize: values.dynamicTypeSize,
                 services: values.applicationServices,
@@ -487,6 +491,7 @@ struct HomeFeedCollection: UIViewRepresentable {
                 .environment(environment.account)
                 .environment(environment.feedback)
                 .environment(\.videoTransitionNamespace, environment.namespace)
+                .environment(\.videoZoomSources, environment.zoomSources)
                 .environment(\.videoCardAnimationSource, environment.animationSource)
                 .environment(\.hidesPortraitVideos, environment.hidesPortraitVideos)
                 .environment(\.imagePipeline, environment.imagePipeline)
@@ -495,6 +500,11 @@ struct HomeFeedCollection: UIViewRepresentable {
                 .dynamicTypeSize(environment.dynamicTypeSize)
             if let cell = cell as? PersistentFeedHostingCell {
                 cell.setContent(AnyView(content))
+                if case .video(let video) = row {
+                    cell.bindZoomSource(id: video.bvid, registry: environment.zoomSources)
+                } else {
+                    cell.bindZoomSource(id: nil, registry: nil)
+                }
             } else {
                 cell.contentConfiguration = UIHostingConfiguration { content }.margins(.all, 0)
             }

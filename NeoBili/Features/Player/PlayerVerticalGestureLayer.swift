@@ -11,6 +11,7 @@ struct PlayerVerticalGestureLayer: View {
     var seekProgress: @MainActor () -> (position: Double, duration: Double) = { (0, 0) }
     var canSeek = true
     var canLongPress = false
+    var leadingReturnEdgeWidth: CGFloat = 0
     var feedbackTopInset: CGFloat = 0
     var chapters: [VideoChapter] = []
     var onDoubleTap: () -> Void = {}
@@ -35,6 +36,7 @@ struct PlayerVerticalGestureLayer: View {
             PlayerGestureInput(
                 canLongPress: canLongPress,
                 allowsHorizontalPan: canSeek,
+                leadingReturnEdgeWidth: isFullScreen ? 0 : leadingReturnEdgeWidth,
                 onTap: onTap,
                 onDoubleTap: onDoubleTap,
                 onLongPressChanged: { active in
