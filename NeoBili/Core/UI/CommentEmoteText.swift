@@ -297,7 +297,9 @@ struct CommentEmoteText: View {
         var sizes: [URL: Set<CommentEmoteStore.RenderSize>] = [:]
         for emote in emotes.values {
             guard let url = emote.secureURL else { continue }
-            sizes[url, default: []].insert(renderSize(for: emote, font: font, scale: scale))
+            // SwiftUI 的 `Text` 不会为负向 `baselineOffset` 撑开行底，这里只预载
+            // 能安全落在行盒里的尺寸，和正文组合时保持一致。
+            sizes[url, default: []].insert(renderSize(for: emote, font: font, scale: scale, constrainedToLineBox: true))
         }
         await store.preload(renderSizes: sizes)
     }
@@ -317,7 +319,7 @@ struct CommentEmoteText: View {
                 return partial + Text(CommentLinks.attributed(value, metadata: [:], includesTimes: timeJump != nil))
             case .emote(let literal, let emote):
                 guard let url = emote.secureURL, let font = scaledFont else { return partial + Text(literal) }
-                let size = Self.renderSize(for: emote, font: font, scale: displayScale)
+                let size = Self.renderSize(for: emote, font: font, scale: displayScale, constrainedToLineBox: true)
                 let baseline = Self.baseline(for: emote, height: size.points.height, font: font)
                 let bitmap = store.image(for: url, size: size)
                 if bitmap == nil { hasMissingImages = true }
@@ -349,11 +351,24 @@ struct CommentEmoteText: View {
         return image
     }
 
-    nonisolated static func renderSize(for emote: CommentEmote, font: UIFont, scale: CGFloat) -> CommentEmoteStore.RenderSize {
-        let envelope = font.ascender - font.descender
+    /// - Parameter constrainedToLineBox: SwiftUI `Text` 的负向 `baselineOffset`
+    ///   只平移绘制位置，不会像 TextKit 那样撑开行底；此时把表情限制在真实
+    ///   CJK 行盒内，避免大表情压到下一行或被裁切。
+    nonisolated static func renderSize(for emote: CommentEmote, font: UIFont, scale: CGFloat,
+                                       constrainedToLineBox: Bool = false) -> CommentEmoteStore.RenderSize {
+        let metrics = CJKTextMetrics.metrics(for: font)
+        let envelope = metrics.lineHeight
         let nominal = font.pointSize * 1.4
-        let height = emote.isLarge ? min(max((nominal * 1.9).rounded(), envelope * 1.4), 44)
-                                   : min(nominal, font.lineHeight, envelope)
+        var height: CGFloat
+        if emote.isLarge {
+            height = min(max((nominal * 1.9).rounded(), envelope * 1.4), 44)
+            if constrainedToLineBox { height = min(height, envelope) }
+        } else {
+            // 之前这里用的是 SF Pro 的 `lineHeight`，会把 21pt 的苹方行盒压到
+            // 17.9pt；`envelope` 现在已经是真实 CJK 行盒，nominal 可以生效。
+            height = min(nominal, envelope)
+        }
+        height = (height * scale).rounded() / scale
         var width = height
         if let w = emote.width, let h = emote.height, w > 0, h > 0 {
             let ratio = min(4, max(0.75, CGFloat(w) / CGFloat(h)))
@@ -363,10 +378,10 @@ struct CommentEmoteText: View {
     }
 
     nonisolated static func baseline(for emote: CommentEmote, height: CGFloat, font: UIFont) -> CGFloat {
-        if emote.isLarge {
-            return ((font.capHeight - height) / 2).rounded()
-        }
-        return font.descender + max(0, (font.ascender - font.descender - height) / 2)
+        // 行内附件围绕汉字光学中心居中：`bounds.origin.y` 是图片底边相对基线的偏移，
+        // 所以减去半个表情高度。大表情在 TextKit 中会同步撑开行底；
+        // SwiftUI 路径则由 `constrainedToLineBox` 限制尺寸。
+        CJKTextMetrics.metrics(for: font).opticalCenter - height / 2
     }
 
     /// 当前档位下这套样式的实际字体。

@@ -8,6 +8,9 @@ enum VideoActionBarLayout {
     static let cornerRadius: CGFloat = 12
     /// 图标画布边长。素材四周带留白，25pt 画布里的字形约 20pt。
     static let iconSize: CGFloat = 25
+    /// SF Symbol 的圆径约为字号的 1.17 倍；18pt 刚好和 25pt 画布里的
+    /// 20pt 线性图标视觉体量一致，之前的 23pt 会大出一圈。
+    static let cacheSymbolSize: CGFloat = 18
     /// 数字与「不喜欢」相对主文字色的强度。
     static let captionOpacity: Double = 0.6
 }
@@ -97,7 +100,9 @@ struct VideoActionBar: View {
                 VStack(spacing: VideoActionBarLayout.captionSpacing) {
                     Button(action: onCache) {
                         Image(systemName: "arrow.down.circle")
-                            .font(.system(size: 23)).frame(maxWidth: .infinity)
+                            .font(.system(size: VideoActionBarLayout.cacheSymbolSize))
+                            .frame(width: VideoActionBarLayout.iconSize, height: VideoActionBarLayout.iconSize)
+                            .frame(maxWidth: .infinity)
                             .frame(height: VideoActionBarLayout.buttonHeight)
                             .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
                     }.buttonStyle(.plain).accessibilityLabel("缓存")

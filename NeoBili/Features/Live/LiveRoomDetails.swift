@@ -104,7 +104,8 @@ struct LiveRoomIntroductionCard: View {
                 .overlay(alignment: .topTrailing) {
                     if hasDetails {
                         Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 14, weight: .semibold))
+                            // 跟随标题的字号档位，不再固定 14pt。
+                            .font(.app(.footnote, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .frame(height: titleLineHeight)
                             .accessibilityHidden(true)

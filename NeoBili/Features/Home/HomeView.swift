@@ -214,14 +214,15 @@ private struct HomeFeedStatusOverlay: View {
 
 struct HomeFeedSkeleton: View {
     let leadingLargeCard: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let coverSize = HomeCardLayout.coverSize(for: width)
-            let rowStride = HomeCardLayout.cardHeight(for: width) + HomeCardLayout.rowSpacing
+            let rowStride = HomeCardLayout.cardHeight(for: width, dynamicTypeSize: dynamicTypeSize) + HomeCardLayout.rowSpacing
             let leadingRowHeight = leadingLargeCard
-                ? HomeCardLayout.largeCardHeight(for: width) + HomeCardLayout.rowSpacing : 0
+                ? HomeCardLayout.largeCardHeight(for: width, dynamicTypeSize: dynamicTypeSize) + HomeCardLayout.rowSpacing : 0
             let remainingHeight = max(0, geometry.size.height - HomeCardLayout.verticalInset - leadingRowHeight)
             let rowCount = Int(ceil(remainingHeight / rowStride))
 
@@ -288,7 +289,8 @@ private struct HomeFeedSkeletonCard: View {
             .padding(.leading, HomeCardLayout.detailsHorizontalPadding)
             .padding(.top, 8)
             .frame(width: coverSize.width,
-                   height: isLarge ? HomeCardLayout.largeDetailsHeight : HomeCardLayout.detailsHeight,
+                   height: isLarge ? HomeCardLayout.largeDetailsHeight(for: dynamicTypeSize)
+                                   : HomeCardLayout.detailsHeight(for: dynamicTypeSize),
                    alignment: .topLeading)
         }
         .background(Color(uiColor: .secondarySystemGroupedBackground))
@@ -305,10 +307,26 @@ enum HomeCardLayout {
     static let coverAspectRatio: CGFloat = 4.0 / 3.0
     static let cardCornerRadius: CGFloat = 7
     static let coverCornerRadius = cardCornerRadius
-    /// 标题和 UP 主所在白色区域的固定高度。
-    static let detailsHeight: CGFloat = 81
+    /// 标题和 UP 主所在白色区域在默认字号下的高度。
+    private static let baseDetailsHeight: CGFloat = 81
+    private static let baseLargeDetailsHeight: CGFloat = 60
     static let avatarSize = CGSize(width: 16, height: 16)
     static let detailsHorizontalPadding: CGFloat = 8
+
+    /// 文字区高度随动态字号缩放。`.xxxLarge` 时两行标题 + UP 主行需要 90pt 以上，
+    /// 写死 81pt 会让底部头像和 UP 主名贴边或被裁切。
+    static func detailsHeight(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        scaled(baseDetailsHeight, for: dynamicTypeSize)
+    }
+
+    static func largeDetailsHeight(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        max(baseLargeDetailsHeight, scaled(baseLargeDetailsHeight, for: dynamicTypeSize))
+    }
+
+    private static func scaled(_ base: CGFloat, for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+        return ceil(UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: base, compatibleWith: traits))
+    }
 
     static func titleWidth(for pageWidth: CGFloat) -> CGFloat {
         max(0, columnWidth(for: pageWidth) - detailsHorizontalPadding * 2)
@@ -325,8 +343,8 @@ enum HomeCardLayout {
     }
 
     /// 先根据屏幕宽度算出单列宽度，再加上 4:3 封面高度和文字区高度。
-    static func cardHeight(for pageWidth: CGFloat) -> CGFloat {
-        coverSize(for: pageWidth).height + detailsHeight
+    static func cardHeight(for pageWidth: CGFloat, dynamicTypeSize: DynamicTypeSize = .large) -> CGFloat {
+        coverSize(for: pageWidth).height + detailsHeight(for: dynamicTypeSize)
     }
 
     /// 「上次看到这里」分隔条的确定高度：一行（或折行后几行）文字加上下各 12pt 内边距。
@@ -346,15 +364,14 @@ enum HomeCardLayout {
         return max(textHeight, ceil(iconSize.height)) + 24
     }
 
-    static let largeDetailsHeight: CGFloat = 60
     static let largeCoverAspectRatio: CGFloat = 16 / 9
     static func largeCoverSize(for pageWidth: CGFloat) -> CGSize {
         let width = max(0, pageWidth - horizontalInset * 2)
         return CGSize(width: width, height: width / largeCoverAspectRatio)
     }
 
-    static func largeCardHeight(for pageWidth: CGFloat) -> CGFloat {
-        largeCoverSize(for: pageWidth).height + largeDetailsHeight
+    static func largeCardHeight(for pageWidth: CGFloat, dynamicTypeSize: DynamicTypeSize = .large) -> CGFloat {
+        largeCoverSize(for: pageWidth).height + largeDetailsHeight(for: dynamicTypeSize)
     }
 }
 
@@ -387,6 +404,7 @@ struct HomeVideoCard: View {
     let video: VideoSummary
     /// 标题可用的宽度，用来取后台预排好的标题图（见 `PreparedTitle`）。
     let titleWidth: CGFloat
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -420,7 +438,7 @@ struct HomeVideoCard: View {
             .padding(.horizontal, HomeCardLayout.detailsHorizontalPadding)
             .padding(.top, 8)
             .padding(.bottom, 10)
-            .frame(height: HomeCardLayout.detailsHeight, alignment: .top)
+            .frame(height: HomeCardLayout.detailsHeight(for: dynamicTypeSize), alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // 白底直接画成圆角矩形，不裁剪整张卡：裁剪会让封面、文字、头像一起走
@@ -457,7 +475,7 @@ struct HomeVideoCard: View {
         HStack(alignment: .top, spacing: HomeCardLayout.columnSpacing) {
             // 左：SwiftUI 版；右：列表实际使用的 UIKit 版。
             HomeVideoCard(video: video, titleWidth: width - HomeCardLayout.detailsHorizontalPadding * 2)
-                .frame(width: width, height: width / HomeCardLayout.coverAspectRatio + HomeCardLayout.detailsHeight)
+                .frame(width: width, height: width / HomeCardLayout.coverAspectRatio + HomeCardLayout.detailsHeight(for: .large))
             NativeHomeVideoCard(video: video, titleWidth: width - HomeCardLayout.detailsHorizontalPadding * 2)
                 .frame(width: width)
         }

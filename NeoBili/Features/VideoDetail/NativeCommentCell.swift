@@ -414,9 +414,19 @@ private final class CommentLabelButton: UIControl {
         let center = centered || layer.borderWidth > 0
         let textWidth = max(0, min(bounds.width - symbolSide - symbolSpacing, measuredTitleWidth))
         let x = center ? max(0, (bounds.width - textWidth - symbolSide - symbolSpacing) / 2) : 0
-        if let icon {
-            let iconX = trailingSymbol ? x + textWidth + symbolSpacing : x
-            icon.frame = CGRect(x: iconX, y: (bounds.height - symbolSide) / 2, width: symbolSide, height: symbolSide)
+        if let icon, let image = icon.image {
+            // SF Symbol 自带和字体校准过的上下留白，按图片原生尺寸放置，
+            // 不再塞进 `pointSize × pointSize` 方框二次缩放。
+            let size = image.size
+            let font = title.font ?? UIFont.preferredFont(forTextStyle: .body)
+            let metrics = CJKTextMetrics.metrics(for: font)
+            let lineHeight = max(font.lineHeight, metrics.lineHeight)
+            let baseline = (bounds.height - lineHeight) / 2 + font.ascender
+            let opticalCenter = baseline - metrics.opticalCenter
+            let slotX = trailingSymbol ? x + textWidth + symbolSpacing : x
+            icon.frame = CGRect(x: slotX + (symbolSide - size.width) / 2,
+                                y: opticalCenter - size.height / 2,
+                                width: size.width, height: size.height)
         }
         let titleX = trailingSymbol ? x : x + symbolSide + symbolSpacing
         title.frame = CGRect(x: titleX, y: 0, width: textWidth, height: bounds.height)

@@ -475,10 +475,17 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
 
     static func cardHeight(typeSize: DynamicTypeSize) -> CGFloat {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        let titleHeight = ceil(AppFont.preferred(.subheadline, traits: traits).lineHeight * 2)
-        let ownerHeight = ceil(AppFont.preferred(.caption1, traits: traits).lineHeight)
-        let metadataHeight = ceil(AppFont.preferred(.caption1, traits: traits).lineHeight)
+        let titleFont = AppFont.uiFont(ofSize: AppFont.preferred(.subheadline, traits: traits).pointSize, weight: .medium)
+        let titleHeight = ceil(titleLineHeight(for: titleFont) * 2)
+        let ownerFont = AppFont.preferred(.caption1, traits: traits)
+        let ownerHeight = ceil(max(ownerFont.lineHeight, CJKTextMetrics.metrics(for: ownerFont).lineHeight))
+        let metadataHeight = ownerHeight
         return max(coverSize.height, max(minimumOwnerY, titleHeight + 4) + max(18, ownerHeight) + 1 + max(17, metadataHeight))
+    }
+
+    /// 15pt 苹方两行标题需要 42pt；之前按 SF Pro 的 `lineHeight` 只留了 36pt。
+    private static func titleLineHeight(for font: UIFont) -> CGFloat {
+        max(font.lineHeight, CJKTextMetrics.metrics(for: font).lineHeight)
     }
 
     final class CardView: UIView {
@@ -532,12 +539,22 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
                 owner.font = metaFont
                 playCountLabel.font = metaFont
                 durationLabel.font = metaFont
-                let size = metaFont.pointSize
-                playIcon.image = Self.cachedSymbol("play.rectangle", pointSize: size)
-                clockIcon.image = Self.cachedSymbol("clock", pointSize: size)
+                playIcon.image = Self.cachedSymbol("play.rectangle", font: metaFont)
+                clockIcon.image = Self.cachedSymbol("clock", font: metaFont)
             }
             self.video = video; self.typeSize = typeSize; self.scale = scale
-            title.text = video.title
+            // 两行标题按真实 CJK 行盒排版，和 `cardHeight` 的预留一致，汉字不会被裁切。
+            let titleFont = title.font ?? AppFont.uiFont(ofSize: 15, weight: .medium)
+            let paragraph = NSMutableParagraphStyle()
+            let lineHeight = NativeRelatedVideoCard.titleLineHeight(for: titleFont)
+            paragraph.minimumLineHeight = lineHeight
+            paragraph.maximumLineHeight = lineHeight
+            paragraph.lineBreakMode = .byTruncatingTail
+            title.attributedText = NSAttributedString(string: video.title, attributes: [
+                .font: titleFont,
+                .foregroundColor: UIColor.label,
+                .paragraphStyle: paragraph
+            ])
             owner.text = video.owner.name
             let viewText = video.stat.view.biliCountText
             let durationText = video.formattedDuration
@@ -554,27 +571,39 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
             cover.frame = CGRect(origin: .zero, size: NativeRelatedVideoCard.coverSize)
             let x = cover.frame.maxX + NativeRelatedVideoCard.coverTextSpacing
             let width = max(0, bounds.width - x)
-            title.frame = CGRect(x: x, y: 0, width: width, height: ceil(title.font.lineHeight * 2))
+            let titleLineHeight = NativeRelatedVideoCard.titleLineHeight(for: title.font)
+            title.frame = CGRect(x: x, y: 0, width: width, height: ceil(titleLineHeight * 2))
+            let ownerLineHeight = max(owner.font.lineHeight, CJKTextMetrics.metrics(for: owner.font).lineHeight)
             owner.frame = CGRect(x: x, y: max(NativeRelatedVideoCard.minimumOwnerY, title.frame.maxY + 4), width: width,
-                                 height: max(18, ceil(owner.font.lineHeight)))
+                                 height: max(18, ceil(ownerLineHeight)))
             let metaY = owner.frame.maxY + 1
-            let metaHeight = max(17, ceil(playCountLabel.font.lineHeight))
-            let iconSide = playCountLabel.font.pointSize
-            let iconY = metaY + (metaHeight - iconSide) / 2
-            playIcon.frame = CGRect(x: x, y: iconY, width: iconSide, height: iconSide)
+            let metaFont = playCountLabel.font ?? .preferredFont(forTextStyle: .caption1)
+            let metaLineHeight = max(metaFont.lineHeight, CJKTextMetrics.metrics(for: metaFont).lineHeight)
+            let metaHeight = max(17, ceil(metaLineHeight))
+            // SF Symbol 的图片自带透明留白和宽高比，直接按 `image.size` 放置。
+            // 塞进 `pointSize × pointSize` 方框会把 `play.rectangle` 压扁。
+            let baseline = metaY + (metaHeight - metaLineHeight) / 2 + metaFont.ascender
+            let opticalCenter = baseline - metaFont.capHeight / 2
+            if let playSize = playIcon.image?.size {
+                playIcon.frame = CGRect(x: x, y: opticalCenter - playSize.height / 2,
+                                        width: playSize.width, height: playSize.height)
+            }
             let playX = playIcon.frame.maxX + 3
             playCountLabel.frame = CGRect(x: playX, y: metaY, width: min(playCountWidth, max(0, bounds.width - playX)), height: metaHeight)
             let clockX = playCountLabel.frame.maxX + 10
-            clockIcon.frame = CGRect(x: clockX, y: iconY, width: iconSide, height: iconSide)
+            if let clockSize = clockIcon.image?.size {
+                clockIcon.frame = CGRect(x: clockX, y: opticalCenter - clockSize.height / 2,
+                                         width: clockSize.width, height: clockSize.height)
+            }
             let durX = clockIcon.frame.maxX + 3
             durationLabel.frame = CGRect(x: durX, y: metaY, width: min(durationWidth, max(0, bounds.width - durX)), height: metaHeight)
         }
 
         private static var symbolCache: [String: UIImage] = [:]
-        private static func cachedSymbol(_ name: String, pointSize: CGFloat) -> UIImage? {
-            let key = "\(name)|\(pointSize)"
+        private static func cachedSymbol(_ name: String, font: UIFont) -> UIImage? {
+            let key = "\(name)|\(font.fontName)|\(font.pointSize)"
             if let cached = symbolCache[key] { return cached }
-            guard let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize))?
+            guard let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(font: font))?
                 .withTintColor(NativeRelatedVideoCard.secondaryTextColor, renderingMode: .alwaysOriginal) else { return nil }
             symbolCache[key] = image
             return image

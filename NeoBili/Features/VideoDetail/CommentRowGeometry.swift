@@ -105,7 +105,7 @@ final class CommentTextLayout: @unchecked Sendable {
     let links: [Link]
     let cacheCost: Int
     private let emoteAttachments: [(Emote, NSTextAttachment)]
-    private let badge: (CGRect, String, UIFont)?
+    private let badge: (frame: CGRect, title: String, font: UIFont)?
     private let storage: NSTextStorage
     private let manager: NSLayoutManager
     private let container: NSTextContainer
@@ -122,7 +122,7 @@ final class CommentTextLayout: @unchecked Sendable {
         var pendingEmotes: [(Int, Emote)] = []
         var attachments: [(Emote, NSTextAttachment)] = []
         var pendingLinks: [(NSRange, URL, String)] = []
-        var pendingBadge: (Int, String, UIFont)?
+        var pendingBadge: (index: Int, size: CGSize, title: String, font: UIFont)?
         var spoken = ""
         func append(_ value: String, font: UIFont, color: UIColor, link: URL? = nil) {
             if let link { pendingLinks.append((NSRange(location: text.length, length: value.utf16.count), link, value)) }
@@ -146,9 +146,15 @@ final class CommentTextLayout: @unchecked Sendable {
                 append(" ", font: font, color: ink)
                 let title = String(localized: "UP 主")
                 let face = environment.font(.caption2, weight: .semibold)
-                pendingBadge = (text.length, title, face)
-                attachment(CGSize(width: environment.aligned((title as NSString).size(withAttributes: [.font: face]).width) + 10,
-                                  height: environment.aligned(face.lineHeight) + 4), baseline: -3)
+                let measured = (title as NSString).size(withAttributes: [.font: face])
+                // 苹方 / 思源宋体的 CJK 行盒（11pt 下约 15.4pt）本身已包含约 5.5pt 的上下字面留白，
+                // 直接作为徽标外框高度即可与主评徽标保持一致，且不会撑破 13pt 楼中楼单行行盒。
+                let boxHeight = environment.aligned(max(measured.height, CJKTextMetrics.metrics(for: face).lineHeight))
+                let boxWidth = environment.aligned(measured.width) + 10
+                pendingBadge = (text.length, CGSize(width: boxWidth, height: boxHeight), title, face)
+                // 占位附件仅声明横向宽度与大写字高（`y: 0`），使该行基线与多行行距完全等同于普通文本，
+                // 真实徽标框在排版后直接围绕该位置基线上方的光学中心定位。
+                attachment(CGSize(width: boxWidth, height: font.capHeight), baseline: 0)
                 spoken += title
             }
             append("：", font: font, color: ink)
@@ -186,6 +192,14 @@ final class CommentTextLayout: @unchecked Sendable {
                 spoken += literal
             }
         }
+        // 纯表情 / 纯拉丁字母的行不会触发苹方回退，行盒会比带汉字的行矮一截。
+        // 给整段一个最小行高，保证正文、楼中楼和纯表情评论的行距一致。
+        if text.length > 0 {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.minimumLineHeight = CJKTextMetrics.metrics(for: font).lineHeight
+            text.addAttribute(.paragraphStyle, value: paragraph,
+                              range: NSRange(location: 0, length: text.length))
+        }
         // UIKit text objects are created and laid out together on the worker.
         let storage = NSTextStorage(attributedString: text)
         let manager = NSLayoutManager()
@@ -213,7 +227,7 @@ final class CommentTextLayout: @unchecked Sendable {
         }
         let used = manager.usedRect(for: container)
         let extra = manager.extraLineFragmentUsedRect
-        height = environment.aligned(max(font.lineHeight, used.maxY, extra.maxY))
+        let opticalCenter = CJKTextMetrics.metrics(for: font).opticalCenter
         spokenText = spoken
         func visibleGlyphs(_ characters: NSRange) -> NSRange {
             NSIntersectionRange(glyphs, manager.glyphRange(forCharacterRange: characters, actualCharacterRange: nil))
@@ -247,8 +261,10 @@ final class CommentTextLayout: @unchecked Sendable {
             let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             let location = manager.location(forGlyphAt: glyph)
             let bounds = attachment.bounds
+            // UIKit TextKit 1 中带图附件的 `location.y` 已位于附件底边（即基线减去 `bounds.minY`），
+            // 顶边只需减去 `bounds.height`；若再减 `bounds.maxY` 会把负向 `bounds.minY` 重复扣两次导致徽标下沉。
             return CGRect(x: line.minX + location.x + bounds.minX,
-                          y: line.minY + location.y - bounds.maxY, width: bounds.width, height: bounds.height)
+                          y: line.minY + location.y - bounds.height, width: bounds.width, height: bounds.height)
         }
         let placements = pendingEmotes.compactMap { index, emote in
             attachmentFrame(at: index).map { frame in
@@ -269,7 +285,23 @@ final class CommentTextLayout: @unchecked Sendable {
             let rects = frames(range)
             return rects.isEmpty ? nil : Link(url: url, title: title, frames: rects)
         }
-        badge = pendingBadge.flatMap { index, title, face in attachmentFrame(at: index).map { ($0, title, face) } }
+        badge = pendingBadge.flatMap { pending in
+            let characters = NSRange(location: pending.index, length: 1)
+            let range = visibleGlyphs(characters)
+            guard range.length > 0 else { return nil }
+            let glyph = range.location
+            let truncated = manager.truncatedGlyphRange(inLineFragmentForGlyphAt: glyph)
+            guard truncated.location == NSNotFound || !NSLocationInRange(glyph, truncated) else { return nil }
+            let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let location = manager.location(forGlyphAt: glyph)
+            let centerY = line.minY + location.y - opticalCenter
+            let frame = CGRect(x: line.minX + location.x,
+                               y: centerY - pending.size.height / 2,
+                               width: pending.size.width,
+                               height: pending.size.height)
+            return (frame, pending.title, pending.font)
+        }
+        height = environment.aligned(max(font.lineHeight, used.maxY, extra.maxY, badge?.frame.maxY ?? 0))
         cacheCost = text.length * 80 + 512 + placements.count * MemoryLayout<CGRect>.stride
         self.storage = storage
         self.manager = manager
@@ -294,7 +326,10 @@ final class CommentTextLayout: @unchecked Sendable {
             let border = UIBezierPath(roundedRect: frame.insetBy(dx: 0.35, dy: 0.35), cornerRadius: 4)
             border.lineWidth = 0.7
             border.stroke()
-            (title as NSString).draw(at: CGPoint(x: frame.minX + 5, y: frame.minY + 2),
+            // `NSString.draw(at:)` 以主字体的 `ascender` 定位基线；反推顶边使字面光学中心严格落在框中心。
+            let opticalCenterOffset = font.ascender - CJKTextMetrics.metrics(for: font).opticalCenter
+            let textTop = frame.midY - opticalCenterOffset
+            (title as NSString).draw(at: CGPoint(x: frame.minX + 5, y: textTop),
                                      withAttributes: [.font: font, .foregroundColor: theme])
         }
     }
@@ -416,22 +451,27 @@ struct CommentRowGeometry: Sendable {
         func label(_ title: String, font: UIFont, x: CGFloat, y: CGFloat, width: CGFloat? = nil,
                    symbol: String? = nil, horizontal: CGFloat = 0, vertical: CGFloat = 0) -> Label {
             let measured = e.aligned((title as NSString).size(withAttributes: [.font: font]).width)
-            let icon: CGFloat = symbol == nil ? 0 : font.pointSize + 6
+            // 与 `Label.symbolSide + symbolSpacing` 保持一致，避免测量和排布差 2pt。
+            let icon: CGFloat = symbol == nil ? 0 : font.pointSize + 4
+            let lineHeight = max(font.lineHeight, CJKTextMetrics.metrics(for: font).lineHeight)
             return Label(frame: CGRect(x: x, y: y, width: width ?? measured + icon + horizontal * 2,
-                                       height: e.aligned(font.lineHeight) + vertical * 2),
+                                       height: e.aligned(lineHeight) + vertical * 2),
                          title: title, font: font, symbol: symbol, textWidth: measured)
         }
         let nameFont = e.font(.footnote, weight: .semibold)
         let badgeLabel: Label? = model.uploader ? label(String(localized: "UP 主"), font: e.font(.caption2, weight: .semibold),
-                                                        x: 0, y: y, horizontal: 5, vertical: 2) : nil
+                                                        x: 0, y: y, horizontal: 5, vertical: 0) : nil
         let availableName = max(1, width - (badgeLabel.map { $0.frame.width + 6 } ?? 0))
         let nameLabel = label(comment.member.uname, font: nameFont, x: x, y: y)
-        let baseline = max(nameFont.ascender, badgeLabel.map { $0.font.ascender + 2 } ?? 0)
-        name = Label(frame: CGRect(x: x, y: y + e.aligned(baseline - nameFont.ascender),
+        name = Label(frame: CGRect(x: x, y: y,
                                   width: min(availableName, nameLabel.frame.width), height: nameLabel.frame.height),
                      title: nameLabel.title, font: nameFont, textWidth: nameLabel.textWidth)
         if let badgeLabel {
-            badge = Label(frame: badgeLabel.frame.offsetBy(dx: name.frame.maxX + 6, dy: e.aligned(baseline - badgeLabel.font.ascender - 2)),
+            // 昵称和徽标各自是完整的一行盒，按垂直中心对齐即可；
+            // 按 `ascender` 硬拉基线会让小号徽标整体下坠。
+            badge = Label(frame: CGRect(x: name.frame.maxX + 6,
+                                        y: y + (name.frame.height - badgeLabel.frame.height) / 2,
+                                        width: badgeLabel.frame.width, height: badgeLabel.frame.height),
                           title: badgeLabel.title, font: badgeLabel.font, textWidth: badgeLabel.textWidth)
         } else {
             badge = nil
@@ -508,7 +548,7 @@ struct CommentRowGeometry: Sendable {
         let reserved = likeWidth + (e.allowsReply ? 8 + replyWidth : 0)
         let measuredMeta = e.aligned((metadataText as NSString).size(withAttributes: [.font: metaFont]).width)
         let metaWidth = min(max(0, width - reserved - 12), measuredMeta)
-        let metaLineHeight = e.aligned(metaFont.lineHeight)
+        let metaLineHeight = e.aligned(max(metaFont.lineHeight, CJKTextMetrics.metrics(for: metaFont).lineHeight))
         metadata = Label(
             frame: CGRect(x: x, y: y + (controlsHeight - metaLineHeight) / 2, width: metaWidth, height: metaLineHeight),
             title: metadataText, font: metaFont, symbol: nil, textWidth: measuredMeta

@@ -94,7 +94,8 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
             metadataLabel.textColor = Self.metadataColor
             metadataLabel.accessibilityIdentifier = "video.introduction.metadata"
             arrow.tintColor = Self.metadataColor
-            arrow.contentMode = .scaleAspectFit
+            // 图片按原生尺寸居中放置；`scaleAspectFit` 会把它放大到整个行高。
+            arrow.contentMode = .center
             arrow.isAccessibilityElement = false
             for view in [titleLabel, metadataLabel, arrow] { addSubview(view) }
             let tap = UITapGestureRecognizer(target: self, action: #selector(toggle))
@@ -147,8 +148,10 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
                 descriptionView?.isHidden = true
             }
             arrow.isHidden = !hasDescription
+            // 箭头跟着标题字号缩放，不再固定 14pt；大字号下不会显得过小。
+            let arrowPointSize = max(11, (titleLabel.font.pointSize * 0.78).rounded())
             arrow.image = UIImage(systemName: expanded ? "chevron.up" : "chevron.down",
-                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
+                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: arrowPointSize, weight: .semibold))
             titleLabel.accessibilityCustomActions = hasDescription ? [UIAccessibilityCustomAction(
                 name: expanded ? String(localized: "收起简介") : String(localized: "展开简介"), target: self, selector: #selector(accessibilityToggle))] : []
             titleLabel.accessibilityValue = hasDescription ? (expanded ? String(localized: "已展开") : String(localized: "已收起")) : nil
@@ -215,8 +218,12 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
             UIView.performWithoutAnimation {
                 let layout = measurements(for: bounds.width)
                 titleLabel.frame = CGRect(x: 0, y: Self.verticalInset, width: layout.titleWidth, height: layout.titleHeight)
+                // 单行 18pt 中文标题的真实行盒是 25.2pt，不是 SF Pro 的 21.5pt；
+                // 箭头在首行真实行盒内居中，才不会比标题中心偏高约 2pt。
+                let firstLineHeight = max(titleLabel.font.lineHeight,
+                                          CJKTextMetrics.metrics(for: titleLabel.font).lineHeight)
                 arrow.frame = CGRect(x: bounds.width - Self.arrowWidth, y: Self.verticalInset,
-                                     width: Self.arrowWidth, height: titleLabel.font.lineHeight)
+                                     width: Self.arrowWidth, height: firstLineHeight)
                 metadataLabel.frame = CGRect(x: 0, y: titleLabel.frame.maxY + 6, width: layout.width, height: layout.metadataHeight)
                 if expanded, let bodyHeight = layout.descriptionHeight {
                     descriptionView?.frame = CGRect(x: 0, y: metadataLabel.frame.maxY + Self.descriptionGap,

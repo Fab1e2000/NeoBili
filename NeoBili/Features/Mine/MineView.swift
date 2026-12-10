@@ -246,7 +246,7 @@ struct MineView: View {
         NavigationLink(value: service) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.app(.subheadline, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 28, height: 28)
                     .background(color, in: RoundedRectangle(cornerRadius: 6, style: .continuous))

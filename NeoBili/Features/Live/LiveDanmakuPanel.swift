@@ -159,7 +159,7 @@ struct DanmakuMessageRow: View, Equatable {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
+        HStack(alignment: .center, spacing: 4) {
             if let emoteURL = message.emoteURL {
                 emoteRow(emoteURL)
             } else {
@@ -184,7 +184,9 @@ struct DanmakuMessageRow: View, Equatable {
     }
 
     private var textRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
+        // 粉丝牌、昵称、正文三种字号共处一行时按垂直中心对齐；
+        // 继续用 `.firstTextBaseline` 会让小号粉丝牌明显下坠。
+        HStack(alignment: .center, spacing: 4) {
             if let medal = message.medal { medalBadge(medal) }
             Text(message.name)
                 .font(.app(.caption, weight: .medium))
@@ -198,7 +200,9 @@ struct DanmakuMessageRow: View, Equatable {
 
     private func medalBadge(_ medal: LiveDanmakuModel.Medal) -> some View {
         Text("\(medal.name) \(medal.level)")
-            .font(.system(size: 10, weight: .semibold))
+            // 写死 10pt 系统字体不会跟随宋体设置和动态字号。
+            .font(.app(.caption2, weight: .semibold))
+            .lineLimit(1)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)

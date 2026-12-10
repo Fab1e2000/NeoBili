@@ -157,7 +157,7 @@ final class DanmakuEngine: UIView {
     private nonisolated static func cachedFont(size: CGFloat) -> UIFont {
         fontCache.withLock { cache in
             if let font = cache[size] { return font }
-            let font = UIFont.systemFont(ofSize: size, weight: .medium)
+            let font = AppFont.uiFont(ofSize: size, weight: .medium)
             if cache.count >= 32 { cache.removeAll(keepingCapacity: true) }
             cache[size] = font
             return font

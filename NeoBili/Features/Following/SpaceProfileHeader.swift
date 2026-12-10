@@ -14,7 +14,9 @@ struct SpaceProfileHeader<FollowButton: View>: View {
             banner
 
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                // 11pt 徽章与 20pt 昵称行高不同，按基线对齐会把徽章整体拉低；
+                // 带底色的胶囊按垂直中心对齐，右侧玻璃按钮也不会再顶出上缘。
+                HStack(alignment: .center, spacing: 6) {
                     Text(card?.name ?? up.uname)
                         .font(.app(.title3, weight: .semibold))
                         .lineLimit(1)

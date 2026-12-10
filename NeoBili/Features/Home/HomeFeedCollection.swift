@@ -251,7 +251,9 @@ struct HomeFeedCollection: UIViewRepresentable {
             // 重新测量，布局反复失效，最终被 UIKit 断言终止。
             let height: NSCollectionLayoutDimension = isMarker
                 ? .absolute(HomeCardLayout.lastSeenHeight(for: width, dynamicTypeSize: environment.dynamicTypeSize))
-                : .absolute(isLarge ? HomeCardLayout.largeCardHeight(for: width) : HomeCardLayout.cardHeight(for: width))
+                : .absolute(isLarge
+                    ? HomeCardLayout.largeCardHeight(for: width, dynamicTypeSize: environment.dynamicTypeSize)
+                    : HomeCardLayout.cardHeight(for: width, dynamicTypeSize: environment.dynamicTypeSize))
             let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: height)
             let group: NSCollectionLayoutGroup
             if isMarker || isLarge {
@@ -284,8 +286,8 @@ struct HomeFeedCollection: UIViewRepresentable {
             if updated.signature != environment.signature { needsReconfigureAll = true }
             let sizeChanged = updated.dynamicTypeSize != environment.dynamicTypeSize
             environment = updated
-            if sizeChanged, hasMarker {
-                // 分隔条的高度随字号变化，字号变了要让布局重新取高度。
+            if sizeChanged {
+                // 分隔条和卡片文字区的高度都随字号变化，字号变了要让布局重新取高度。
                 collectionView?.collectionViewLayout.invalidateLayout()
             }
             let clock = values.videoEntranceClocks.first?.clock
@@ -537,7 +539,8 @@ struct HomeFeedCollection: UIViewRepresentable {
         /// 新批次先预排一屏，后续标题跟随 UIKit 的滚动预取。
         private var titlePrefetchLimit: Int {
             guard let bounds = collectionView?.bounds, bounds.width > 0, bounds.height > 0 else { return 0 }
-            return 2 * Int(ceil(bounds.height / HomeCardLayout.cardHeight(for: bounds.width)))
+            return 2 * Int(ceil(bounds.height / HomeCardLayout.cardHeight(
+                for: bounds.width, dynamicTypeSize: environment.dynamicTypeSize)))
         }
 
         private func prepareTitles(for rows: some Sequence<HomeFeedItem>) {

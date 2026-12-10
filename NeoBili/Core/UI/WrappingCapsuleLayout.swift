@@ -24,7 +24,7 @@ struct WrappingCapsuleLayout: Layout {
         return sizes.map { size in
             let size = CGSize(width: min(size.width, width), height: size.height)
             if x > 0 && x + size.width > width {
-                x = 0; y += rowHeight; rowHeight = 0
+                x = 0; y += rowHeight + spacing; rowHeight = 0
             }
             let frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
             x += size.width + spacing

@@ -104,19 +104,21 @@ enum PreparedTitle {
         !title.unicodeScalars.contains { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x2000) }
     }
 
-    /// 不能预排版（含 emoji）的标题交给 `UILabel` 显示时用的文字：每行行高固定为两行框的一半。
+    /// 不能预排版（含 emoji）的标题交给 `UILabel` 显示时用的文字。
     ///
     /// 彩色 emoji 的字形比汉字高，按自然行高排版时含 emoji 的那一行会被撑高，两行超出
-    /// 标题框。固定行高后两行正好填满标题框，和预排版的标题图对齐。
+    /// 标题框。这里用「行距补足」而不是锁死 `minimumLineHeight` / `maximumLineHeight`：
+    /// 锁死行高会把首行基线整体下压约 `boxHeight / 2 - font.lineHeight`，含 emoji 的标题
+    /// 就会比旁边预渲染的位图标题低 1–2pt。行距只影响第二行，首行基线与位图一致。
     static func fixedLineHeightTitle(_ title: String, fontSize: CGFloat, metrics: Metrics) -> NSAttributedString {
+        let font = AppFont.uiFont(ofSize: fontSize, weight: .semibold)
         let paragraph = NSMutableParagraphStyle()
         let lineHeight = metrics.boxHeight / 2
-        paragraph.minimumLineHeight = lineHeight
-        paragraph.maximumLineHeight = lineHeight
+        paragraph.lineSpacing = max(0, lineHeight - font.lineHeight)
         paragraph.lineBreakMode = .byTruncatingTail
         paragraph.lineBreakStrategy = .standard
         return NSAttributedString(string: title, attributes: [
-            .font: AppFont.uiFont(ofSize: fontSize, weight: .semibold),
+            .font: font,
             .foregroundColor: UIColor.label,
             .paragraphStyle: paragraph
         ])

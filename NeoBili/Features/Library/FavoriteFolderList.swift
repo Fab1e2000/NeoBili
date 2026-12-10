@@ -41,7 +41,7 @@ struct FavoriteFolderList: View {
         let link = NavigationLink(value: folder) {
             HStack(spacing: FavoriteFolderRowMetrics.iconSpacing) {
                 Image(systemName: folder.isDefaultFolder ? "star" : "folder")
-                    .font(.system(size: 20, weight: .regular))
+                    .font(.app(.title3))
                     .foregroundStyle(.tint)
                     .frame(width: FavoriteFolderRowMetrics.iconWidth, alignment: .center)
 
@@ -52,7 +52,7 @@ struct FavoriteFolderList: View {
 
                 if folder.isPrivate {
                     Image(systemName: "lock.fill")
-                        .font(.system(size: 12, weight: .regular))
+                        .font(.app(.caption))
                         .foregroundStyle(.tertiary)
                         .accessibilityLabel("私密")
                 }
@@ -65,7 +65,7 @@ struct FavoriteFolderList: View {
                     .monospacedDigit()
 
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.app(.footnote, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
@@ -100,7 +100,7 @@ struct FavoriteFolderList: View {
             Button(action: onCreate) {
                 HStack(spacing: FavoriteFolderRowMetrics.iconSpacing) {
                     Image(systemName: "plus")
-                        .font(.system(size: 20, weight: .regular))
+                        .font(.app(.title3))
                         .foregroundStyle(.tint)
                         .frame(width: FavoriteFolderRowMetrics.iconWidth, alignment: .center)
 

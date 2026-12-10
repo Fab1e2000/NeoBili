@@ -217,7 +217,7 @@ struct SearchPage: View {
         Button { onSubmit(keyword) } label: {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.app(.subheadline))
                     .foregroundStyle(.secondary)
                     .frame(width: 18, alignment: .center)
                 Text(title)
