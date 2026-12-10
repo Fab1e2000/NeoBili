@@ -56,6 +56,7 @@ struct DynamicDetailView: View {
                 }
             }
             .scrollPosition($commentsPosition)
+            .scrollDismissesKeyboard(.interactively)
             .refreshable { if entry.hasComments { await comments.refresh() } }
             .onChange(of: comments.scrollRevision) { proxy.scrollTo(CommentSortHeader.scrollID, anchor: .top) }
             .background(Color(uiColor: .systemBackground))

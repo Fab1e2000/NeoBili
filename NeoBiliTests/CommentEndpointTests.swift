@@ -111,6 +111,69 @@ final class CommentEndpointTests: XCTestCase {
         XCTAssertEqual(CommentEndpointProtocol.requests.withLock { $0.count }, 1)
     }
 
+    func testSendCommentPostsExpectedParametersAndPropagatesCaptchaRequirement() async throws {
+        let context = try await makeContext()
+        defer { context.close() }
+        let service = CommentService.live(client: context.client, identity: context.identity)
+        CommentEndpointProtocol.submissionBody.withLock {
+            $0 = #"{"code":0,"data":{"success_toast":"发送成功","reply":{"rpid":301,"ctime":0,"like":0,"rcount":0,"member":{"uname":"测试用户","avatar":""},"content":{"message":"你好世界"}}}}"#
+        }
+        let submission = try await service.sendComment(oid: 88, type: 1, message: "你好世界", root: 100, parent: 200)
+        XCTAssertEqual(submission.reply?.rpid, 301)
+        XCTAssertEqual(submission.successToast, "发送成功")
+
+        let requests = CommentEndpointProtocol.requests.withLock { $0 }
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/x/v2/reply/add")
+        XCTAssertEqual(parameters(request), [
+            "oid": "88", "type": "1", "message": "你好世界",
+            "root": "100", "parent": "200", "plat": "1", "csrf": "fixture-csrf"
+        ])
+
+        CommentEndpointProtocol.submissionBody.withLock {
+            $0 = #"{"code":0,"data":{"need_captcha":true}}"#
+        }
+        do {
+            _ = try await service.sendComment(oid: 88, type: 1, message: "触发验证", root: 0, parent: 0)
+            XCTFail("Captcha requirement must throw verificationRequired")
+        } catch let error as CommentSubmissionError {
+            XCTAssertEqual(error, .verificationRequired)
+        }
+    }
+
+    func testDraftIsolationSessionClearanceAndSubmissionAcceptance() throws {
+        let model = CommentsViewModel(oid: 42, type: 1)
+        let rootDraft = model.commentDraft(root: 0)
+        let threadDraft = model.commentDraft(root: 500)
+        rootDraft.text = "主评论草稿"
+        rootDraft.target = CommentReplyTarget(root: 10, parent: 10, name: "甲")
+        threadDraft.text = "楼中楼草稿"
+        threadDraft.target = CommentReplyTarget(root: 500, parent: 501, name: "乙")
+
+        XCTAssertTrue(model.commentDraft(root: 0) === rootDraft)
+        XCTAssertEqual(model.commentDraft(root: 500).text, "楼中楼草稿")
+
+        let rootJson = #"{"rpid":701,"ctime":0,"like":0,"rcount":0,"member":{"uname":"甲","avatar":""},"content":{"message":"已发布主评"}}"#
+        let rootComment = try JSONDecoder().decode(Comment.self, from: Data(rootJson.utf8))
+        model.acceptSubmission(rootComment, root: nil)
+        model.acceptSubmission(rootComment, root: nil)
+        XCTAssertEqual(model.comments.map(\.rpid), [701])
+        XCTAssertEqual(model.totalCount, 1)
+
+        let replyJson = #"{"rpid":702,"ctime":0,"like":0,"rcount":0,"member":{"uname":"乙","avatar":""},"content":{"message":"已发布回复"}}"#
+        let replyComment = try JSONDecoder().decode(Comment.self, from: Data(replyJson.utf8))
+        model.acceptSubmission(replyComment, root: 701)
+        XCTAssertEqual(model.submittedReplies[701]?.map(\.rpid), [702])
+
+        model.clearCommentDrafts()
+        XCTAssertEqual(rootDraft.text, "")
+        XCTAssertNil(rootDraft.target)
+        XCTAssertEqual(threadDraft.text, "")
+        XCTAssertNil(threadDraft.target)
+        XCTAssertTrue(model.commentDraft(root: 0) === rootDraft)
+    }
+
     private func parameters(_ request: URLRequest) -> [String: String] {
         let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
         return Dictionary(uniqueKeysWithValues: items.compactMap { item in item.value.map { (item.name, $0) } })
@@ -133,6 +196,7 @@ final class CommentEndpointTests: XCTestCase {
         let session = URLSession(configuration: configuration)
         CommentEndpointProtocol.requests.withLock { $0 = [] }
         CommentEndpointProtocol.failure.withLock { $0 = false }
+        CommentEndpointProtocol.submissionBody.withLock { $0 = nil }
         let client = APIClient(session: session, authentication: { await identity.authenticatedRequestSnapshot() })
         return Context(identity: identity, session: session, client: client, defaults: defaults, suite: suite)
     }
@@ -141,13 +205,16 @@ final class CommentEndpointTests: XCTestCase {
 private final class CommentEndpointProtocol: URLProtocol, @unchecked Sendable {
     static let requests = Mutex<[URLRequest]>([])
     static let failure = Mutex(false)
+    static let submissionBody = Mutex<String?>(nil)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         Self.requests.withLock { $0.append(request) }
         let body: String
         if Self.failure.withLock({ $0 }) { body = #"{"code":12002,"message":"fixture rejection"}"# }
-        else if request.url?.path == "/x/v2/reply" {
+        else if request.url?.path == "/x/v2/reply/add", let custom = Self.submissionBody.withLock({ $0 }) {
+            body = custom
+        } else if request.url?.path == "/x/v2/reply" {
             body = #"{"code":0,"data":{"page":{"num":1,"size":20,"count":0},"replies":[]}}"#
         } else { body = #"{"code":0,"data":{}}"# }
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!

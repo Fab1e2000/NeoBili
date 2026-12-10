@@ -46,6 +46,7 @@ struct CommentsList: View {
                 CommentListLoadFailure(viewModel: viewModel, message: message)
             }
         }
+        .commentScrollDismissHost()
         .commentMenuHost(viewModel: viewModel)
         .removalFill(ids: rows.map(\.comment.id), enabled: !reduceMotion)
         .commentThreadHost(viewModel: viewModel)

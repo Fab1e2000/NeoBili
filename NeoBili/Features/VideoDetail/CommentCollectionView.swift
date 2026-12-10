@@ -25,6 +25,7 @@ struct CommentCollectionView: UIViewRepresentable {
         let view = CommentCollectionScrollView(frame: .zero, collectionViewLayout: CommentCollectionLayout())
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
+        view.keyboardDismissMode = .interactive
         view.selfSizingInvalidation = .disabled
         view.automaticallyAdjustsScrollIndicatorInsets = thread != nil
         if thread != nil {
