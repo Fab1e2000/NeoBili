@@ -383,7 +383,8 @@ private struct FollowingPage: View {
                 cover: video.cover,
                 title: video.title,
                 artist: video.authorName, aid: video.aid, playbackEntry: .following,
-                dimension: video.dimension
+                dimension: video.dimension,
+                replyCount: entry.commentType == 1 ? entry.commentCount : nil
             ),
             from: video.bvid
         )

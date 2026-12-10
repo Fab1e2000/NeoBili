@@ -139,7 +139,7 @@ public struct FavMedia: Decodable, Identifiable, Hashable, Sendable, VideoDimens
                 favorite: 0,
                 coin: 0,
                 share: 0,
-                reply: 0
+                reply: counts?.reply ?? 0
             ),
             dimension: dimension
         )
@@ -148,6 +148,7 @@ public struct FavMedia: Decodable, Identifiable, Hashable, Sendable, VideoDimens
     public struct CntInfo: Decodable, Hashable, Sendable {
         public let play: Int?
         public let danmaku: Int?
+        public let reply: Int?
     }
 
     public struct Upper: Decodable, Hashable, Sendable {
@@ -261,10 +262,11 @@ public struct WatchLaterItem: Decodable, Identifiable, Hashable, Sendable, Video
     public let addAt: Int?
     /// toview/web 变体返回 `owner`（与视频详情一致），老接口是 `upper`，两者都解。
     public let upper: Upper?
+    public let stat: Stat?
     public let dimension: VideoDimension?
 
     enum CodingKeys: String, CodingKey {
-        case aid, bvid, cid, title, pic, duration, upper, owner, dimension
+        case aid, bvid, cid, title, pic, duration, upper, owner, stat, dimension
         case addAt = "add_at"
     }
 
@@ -277,6 +279,7 @@ public struct WatchLaterItem: Decodable, Identifiable, Hashable, Sendable, Video
         pic = try container.decodeIfPresent(String.self, forKey: .pic)
         duration = try container.decodeIfPresent(Int.self, forKey: .duration)
         addAt = try container.decodeIfPresent(Int.self, forKey: .addAt)
+        stat = try? container.decodeIfPresent(Stat.self, forKey: .stat)
         dimension = try? container.decodeIfPresent(VideoDimension.self, forKey: .dimension)
         if let owner = try container.decodeIfPresent(Upper.self, forKey: .owner) {
             upper = owner
@@ -303,9 +306,15 @@ public struct WatchLaterItem: Decodable, Identifiable, Hashable, Sendable, Video
                 name: upper?.name ?? "",
                 face: upper?.face ?? ""
             ),
-            stat: VideoStat(view: 0, danmaku: 0, like: 0, favorite: 0, coin: 0, share: 0, reply: 0),
+            stat: VideoStat(view: stat?.view ?? 0, danmaku: stat?.danmaku ?? 0, like: 0, favorite: 0, coin: 0, share: 0, reply: stat?.reply ?? 0),
             dimension: dimension
         )
+    }
+
+    public struct Stat: Decodable, Hashable, Sendable {
+        public let view: Int?
+        public let danmaku: Int?
+        public let reply: Int?
     }
 
     public struct Upper: Decodable, Hashable, Sendable {

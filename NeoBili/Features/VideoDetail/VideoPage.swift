@@ -344,7 +344,7 @@ struct VideoPage: View {
 
     private var sectionBarView: some View {
         VideoSectionBar(selection: Binding(get: { store.section }, set: { store.section = $0 }),
-                        commentCount: store.awaitsPageEntrance ? 0 : (store.commentsViewModel?.displayCount ?? viewModel?.detail?.stat.reply ?? 0),
+                        commentCount: store.commentsViewModel?.displayCount ?? store.detailViewModel?.detail?.stat.reply ?? store.route?.replyCount ?? 0,
                         showsComments: store.offline == nil,
                         onSendDanmaku: sendDanmakuAction)
             .background(.bar)

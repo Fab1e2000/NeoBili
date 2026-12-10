@@ -67,7 +67,7 @@ struct HomeFeedCellView: View {
                 nowPlaying.open(
                     VideoDetailRoute(bvid: video.bvid, cid: video.cid > 0 ? video.cid : nil, cover: video.pic,
                                      title: video.title, artist: video.owner.name, aid: video.aid, playbackEntry: video.playbackEntry,
-                                     dimension: video.dimension),
+                                     dimension: video.dimension, replyCount: video.stat.reply),
                     from: video.bvid
                 )
             }

@@ -79,6 +79,7 @@ private struct VideoZoomNavigationContainer<Root: View>: UIViewControllerReprese
     private func makeRootView(environment: EnvironmentValues) -> AnyView {
         AnyView(
             root
+                .toolbarVisibility(.hidden, for: .navigationBar)
                 .environment(\.videoZoomSources, zoomSources)
                 .environment(\.videoTransitionNamespace, namespace)
                 .modifier(VideoPageEnvironmentBridge(source: environment, nowPlaying: nowPlaying))
@@ -87,10 +88,48 @@ private struct VideoZoomNavigationContainer<Root: View>: UIViewControllerReprese
 }
 
 final class VideoZoomNavigationController: UINavigationController {
+    override init(rootViewController: UIViewController) {
+        super.init(rootViewController: rootViewController)
+        forceHideNavigationBar()
+    }
+
+    @available(*, unavailable)
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isNavigationBarHidden: Bool {
+        get { true }
+        set { forceHideNavigationBar() }
+    }
+
+    override func setNavigationBarHidden(_ hidden: Bool, animated: Bool) {
+        forceHideNavigationBar()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        setNavigationBarHidden(true, animated: false)
+        forceHideNavigationBar()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        forceHideNavigationBar()
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        forceHideNavigationBar()
+    }
+
+    private func forceHideNavigationBar() {
+        if !super.isNavigationBarHidden {
+            super.setNavigationBarHidden(true, animated: false)
+        }
+        if !navigationBar.isHidden {
+            navigationBar.isHidden = true
+        }
     }
 
     override var childForStatusBarHidden: UIViewController? { topViewController }
@@ -176,6 +215,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         )
         controller.onDidAppear = { [weak self, weak controller, weak nowPlaying] in
             guard let self, let controller, self.activeVideoController === controller else { return }
+            self.zoomSources.restoreAllSourceGeometries(reattachIfNeeded: true)
             nowPlaying?.videoPageDidAppear()
         }
         controller.onInteractivePopBegan = { [weak self, weak controller, weak nowPlaying] in
@@ -263,11 +303,25 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         if !navigationController.isNavigationBarHidden {
             navigationController.setNavigationBarHidden(true, animated: false)
         }
+        guard viewController === rootController else { return }
+        // 退场目标切换到迷你播放条时，原本用于进场的首页卡片已不再参与退场转场，
+        // 在露出列表前立即恢复其可见性与几何状态，避免卡片在退场结束瞬间闪白消失。
+        let activeTarget = nowPlaying.flatMap { zoomSources.registeredView(for: $0.activeTransitionSourceID) }
+        zoomSources.restoreAllSourceGeometries(excluding: activeTarget, reattachIfNeeded: false)
+        navigationController.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] context in
+            guard let self, !context.isCancelled else { return }
+            self.zoomSources.restoreAllSourceGeometries(reattachIfNeeded: true)
+        }
     }
 
     func navigationController(_ navigationController: UINavigationController,
                               didShow viewController: UIViewController,
                               animated: Bool) {
+        if viewController === rootController,
+           navigationController.topViewController === viewController,
+           navigationController.transitionCoordinator == nil {
+            zoomSources.restoreAllSourceGeometries(reattachIfNeeded: true)
+        }
         // 与 NeoMusic 一致：被中途打断的缩放转场可能在新交互启动后才回调 didShow，
         // 放到下一轮主线程事件核对当前真实栈顶后再结算。
         DispatchQueue.main.async { [weak self, weak navigationController, weak viewController] in
@@ -280,6 +334,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
             if viewController === self.rootController {
                 let hadVideo = self.activeVideoController != nil
                 self.activeVideoController = nil
+                self.zoomSources.restoreAllSourceGeometries(reattachIfNeeded: true)
                 if hadVideo {
                     self.nowPlaying?.finishDismissal()
                 }

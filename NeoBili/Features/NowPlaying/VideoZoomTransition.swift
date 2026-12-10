@@ -1,6 +1,53 @@
 import SwiftUI
 import UIKit
 
+/// 专供 UIKit 原生 `.zoom` 转场使用的独立容器层：与 `UICollectionViewCell.contentView` 隔离，
+/// 并在放回原父视图或重新进入窗口时自动重置可能残留的位移/缩放/透明度，避免列表滚动后出现白洞、
+/// 卡片错位或冷启动首次退出后卡片短暂消失。
+final class VideoZoomSourceContainerView: UIView {
+    weak var homeSuperview: UIView?
+
+    func restoreGeometryIfAtHome() {
+        restoreToHome(reattachIfNeeded: false)
+    }
+
+    func restoreToHome(reattachIfNeeded: Bool) {
+        guard let homeSuperview else { return }
+        if superview !== homeSuperview {
+            guard reattachIfNeeded else { return }
+            homeSuperview.addSubview(self)
+        }
+        if transform != .identity { transform = .identity }
+        if !CATransform3DIsIdentity(layer.transform) { layer.transform = CATransform3DIdentity }
+        if frame != homeSuperview.bounds { frame = homeSuperview.bounds }
+        if alpha < 1 { alpha = 1 }
+        if layer.opacity < 1 { layer.opacity = 1 }
+        if isHidden { isHidden = false }
+        if layer.isHidden { layer.isHidden = false }
+        for child in subviews {
+            if child.transform != .identity { child.transform = .identity }
+            if !CATransform3DIsIdentity(child.layer.transform) { child.layer.transform = CATransform3DIdentity }
+            if child.frame != bounds { child.frame = bounds }
+            if child.alpha < 1 { child.alpha = 1 }
+            if child.layer.opacity < 1 { child.layer.opacity = 1 }
+            if child.isHidden { child.isHidden = false }
+            if child.layer.isHidden { child.layer.isHidden = false }
+        }
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        restoreGeometryIfAtHome()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            restoreGeometryIfAtHome()
+        }
+    }
+}
+
 /// 登记当前宿主下所有可作为原生 UIKit zoom 转场起止点的视图（弱引用，不干扰布局与命中测试）。
 @MainActor
 final class VideoZoomSourceRegistry {
@@ -8,10 +55,25 @@ final class VideoZoomSourceRegistry {
         weak var view: UIView?
     }
 
+    private struct WeakContainerBox {
+        weak var container: VideoZoomSourceContainerView?
+    }
+
     private var entries: [String: WeakBox] = [:]
+    private var containers: [ObjectIdentifier: WeakContainerBox] = [:]
 
     func register(_ view: UIView, for id: String) {
         guard !id.isEmpty else { return }
+        if let container = view as? VideoZoomSourceContainerView {
+            containers[ObjectIdentifier(container)] = WeakContainerBox(container: container)
+            entries[id] = WeakBox(view: container)
+            return
+        }
+        // 已登记外层隔离容器时，绝不允许其内部的 SwiftUI 锚点/宿主视图将其降级覆写。
+        if let existing = entries[id]?.view as? VideoZoomSourceContainerView,
+           view.isDescendant(of: existing) {
+            return
+        }
         entries[id] = WeakBox(view: view)
     }
 
@@ -20,13 +82,46 @@ final class VideoZoomSourceRegistry {
         entries.removeValue(forKey: id)
     }
 
+    func registeredView(for id: String) -> UIView? {
+        guard !id.isEmpty else { return nil }
+        return entries[id]?.view
+    }
+
     func sourceView(for id: String) -> UIView? {
         guard !id.isEmpty, let view = entries[id]?.view else { return nil }
+        (view as? VideoZoomSourceContainerView)?.restoreGeometryIfAtHome()
         guard view.window != nil, !view.isHidden, view.alpha >= 0.01,
               view.bounds.width > 0.5, view.bounds.height > 0.5 else {
             return nil
         }
         return view
+    }
+
+    func restoreAllSourceGeometries(excluding excludedView: UIView? = nil, reattachIfNeeded: Bool = false) {
+        var staleContainerIDs: [ObjectIdentifier] = []
+        for (key, box) in containers {
+            guard let container = box.container else {
+                staleContainerIDs.append(key)
+                continue
+            }
+            if container === excludedView { continue }
+            container.restoreToHome(reattachIfNeeded: reattachIfNeeded)
+        }
+        for key in staleContainerIDs {
+            containers.removeValue(forKey: key)
+        }
+
+        for box in entries.values {
+            guard let view = box.view, view !== excludedView else { continue }
+            if let container = view as? VideoZoomSourceContainerView {
+                container.restoreToHome(reattachIfNeeded: reattachIfNeeded)
+            } else if reattachIfNeeded, view.window != nil {
+                if view.isHidden { view.isHidden = false }
+                if view.layer.isHidden { view.layer.isHidden = false }
+                if view.alpha < 0.01 { view.alpha = 1 }
+                if view.layer.opacity < 0.01 { view.layer.opacity = 1 }
+            }
+        }
     }
 }
 

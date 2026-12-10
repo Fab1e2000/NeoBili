@@ -155,7 +155,8 @@ struct WatchLaterView: View {
                     cover: summary.pic,
                     title: summary.title,
                     artist: summary.owner.name, aid: summary.aid, playbackEntry: .watchLater,
-                    dimension: summary.dimension
+                    dimension: summary.dimension,
+                    replyCount: summary.stat.reply
                 ),
                 from: "wl-\(summary.bvid)"
             )

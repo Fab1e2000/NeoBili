@@ -21,20 +21,29 @@ private struct MediaTransitionSourceModifier: ViewModifier {
     let namespace: Namespace.ID
     @Environment(NowPlayingStore.self) private var store: NowPlayingStore?
     @Environment(\.videoZoomSources) private var zoomSources
+    @Environment(\.videoTransitionNamespace) private var videoTransitionNamespace
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        let source = store?.matchedTransitionSource(for: id) ?? .content(id)
-        // This helper also serves dynamic-detail transitions, whose callers use
-        // String IDs. Preserve those identifiers instead of boxing them in Source.
-        return content
-            .background {
-                if let zoomSources {
-                    VideoZoomSourceAnchor(id: id, registry: zoomSources)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
+        let usesUIKitZoom = zoomSources != nil && namespace == videoTransitionNamespace
+        let anchored = content.background {
+            if let zoomSources {
+                VideoZoomSourceAnchor(id: id, registry: zoomSources)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
-            .matchedTransitionSource(id: source.nativeID, in: namespace)
+        }
+        if usesUIKitZoom {
+            // 视频页/直播间已完全改由外层 UIKit UINavigationController 原生 `.zoom` 驱动，
+            // 不再额外包裹 SwiftUI `.matchedTransitionSource`，避免在来源视图内多出未使用的
+            // PortalGroupMarkerView / MatchedTransitionSourceMarkingView 与系统 zoom 叠加冲突。
+            anchored
+        } else {
+            // This helper also serves dynamic-detail transitions, whose callers use
+            // String IDs. Preserve those identifiers instead of boxing them in Source.
+            let source = store?.matchedTransitionSource(for: id) ?? .content(id)
+            anchored.matchedTransitionSource(id: source.nativeID, in: namespace)
+        }
     }
 }
 
@@ -53,7 +62,7 @@ private struct VideoZoomSourceAnchor: UIViewRepresentable {
         }
 
         func register(from anchor: AnchorView) {
-            let target = anchor.resolvedSourceView()
+            guard let target = anchor.resolvedSourceView() else { return }
             if let old = registeredView, old !== target {
                 registry.unregister(old, for: id)
             }
@@ -122,15 +131,30 @@ private struct VideoZoomSourceAnchor: UIViewRepresentable {
             }
         }
 
-        /// 沿父视图链向上找到同尺寸的真实渲染宿主视图（例如卡片容器或底部玻璃条容器），
-        /// 让 UIKit zoom 转场直接对真实画面像素做原地变形衔接，而不是缩放空透明框。
-        func resolvedSourceView() -> UIView {
-            guard bounds.width > 0.5, bounds.height > 0.5 else { return self }
+        /// 沿父视图链向上优先查找独立缩放隔离容器（`VideoZoomSourceContainerView`），
+        /// 否则选取同尺寸的真实渲染宿主视图（例如底部迷你播放条或独立列表项容器），
+        /// 绝不越级选中 `UICollectionViewCell.contentView` / `UITableViewCell.contentView`。
+        func resolvedSourceView() -> UIView? {
+            if let container = enclosingZoomContainer() {
+                return container
+            }
+            guard bounds.width > 0.5, bounds.height > 0.5 else { return nil }
             var best: UIView = self
             var candidate = superview
             var depth = 0
-            while let view = candidate, depth < 6 {
-                if view is UIScrollView || view is UICollectionViewCell || view is UITableViewCell || view is UIWindow { break }
+            while let view = candidate, depth < 12 {
+                if let container = view as? VideoZoomSourceContainerView {
+                    return container
+                }
+                if view is UIScrollView || view is UICollectionViewCell || view is UITableViewCell || view is UIWindow {
+                    break
+                }
+                if let cell = view.superview as? UICollectionViewCell, view === cell.contentView {
+                    break
+                }
+                if let cell = view.superview as? UITableViewCell, view === cell.contentView {
+                    break
+                }
                 let widthDelta = abs(view.bounds.width - bounds.width)
                 let heightDelta = abs(view.bounds.height - bounds.height)
                 if widthDelta <= 4, heightDelta <= 4 {
@@ -142,6 +166,22 @@ private struct VideoZoomSourceAnchor: UIViewRepresentable {
                 depth += 1
             }
             return best
+        }
+
+        private func enclosingZoomContainer() -> VideoZoomSourceContainerView? {
+            var candidate = superview
+            var depth = 0
+            while let view = candidate, depth < 16 {
+                if let container = view as? VideoZoomSourceContainerView {
+                    return container
+                }
+                if view is UIScrollView || view is UICollectionViewCell || view is UITableViewCell || view is UIWindow {
+                    return nil
+                }
+                candidate = view.superview
+                depth += 1
+            }
+            return nil
         }
     }
 }

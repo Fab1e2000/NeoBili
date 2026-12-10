@@ -289,7 +289,8 @@ final class NowPlayingStore {
                 cover: video.pic,
                 title: video.title,
                 artist: video.owner.name, aid: video.aid, playbackEntry: video.playbackEntry.source == .other ? .related : video.playbackEntry,
-                dimension: video.dimension
+                dimension: video.dimension,
+                replyCount: video.stat.reply
             ),
             forceAutoPlay: forceAutoPlay
         )

@@ -527,7 +527,8 @@ struct FavoriteFolderView: View {
                     cover: summary.pic,
                     title: summary.title,
                     artist: summary.owner.name, aid: summary.aid, playbackEntry: .favorites,
-                    dimension: summary.dimension
+                    dimension: summary.dimension,
+                    replyCount: summary.stat.reply
                 ),
                 from: "fav-\(summary.bvid)"
             )

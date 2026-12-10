@@ -16,6 +16,8 @@ struct VideoDetailRoute: Hashable {
     var artist: String?
     /// 入口视频的编码尺寸（含旋转），仅用于对应分 P。
     var dimension: VideoDimension?
+    /// 列表卡片或相关推荐已带出的评论总数，进场首帧即可显示，详情/评论返回后再刷新。
+    var replyCount: Int?
 
     init(
         bvid: String,
@@ -23,7 +25,8 @@ struct VideoDetailRoute: Hashable {
         cover: String? = nil,
         title: String? = nil,
         artist: String? = nil,
-        aid: Int? = nil, playbackEntry: PlaybackEntry = .other, dimension: VideoDimension? = nil
+        aid: Int? = nil, playbackEntry: PlaybackEntry = .other, dimension: VideoDimension? = nil,
+        replyCount: Int? = nil
     ) {
         self.bvid = bvid
         self.aid = aid
@@ -33,6 +36,7 @@ struct VideoDetailRoute: Hashable {
         self.title = title
         self.artist = artist
         self.dimension = dimension
+        self.replyCount = replyCount.flatMap { $0 > 0 ? $0 : nil }
     }
 
     /// A list seed without a CID refers to the default part. Other parts have

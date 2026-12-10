@@ -1,3 +1,5 @@
+import NeoBiliDomain
+import SwiftUI
 import UIKit
 import XCTest
 @testable import NeoBili
@@ -201,6 +203,43 @@ final class PlayerReturnGestureTests: XCTestCase {
         XCTAssertNil(registry.sourceView(for: "BV1TEST"))
     }
 
+    func testZoomSourceContainerRestoresDisplacedGeometryAfterTransition() {
+        let home = UIView(frame: CGRect(x: 0, y: 0, width: 180, height: 210))
+        let other = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let container = VideoZoomSourceContainerView(frame: home.bounds)
+        container.homeSuperview = home
+        home.addSubview(container)
+
+        let childHost = UIView(frame: container.bounds)
+        container.addSubview(childHost)
+
+        let registry = VideoZoomSourceRegistry()
+        registry.register(container, for: "BV1DISPLACED")
+        // 子视图随后尝试以同一 ID 登记时，绝不能把外层隔离容器降级覆写为内部宿主视图。
+        registry.register(childHost, for: "BV1DISPLACED")
+        XCTAssertTrue(registry.registeredView(for: "BV1DISPLACED") === container)
+
+        // 模拟 UIKit 缩放转场把容器移到转场层且遗留位移、缩放与隐藏状态。
+        other.addSubview(container)
+        container.transform = CGAffineTransform(scaleX: 1.5, y: 1.5)
+        container.frame = CGRect(x: 12, y: 240, width: 180, height: 210)
+        container.alpha = 0
+        container.isHidden = true
+        childHost.alpha = 0
+        childHost.isHidden = true
+
+        registry.restoreAllSourceGeometries(reattachIfNeeded: true)
+
+        XCTAssertTrue(container.superview === home)
+        XCTAssertEqual(container.transform, .identity)
+        XCTAssertEqual(container.frame, home.bounds)
+        XCTAssertEqual(container.alpha, 1, accuracy: 0.001)
+        XCTAssertFalse(container.isHidden)
+        XCTAssertEqual(childHost.alpha, 1, accuracy: 0.001)
+        XCTAssertFalse(childHost.isHidden)
+        XCTAssertEqual(childHost.frame, container.bounds)
+    }
+
     func testPlayerGestureInputReservesLeadingEdgeForReturnWhileKeepingTap() {
         let input = PlayerGestureInputView()
         input.frame = CGRect(x: 0, y: 0, width: 390, height: 220)
@@ -220,5 +259,143 @@ final class PlayerReturnGestureTests: XCTestCase {
         input.leadingReturnEdgeWidth = 0
         XCTAssertTrue(input.shouldReceiveTouch(for: input.pan, at: edgePoint))
         XCTAssertTrue(input.shouldReceiveTouch(for: input.hold, at: edgePoint))
+    }
+
+    private struct ColdLaunchHomeHarness: View {
+        let viewModel: HomeViewModel
+        @Environment(NowPlayingStore.self) private var nowPlaying
+        @State private var selectedTab = 0
+        @Namespace private var ns
+
+        var body: some View {
+            TabView(selection: $selectedTab) {
+                Tab("推荐", systemImage: "house", value: 0) {
+                    HomeView(isSelected: true, viewModel: viewModel)
+                }
+            }
+            .tabMiniPlayerHost(isActive: { true }, transitionNamespace: ns)
+            .videoPagePresenter(isActive: { true }, namespace: ns)
+            .environment(\.videoTransitionNamespace, ns)
+        }
+    }
+
+    func testColdLaunchFirstExitKeepsZoomSourceContainersAndVisibleCards() async throws {
+        let suiteName = "cold-launch-first-exit-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(true, forKey: PlaybackWindowSettings.storageKey)
+
+        let videos: [VideoSummary] = (1...6).map { index in
+            VideoSummary(
+                bvid: "BV1COLD000\(index)",
+                aid: index,
+                cid: index * 10,
+                title: "冷启动测试视频卡片标题 \(index)",
+                pic: "",
+                desc: "",
+                duration: 120,
+                pubdate: 0,
+                owner: VideoOwner(mid: index, name: "UP 主 \(index)", face: ""),
+                stat: VideoStat(view: 1000 * index, danmaku: 10, like: 0, favorite: 0, coin: 0, share: 0, reply: 5),
+                isLargeRecommendationCard: index == 1
+            )
+        }
+
+        let homeVM = HomeViewModel(
+            defaults: defaults,
+            source: .web,
+            fetchRecommendations: { _ in
+                RecommendationBatch(videos: videos, nextRequest: nil)
+            }
+        )
+        let store = NowPlayingStore(defaults: defaults, dependencies: .isolated(defaults: defaults))
+        defer { store.close() }
+
+        let root = ColdLaunchHomeHarness(viewModel: homeVM)
+            .defaultAppStorage(defaults)
+            .environment(store)
+            .environment(AccountStore())
+            .environment(ActionFeedback())
+            .environment(AppUpdateStore(service: ApplicationServices.live.appUpdate))
+            .environment(ThemeIconController(endpoint: .uiKit))
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let host = UIHostingController(rootView: root)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        try? await Task.sleep(for: .milliseconds(800))
+        host.view.layoutIfNeeded()
+
+        func findCollectionView(in view: UIView) -> UICollectionView? {
+            if let cv = view as? UICollectionView { return cv }
+            for sub in view.subviews {
+                if let found = findCollectionView(in: sub) { return found }
+            }
+            return nil
+        }
+
+        func findZoomNav(in vc: UIViewController) -> VideoZoomNavigationController? {
+            if let nav = vc as? VideoZoomNavigationController { return nav }
+            for child in vc.children {
+                if let found = findZoomNav(in: child) { return found }
+            }
+            return nil
+        }
+
+        let nav = try XCTUnwrap(findZoomNav(in: host))
+        let coordinator = try XCTUnwrap(nav.delegate as? VideoZoomNavigationCoordinator)
+        let cv = try XCTUnwrap(findCollectionView(in: window))
+
+        let first = videos[0]
+        store.open(
+            VideoDetailRoute(bvid: first.bvid, cid: first.cid, cover: first.pic, title: first.title, artist: first.owner.name, aid: first.aid),
+            from: first.bvid
+        )
+        for _ in 0..<40 {
+            if nav.viewControllers.count == 2,
+               store.activeTransitionSourceID == NowPlayingStore.miniPlayerTransitionSourceID {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(nav.viewControllers.count, 2)
+        XCTAssertEqual(store.activeTransitionSourceID, NowPlayingStore.miniPlayerTransitionSourceID)
+
+        store.dismissVideoPage()
+        for _ in 0..<40 {
+            if nav.viewControllers.count == 1, !store.isVideoPageDismissalInProgress {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        host.view.layoutIfNeeded()
+
+        XCTAssertEqual(nav.viewControllers.count, 1)
+        XCTAssertGreaterThan(cv.visibleCells.count, 0)
+        for cell in cv.visibleCells {
+            XCTAssertFalse(cell.isHidden)
+            XCTAssertGreaterThan(cell.alpha, 0.99)
+            XCTAssertGreaterThan(cell.contentView.alpha, 0.99)
+            let container = try XCTUnwrap(cell.contentView.subviews.first as? VideoZoomSourceContainerView)
+            XCTAssertFalse(container.isHidden)
+            XCTAssertGreaterThan(container.alpha, 0.99)
+            XCTAssertEqual(container.frame, cell.contentView.bounds)
+        }
+
+        // 退出后卡片重新入窗时，AnchorView 绝不能把登记源降级为 _UIHostingView。
+        let mirror = Mirror(reflecting: coordinator)
+        if let registry = mirror.children.first(where: { $0.label == "zoomSources" })?.value as? VideoZoomSourceRegistry {
+            for index in 1...4 {
+                let registered = registry.registeredView(for: "BV1COLD000\(index)")
+                XCTAssertTrue(registered is VideoZoomSourceContainerView,
+                              "BV1COLD000\(index) 应保持为 VideoZoomSourceContainerView，实际为 \(String(describing: registered))")
+            }
+        }
     }
 }
