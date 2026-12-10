@@ -40,6 +40,9 @@ struct SearchPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 固定列表容器帧高，不随键盘收放做 336pt 尺寸缩放：避免退出搜索时
+        // ListRepresentable 与 UICollectionView 的 additive position/bounds 动画失步产生半个键盘高度（~168pt）的下沉跳回。
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .background {
             let color: UIColor = phase == .results ? .systemGroupedBackground : .systemBackground
             Color(uiColor: color).ignoresSafeArea()
