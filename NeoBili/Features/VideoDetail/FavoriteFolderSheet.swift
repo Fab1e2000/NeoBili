@@ -76,6 +76,7 @@ struct FavoriteFolderSheet: View {
         List(folders) { folder in
             let isSelected = selection.contains(folder.id)
             Button {
+                AppHaptics.selection()
                 if isSelected {
                     selection.remove(folder.id)
                 } else {

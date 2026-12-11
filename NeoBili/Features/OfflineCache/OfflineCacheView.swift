@@ -230,6 +230,7 @@ struct OfflineCacheView: View {
     }
 
     private func toggleSelection(_ entries: [OfflineCacheEntry]) {
+        AppHaptics.selection()
         let ids = Set(entries.map(\.id))
         if ids.isSubset(of: selected) { selected.subtract(ids) } else { selected.formUnion(ids) }
     }

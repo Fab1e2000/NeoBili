@@ -64,7 +64,10 @@ struct VideoActionBar: View {
                 isActive: isLiked,
                 label: isLiked ? String(localized: "取消点赞") : String(localized: "点赞"),
                 hint: String(localized: "持续按住一键三连"),
-                action: onLike,
+                action: {
+                    AppHaptics.tap()
+                    onLike()
+                },
                 longPressAction: onTriple
             )
 
@@ -82,7 +85,10 @@ struct VideoActionBar: View {
                 caption: coinCount.biliCountText,
                 isActive: isCoined,
                 label: isCoined ? String(localized: "已投币") : String(localized: "投币"),
-                action: onCoin
+                action: {
+                    if !isCoined { AppHaptics.tap() }
+                    onCoin()
+                }
             )
 
             item(
@@ -91,7 +97,10 @@ struct VideoActionBar: View {
                 isActive: isFavorited,
                 label: isFavorited ? String(localized: "取消收藏") : String(localized: "favorite.action", defaultValue: "收藏"),
                 hint: String(localized: "持续按住选择收藏夹"),
-                action: onFavorite,
+                action: {
+                    AppHaptics.tap()
+                    onFavorite()
+                },
                 longPressAction: onPickFavoriteFolder
             )
 

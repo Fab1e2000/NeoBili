@@ -77,6 +77,7 @@ struct OfflineDownloadSheet: View {
                         } else {
                             ForEach(model.videos) { video in
                                 Button {
+                                    AppHaptics.selection()
                                     if !model.selected.insert(video.id).inserted { model.selected.remove(video.id) }
                                 } label: {
                                     VideoListCard(
@@ -127,7 +128,10 @@ struct OfflineDownloadSheet: View {
             Text("缓存画质").font(.app(.subheadline, weight: .semibold))
             LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 130 : 85), spacing: 8)], spacing: 8) {
                 ForEach(model.qualities, id: \.self) { quality in
-                    Button { model.quality = quality } label: {
+                    Button {
+                        if model.quality != quality { AppHaptics.selection() }
+                        model.quality = quality
+                    } label: {
                         Text(PlaybackQuality.videoTitle(quality)).font(.app(.subheadline))
                             .foregroundStyle(model.quality == quality ? accent : .secondary)
                             .frame(maxWidth: .infinity, minHeight: 42).padding(.horizontal, 4)

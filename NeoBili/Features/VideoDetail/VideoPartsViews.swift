@@ -80,7 +80,10 @@ struct VideoPickerSheet<Item: Identifiable, Empty: View>: View where Item.ID: Se
                 LazyVStack(spacing: 0) {
                     if items.isEmpty { empty() }
                     ForEach(items) { item in
-                        Button { onSelect(item) } label: { card(item) }
+                        Button {
+                            if item.id != selectedID { AppHaptics.selection() }
+                            onSelect(item)
+                        } label: { card(item) }
                             .buttonStyle(.plain)
                             .videoPickerSelection(item.id == selectedID)
                             .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)

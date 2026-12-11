@@ -136,6 +136,7 @@ struct HistoryView: View {
         ) {
             if model.isSelecting {
                 guard !model.isRemovingBatch else { return }
+                AppHaptics.selection()
                 if model.selectedIDs.contains(item.id) { model.selectedIDs.remove(item.id) }
                 else { model.selectedIDs.insert(item.id) }
                 return

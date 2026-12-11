@@ -517,6 +517,7 @@ struct FavoriteFolderView: View {
         ) {
             if model.isSelecting {
                 guard !model.isRemovingBatch else { return }
+                AppHaptics.selection()
                 if model.selectedIDs.contains(media.id) { model.selectedIDs.remove(media.id) }
                 else { model.selectedIDs.insert(media.id) }
                 return

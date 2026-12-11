@@ -44,6 +44,7 @@ private struct SpacePage: View {
     /// 消除此字典写入造成的状态失效；头部折叠等其它状态仍可能更新视图。
     @State private var pageOffsets = PageOffsetBox()
     @State private var headerMotion = SpaceHeaderMotion()
+    @State private var isHeaderCollapsed = false
     @State private var pickerHeight: CGFloat = 0
     @State private var videoPosition = ScrollPosition(edge: .top)
     @State private var collectionPosition = ScrollPosition(edge: .top)
@@ -92,6 +93,7 @@ private struct SpacePage: View {
             .scrollPosition(id: Binding<Tab?>(get: { tab }, set: { if let value = $0 { tab = value } }))
             .scrollTargetBehavior(.paging)
             .scrollIndicators(.hidden, axes: .horizontal)
+            .scrollEdgeEffectHidden(true, for: .top)
             .overlay(alignment: .top) {
                 VStack(spacing: 0) {
                     SpaceCollapsingHeader(motion: headerMotion, height: headerHeight) {
@@ -99,6 +101,10 @@ private struct SpacePage: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                                 headerHeight = height
+                                let collapsed = height > 0 && headerMotion.collapse >= height - 4
+                                if collapsed != isHeaderCollapsed {
+                                    isHeaderCollapsed = collapsed
+                                }
                             }
                     }
 
@@ -107,16 +113,17 @@ private struct SpacePage: View {
                             pickerHeight = height
                         }
                 }
+                // 顶栏区域与名片/分段控件共用同一纯色背景（浅色纯白、深色卡片灰），
+                // 向上延伸至状态栏，避免导航栏露灰或出现双层模糊与硬分割线。
+                .background(Color(uiColor: .secondarySystemGroupedBackground).ignoresSafeArea(edges: .top))
             }
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(viewModel.card?.name ?? up.uname)
+        .navigationTitle(isHeaderCollapsed ? (viewModel.card?.name ?? up.uname) : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
-        // 顶栏改成实底。半透明时内容从导航栏背后滑过去，会和吸顶的分段控件
-        // 叠成两层深浅不一的模糊，看起来像没对齐。
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarBackground(Color(uiColor: .secondarySystemGroupedBackground), for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isHeaderCollapsed)
         // 进了 UP 主页就把底部标签栏收起来，整屏都留给他的内容。
         .toolbarVisibility(.hidden, for: .tabBar)
         .environment(\.videoFiltering, viewModel.filtering)
@@ -193,6 +200,7 @@ private struct SpacePage: View {
         .modifier(SpaceScrollIndicators(motion: headerMotion, headerHeight: headerHeight, pickerHeight: pickerHeight))
         .scrollPosition(position(for: pageTab))
         .scrollBounceBehavior(.always, axes: .vertical)
+        .scrollEdgeEffectHidden(true, for: .top)
         .onScrollPhaseChange { _, phase in
             if phase == .interacting || phase == .decelerating {
                 pageOffsets.scrollingPages.insert(pageTab)
@@ -214,6 +222,10 @@ private struct SpacePage: View {
             let collapse = min(max(offset, 0), headerHeight)
             guard collapse != headerMotion.collapse else { return }
             headerMotion.collapse = collapse
+            let collapsed = headerHeight > 0 && collapse >= headerHeight - 4
+            if collapsed != isHeaderCollapsed {
+                isHeaderCollapsed = collapsed
+            }
         }
         .onAppear {
             synchronizeHeader(in: pageTab)

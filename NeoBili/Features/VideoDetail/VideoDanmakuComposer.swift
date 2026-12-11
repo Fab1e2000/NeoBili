@@ -100,6 +100,7 @@ struct VideoDanmakuComposer: View {
             do {
                 try await send(text, mode)
                 draft = ""
+                AppHaptics.success()
                 dismiss()
             } catch {
                 errorMessage = error.localizedDescription
@@ -234,6 +235,7 @@ struct FullscreenDanmakuInput: View {
             do {
                 try await send(text, mode)
                 draft = ""
+                AppHaptics.success()
                 onClose()
             } catch {
                 errorMessage = error.localizedDescription

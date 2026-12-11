@@ -222,7 +222,10 @@ struct DynamicCard: View {
             .disabled(!entry.hasComments)
             .accessibilityIdentifier("dynamic.comments.\(entry.id)")
 
-            Button(action: onLike) {
+            Button {
+                AppHaptics.tap()
+                onLike()
+            } label: {
                 counter(
                     icon: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
                     text: countText(likeCount, zero: String(localized: "点赞")),

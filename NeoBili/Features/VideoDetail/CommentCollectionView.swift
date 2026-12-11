@@ -536,7 +536,9 @@ struct CommentCollectionView: UIViewRepresentable {
                 },
                 like: { [weak self] comment in
                     guard let self else { return }
-                    self.actions.toggleLike(comment, isLoggedIn: self.worker.account?.isLoggedIn ?? false)
+                    let loggedIn = self.worker.account?.isLoggedIn ?? false
+                    if loggedIn { AppHaptics.tap() }
+                    self.actions.toggleLike(comment, isLoggedIn: loggedIn)
                 },
                 reply: { [weak self] in self?.environment.replyToComment?($0) },
                 expand: { [weak self] in self?.actions.toggleExpansion($0) },

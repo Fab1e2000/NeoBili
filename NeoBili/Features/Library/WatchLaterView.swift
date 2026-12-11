@@ -146,7 +146,11 @@ struct WatchLaterView: View {
             id: item.id, registry: menuRegistry,
             isSelecting: model.isSelecting, isSelected: model.selectedIDs.contains(item.id)
         ) {
-            if model.isSelecting { model.toggle(item); return }
+            if model.isSelecting {
+                AppHaptics.selection()
+                model.toggle(item)
+                return
+            }
             guard let summary else { return }
             nowPlaying.open(
                 VideoDetailRoute(video: summary, playbackEntry: .watchLater),

@@ -162,6 +162,7 @@ private struct CommentComposerHost: ViewModifier {
                 savedDraft.text = ""
                 savedDraft.target = nil
                 focusRequest.send(false)
+                AppHaptics.success()
                 feedback.show(result.successToast ?? String(localized: "发送成功"))
             } catch {
                 guard session == account.sessionID else { return }

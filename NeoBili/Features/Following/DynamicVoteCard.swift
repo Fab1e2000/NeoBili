@@ -56,6 +56,7 @@ private struct DynamicVoteSheet: View {
                             .font(.app(.caption)).foregroundStyle(.secondary)
                         ForEach(info.options) { option in
                             Button {
+                                AppHaptics.selection()
                                 if selection.contains(option.id) { selection.remove(option.id) }
                                 else if info.choiceCount == 1 { selection = [option.id] }
                                 else if selection.count < info.choiceCount { selection.insert(option.id) }
@@ -133,6 +134,7 @@ private struct DynamicVoteSheet: View {
         do {
             try await services.community.submitDynamicVote(id: vote.id, options: selection.sorted(), voterMID: mid, dynamicID: dynamicID)
             submitted = true
+            AppHaptics.success()
             await load()
         } catch { message = error.localizedDescription }
     }
