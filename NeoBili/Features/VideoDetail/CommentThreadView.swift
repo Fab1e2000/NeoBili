@@ -17,14 +17,13 @@ extension View {
     /// `@Environment(\.openCommentThread)` 把它推出来。
     ///
     /// 回复单独呈现；它自己的导航栈用于打开评论者主页。
-    func commentThreadHost(viewModel: CommentsViewModel, showsLoadingSkeleton: Bool = false) -> some View {
-        modifier(CommentThreadHost(viewModel: viewModel, showsLoadingSkeleton: showsLoadingSkeleton))
+    func commentThreadHost(viewModel: CommentsViewModel) -> some View {
+        modifier(CommentThreadHost(viewModel: viewModel))
     }
 }
 
 private struct CommentThreadHost: ViewModifier {
     let viewModel: CommentsViewModel
-    let showsLoadingSkeleton: Bool
     @State private var root: Comment?
     @State private var openAction = EnvironmentAction<Comment> { _ in }
 
@@ -35,7 +34,7 @@ private struct CommentThreadHost: ViewModifier {
                 openAction.setHandler { [root = $root] in root.wrappedValue = $0 }
             }
             .sheet(item: $root) { comment in
-                CommentThreadView(root: comment, viewModel: viewModel, showsLoadingSkeleton: showsLoadingSkeleton)
+                CommentThreadView(root: comment, viewModel: viewModel)
                     .environment(\.commentBottomInset, 0)
             }
     }
@@ -45,17 +44,15 @@ private struct CommentThreadHost: ViewModifier {
 struct CommentThreadView: View {
     let root: Comment
     let viewModel: CommentsViewModel
-    let showsLoadingSkeleton: Bool
 
     @State private var projection = CommentThreadRows()
     @Environment(\.dismiss) private var dismiss
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(root: Comment, viewModel: CommentsViewModel, showsLoadingSkeleton: Bool = false) {
+    init(root: Comment, viewModel: CommentsViewModel) {
         self.root = root
         self.viewModel = viewModel
-        self.showsLoadingSkeleton = showsLoadingSkeleton
     }
 
     var body: some View {
@@ -67,7 +64,7 @@ struct CommentThreadView: View {
                 CommentCollectionView(viewModel: viewModel, rows: rows, rowsRevision: projection.revision, scrollRevision: 0,
                                       threadChange: projection.change,
                                       animatesRemoval: !reduceMotion, thread: root,
-                                      showsReplySkeleton: showsLoadingSkeleton, composerBottomInset: viewport.safeAreaInsets.bottom)
+                                      composerBottomInset: viewport.safeAreaInsets.bottom)
                     .ignoresSafeArea(edges: .bottom)
             }
             .commentMenuHost(viewModel: viewModel, nativeList: true)

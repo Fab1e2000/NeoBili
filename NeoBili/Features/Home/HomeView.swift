@@ -117,8 +117,7 @@ struct HomeView: View {
             .onGeometryChange(for: EdgeInsets.self, of: \.safeAreaInsets) { safeInsets = $0 }
 
             // 加载、出错、全被过滤这些状态单独观察，isLoading 翻转时不重算整个列表。
-            HomeFeedStatusOverlay(viewModel: viewModel, hidesPortraitVideos: hidesPortraitVideos,
-                                  contentOpacity: tabContentOpacity) {
+            HomeFeedStatusOverlay(viewModel: viewModel, hidesPortraitVideos: hidesPortraitVideos) {
                 startRefresh()
             }
         }
@@ -182,13 +181,11 @@ struct HomeView: View {
 private struct HomeFeedStatusOverlay: View {
     let viewModel: HomeViewModel
     let hidesPortraitVideos: Bool
-    let contentOpacity: Double
     let onRefresh: () -> Void
 
     var body: some View {
         if viewModel.isLoading, viewModel.videos.isEmpty {
-            HomeFeedSkeleton(leadingLargeCard: RecommendationSourcePreference.launched != .web)
-                .opacity(contentOpacity)
+            LoadingTaskAnchor()
         } else if let message = viewModel.errorMessage, viewModel.videos.isEmpty {
             ContentUnavailableView {
                 Label("推荐加载失败", systemImage: "wifi.slash")
@@ -209,92 +206,6 @@ private struct HomeFeedStatusOverlay: View {
                 }
             }
         }
-    }
-}
-
-struct HomeFeedSkeleton: View {
-    let leadingLargeCard: Bool
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            let coverSize = HomeCardLayout.coverSize(for: width)
-            let rowStride = HomeCardLayout.cardHeight(for: width, dynamicTypeSize: dynamicTypeSize) + HomeCardLayout.rowSpacing
-            let leadingRowHeight = leadingLargeCard
-                ? HomeCardLayout.largeCardHeight(for: width, dynamicTypeSize: dynamicTypeSize) + HomeCardLayout.rowSpacing : 0
-            let remainingHeight = max(0, geometry.size.height - HomeCardLayout.verticalInset - leadingRowHeight)
-            let rowCount = Int(ceil(remainingHeight / rowStride))
-
-            VStack(spacing: HomeCardLayout.rowSpacing) {
-                if leadingLargeCard {
-                    HomeFeedSkeletonCard(coverSize: HomeCardLayout.largeCoverSize(for: width), isLarge: true)
-                }
-                ForEach(0..<rowCount, id: \.self) { _ in
-                    HStack(spacing: HomeCardLayout.columnSpacing) {
-                        HomeFeedSkeletonCard(coverSize: coverSize)
-                        HomeFeedSkeletonCard(coverSize: coverSize)
-                    }
-                }
-            }
-            .padding(.top, HomeCardLayout.verticalInset)
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-            .clipped()
-        }
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("正在加载推荐")
-    }
-}
-
-private struct HomeFeedSkeletonCard: View {
-    let coverSize: CGSize
-    var isLarge = false
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        let fill = Color(uiColor: .tertiarySystemFill)
-        let detailsWidth = max(0, coverSize.width - 2 * HomeCardLayout.detailsHorizontalPadding)
-        let fontSize = PreparedTitle.fontSize(for: dynamicTypeSize)
-        let titleMetrics = PreparedTitle.metrics(fontSize: fontSize)
-        let lineHeight = isLarge
-            ? min(ceil(AppFont.uiFont(ofSize: fontSize, weight: .semibold).lineHeight), 28)
-            : min(titleMetrics?.boxHeight ?? 40, 48) / 2
-        let avatarSize = HomeCardLayout.avatarSize
-
-        VStack(alignment: .leading, spacing: 0) {
-            Rectangle()
-                .fill(fill)
-                .frame(width: coverSize.width, height: coverSize.height)
-
-            VStack(alignment: .leading, spacing: 7) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Capsule().fill(fill)
-                        .frame(width: detailsWidth * (isLarge ? 0.72 : 0.92), height: 8)
-                        .frame(height: lineHeight)
-                    if !isLarge {
-                        Capsule().fill(fill)
-                            .frame(width: detailsWidth * 0.62, height: 8)
-                            .frame(height: lineHeight)
-                    }
-                }
-
-                HStack(spacing: 4) {
-                    Circle().fill(fill)
-                        .frame(width: avatarSize.width, height: avatarSize.height)
-                    Capsule().fill(fill)
-                        .frame(width: max(0, detailsWidth - avatarSize.width - 4) * 0.42, height: 6)
-                }
-            }
-            .padding(.leading, HomeCardLayout.detailsHorizontalPadding)
-            .padding(.top, 8)
-            .frame(width: coverSize.width,
-                   height: isLarge ? HomeCardLayout.largeDetailsHeight(for: dynamicTypeSize)
-                                   : HomeCardLayout.detailsHeight(for: dynamicTypeSize),
-                   alignment: .topLeading)
-        }
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: HomeCardLayout.cardCornerRadius))
     }
 }
 

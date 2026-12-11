@@ -15,7 +15,6 @@ struct CommentCollectionView: UIViewRepresentable {
     var canCollapse: ((CGFloat) -> Bool)? = nil
     var animatesRemoval = false
     var thread: Comment? = nil
-    var showsReplySkeleton = false
     var composerBottomInset: CGFloat = 0
     @Environment(AccountStore.self) private var account: AccountStore?
 
@@ -72,12 +71,10 @@ struct CommentCollectionView: UIViewRepresentable {
             let error: String?
             let reloadFailed: Bool
             let isEmpty: Bool
-            let showsReplySkeleton: Bool
         }
 
         private enum ChromeHeight: Equatable {
             enum Measurement: Equatable {
-                case skeleton
                 case noReplies
                 case failure(String, isEmpty: Bool, paging: Bool)
             }
@@ -561,18 +558,14 @@ struct CommentCollectionView: UIViewRepresentable {
             if let root = worker.thread {
                 state = ChromeState(count: model.replyCount(for: root), waiting: model.isWaitingForFirstReplies(root),
                     loading: model.isLoadingReplies(root), error: model.replyErrors[root.id], reloadFailed: false,
-                    isEmpty: worker.rows.count <= 1, showsReplySkeleton: worker.showsReplySkeleton)
+                    isEmpty: worker.rows.count <= 1)
             } else {
-                state = ChromeState(count: model.displayCount, waiting: model.isWaitingForFirstComments,
+                state = ChromeState(count: model.displayCount, waiting: false,
                     loading: model.isLoadingMore, error: model.errorMessage, reloadFailed: model.didFailReload,
-                    isEmpty: worker.rows.isEmpty, showsReplySkeleton: false)
+                    isEmpty: worker.rows.isEmpty)
             }
             let appearanceChanged = chromeEnvironment != spec || chromeLocale != environment.locale
             guard state != chrome || appearanceChanged else { return false }
-            if worker.thread == nil, chrome?.waiting == true, !state.waiting,
-               !environment.accessibilityReduceMotion {
-                collectionView?.fadeVideoSkeleton()
-            }
             let oldCount = chrome?.count
             chrome = state
             chromeEnvironment = spec
@@ -582,15 +575,14 @@ struct CommentCollectionView: UIViewRepresentable {
             let footer: ChromeHeight
             if thread {
                 header = .replyTitle
-                if state.showsReplySkeleton && state.waiting { footer = .measured(.skeleton) }
-                else if state.loading { footer = .paging }
+                if state.loading { footer = .paging }
+                else if state.waiting { footer = .empty }
                 else if let error = state.error { footer = .measured(.failure(error, isEmpty: state.isEmpty, paging: false)) }
                 else { footer = state.isEmpty ? .measured(.noReplies) : .empty }
             } else {
                 header = state.error.flatMap { state.reloadFailed && !state.isEmpty
                     ? .measured(.failure($0, isEmpty: false, paging: false)) : nil } ?? .empty
-                if state.waiting { footer = .measured(.skeleton) }
-                else if let error = state.error, !state.reloadFailed, !state.isEmpty {
+                if let error = state.error, !state.reloadFailed, !state.isEmpty {
                     footer = .measured(.failure(error, isEmpty: false, paging: state.loading))
                 } else { footer = state.loading ? .paging : .empty }
             }
@@ -662,10 +654,10 @@ struct CommentCollectionView: UIViewRepresentable {
                             .lineLimit(1)
                             .padding(.top, Self.replyTitleTop).padding(.bottom, Self.replyTitleBottom)
                     }
-                } else if chrome.showsReplySkeleton, chrome.waiting {
-                    VideoCommentSkeleton(rowCount: 2, label: "正在加载回复")
                 } else if chrome.loading {
                     LoadingTaskAnchor().frame(maxWidth: .infinity).padding(CommentLayout.paginationFooterPadding)
+                } else if chrome.waiting {
+                    EmptyView()
                 } else if let error = chrome.error {
                     let viewModel = worker.viewModel
                     InlineLoadFailure(title: chrome.isEmpty ? "回复加载失败" : "无法加载更多回复", message: error) {

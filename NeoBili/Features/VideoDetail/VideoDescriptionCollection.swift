@@ -127,7 +127,10 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             c.initialized = true
             let savedOffset = scrollState.offset
             if isSwitchingVideo, !context.environment.accessibilityReduceMotion {
-                view.fadeVideoSkeleton()
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = VideoPageAnimation.contentDuration
+                view.layer.add(fade, forKey: "videoContentTransition")
             }
             publish()
             view.reloadData()
@@ -140,11 +143,6 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             if section0Diff.reload { reloaded.insert(0) }
             if !reloaded.isEmpty || !section0Diff.inserted.isEmpty || !section0Diff.deleted.isEmpty
                 || !changes.updated.isEmpty || !changes.inserted.isEmpty {
-                let replacedIntroSkeleton = previous.first?.id == "introduction-loading"
-                    && components.first?.id != "introduction-loading"
-                let replacedRelatedSkeleton = previous.contains(where: { $0.id == "status" })
-                    && !components.contains(where: { $0.id == "status" })
-                    && !videos.isEmpty
                 let isPureSection0Insertion = reloaded.isEmpty
                     && section0Diff.deleted.isEmpty
                     && !section0Diff.inserted.isEmpty
@@ -158,10 +156,6 @@ struct VideoDescriptionCollection: UIViewRepresentable {
                         view.insertItems(at: section0Diff.inserted)
                     }
                 } else {
-                    if (replacedIntroSkeleton || replacedRelatedSkeleton),
-                       !context.environment.accessibilityReduceMotion {
-                        view.fadeVideoSkeleton()
-                    }
                     UIView.performWithoutAnimation {
                         view.performBatchUpdates {
                             // UIKit may lay out old items before entering the batch.
@@ -761,16 +755,15 @@ struct VideoDescriptionContent: View {
         let filtered = viewModel?.filteredRelated(hidesPortraitVideos: hidesPortraitVideos, filtering: filtering)
         let videos = filtered?.videos ?? []
         let relatedError = viewModel?.relatedErrorMessage
-        let showsSkeleton = all.isEmpty && viewModel?.isWaitingForFirstRelated == true
         let loading = viewModel?.isLoadingRelated == true || filtered?.hasPendingMetadata == true
         let manualContinuation = viewModel?.needsManualRelatedContinuation == true
         let loadsEmptyPage = showsRelated && videos.isEmpty && !loading && !manualContinuation
             && relatedError == nil && viewModel?.canLoadMoreRelated == true
+        let isAwaitingRelated = viewModel?.isWaitingForFirstRelated == true || loading || loadsEmptyPage
+        let showsStatus = showsRelated && (relatedError != nil || manualContinuation || (videos.isEmpty && !isAwaitingRelated))
         // 相关视频不加分区标题，直接接在操作栏（或合集、分P 入口）下面，间距由上方组件自带。
-        let status = (showsRelated && (videos.isEmpty || relatedError != nil || manualContinuation) ? [VideoDescriptionComponent("status", revision: [showsSkeleton, loading, all.isEmpty, relatedError, manualContinuation]) {
-            if showsSkeleton { RelatedVideosSkeleton() }
-            else if loading { ProgressView().padding(24) }
-            else if let relatedError {
+        let status = (showsStatus ? [VideoDescriptionComponent("status", revision: [all.isEmpty, relatedError, manualContinuation]) {
+            if let relatedError {
                 InlineLoadFailure(title: all.isEmpty ? "相关视频加载失败" : "无法加载更多相关视频",
                                   message: relatedError, retryIdentifier: "related.retry") {
                     manualPageRequest += 1

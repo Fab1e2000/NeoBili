@@ -1,6 +1,11 @@
 import NeoBiliDomain
 import SwiftUI
 
+enum VideoPageAnimation {
+    static let contentDuration: TimeInterval = 0.22
+    static let height = Animation.smooth(duration: 0.35)
+}
+
 /// 全屏的视频页。
 ///
 /// 视频、详情、评论和滚动状态由 NowPlayingStore 管理。
@@ -534,8 +539,7 @@ struct VideoPage: View {
                     .id(ObjectIdentifier(model))
                     .transition(.opacity)
             } else {
-                VideoCommentsLoadingView(consume: consumeVideoScroll, canConsume: canConsumeVideoScroll,
-                                         showsSkeleton: viewModel?.errorMessage == nil)
+                VideoCommentsLoadingView(consume: consumeVideoScroll, canConsume: canConsumeVideoScroll)
                     .transition(.opacity)
             }
         }
@@ -555,7 +559,7 @@ struct VideoPage: View {
                                 components: store.offline.map(offlineInfoComponents)
                                     ?? viewModel?.detail.map(infoComponents)
                                     ?? previewDescriptionComponents
-                                    ?? loadingDescriptionComponents,
+                                    ?? [],
                                 showsRelated: store.offline == nil,
                                 consume: consumeVideoScroll, canConsume: canConsumeVideoScroll)
     }
@@ -664,15 +668,9 @@ struct VideoPage: View {
                 previewActionBar(for: route)
             }
         } else {
-            VideoEntranceSkeleton(topInset: topInset)
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private var loadingDescriptionComponents: [VideoDescriptionComponent] {
-        guard viewModel != nil, viewModel?.errorMessage == nil else { return [] }
-        return [VideoDescriptionComponent("introduction-loading", revision: []) {
-            VideoIntroductionSkeleton()
-        }]
     }
 
     private func offlineInfoComponents(_ descriptor: OfflinePlaybackDescriptor) -> [VideoDescriptionComponent] {
@@ -1089,26 +1087,11 @@ private struct VideoEntrancePreviewSurface<Owner: View, Introduction: View, Acti
             actionBar()
                 .padding(.horizontal, contentInset)
                 .padding(.bottom, 14)
-            RelatedVideosSkeleton()
         }
         .padding(.top, topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .clipped()
         .allowsHitTesting(false)
-    }
-}
-
-private struct VideoEntranceSkeleton: View {
-    var topInset: CGFloat = 0
-
-    var body: some View {
-        VStack(spacing: 0) {
-            VideoIntroductionSkeleton()
-            RelatedVideosSkeleton()
-        }
-        .padding(.top, topInset)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .clipped()
     }
 }
 

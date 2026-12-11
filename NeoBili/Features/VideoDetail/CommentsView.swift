@@ -96,7 +96,7 @@ struct CommentsView: View {
             }
         }
         .task(id: ObjectIdentifier(viewModel)) { await viewModel.loadInitial() }
-        .commentThreadHost(viewModel: viewModel, showsLoadingSkeleton: true)
+        .commentThreadHost(viewModel: viewModel)
         .commentLinkHost()
         .commentActionFeedback(viewModel, using: feedback)
         .commentComposer(viewModel: viewModel, usesNativeScrollEdge: true)
@@ -109,9 +109,7 @@ struct CommentListFooter: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if viewModel.isWaitingForFirstComments {
-                VideoCommentSkeleton(rowCount: 3, label: "正在加载评论")
-            } else if viewModel.isLoadingMore {
+            if viewModel.isLoadingMore {
                 LoadingTaskAnchor()
                     .frame(maxWidth: .infinity)
                     .padding(CommentLayout.paginationFooterPadding)
@@ -140,24 +138,19 @@ struct CommentListLoadFailure: View {
 struct VideoCommentsLoadingView: View {
     let consume: (CGFloat) -> CGFloat
     let canConsume: (CGFloat) -> Bool
-    var showsSkeleton = true
     @Environment(\.videoScrollContext) private var geometry
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) {
-                if showsSkeleton {
-                    VideoCommentSkeleton(rowCount: 3, label: "正在加载评论")
+            Color.clear
+                .frame(maxWidth: .infinity, minHeight: geometry?.minimumContentHeight ?? 0, alignment: .top)
+                .background {
+                    PausedVideoCollapseScroll(consume: consume, canConsume: canConsume)
+                        .allowsHitTesting(false)
                 }
-            }
-            .frame(maxWidth: .infinity, minHeight: geometry?.minimumContentHeight ?? 0, alignment: .top)
-            .background {
-                PausedVideoCollapseScroll(consume: consume, canConsume: canConsume)
-                    .allowsHitTesting(false)
-            }
-            // Keep the reservation inside the content: a scroll margin also
-            // clips the list independently of the moving native viewport.
-            .padding(.top, geometry?.reservation ?? 0)
+                // Keep the reservation inside the content: a scroll margin also
+                // clips the list independently of the moving native viewport.
+                .padding(.top, geometry?.reservation ?? 0)
         }
         .scrollBounceBehavior(.always, axes: .vertical)
     }
@@ -168,7 +161,7 @@ struct CommentsPlaceholder: View {
     let viewModel: CommentsViewModel
 
     var body: some View {
-        if viewModel.isLoading {
+        if viewModel.isWaitingForFirstComments {
             LoadingTaskAnchor()
         } else if let message = viewModel.errorMessage, viewModel.comments.isEmpty {
             ContentUnavailableView {
