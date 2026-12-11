@@ -22,6 +22,8 @@ struct AppUpdateSheet: View {
                     )
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("发现新版本")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -31,6 +33,8 @@ struct AppUpdateSheet: View {
                 }
             }
         }
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .onChange(of: store.downloadState) { _, state in
             if case .readyToShare(let fileURL) = state {
                 sharePackageItem = ShareablePackage(url: fileURL)
@@ -135,7 +139,7 @@ struct AppUpdateSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .accessibilityIdentifier("updateSheet.openInstaller")
             }
 
@@ -228,7 +232,7 @@ struct AppUpdateSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.glassProminent)
             .accessibilityIdentifier("updateSheet.downloadIPA")
         } else {
             Menu {
@@ -239,7 +243,7 @@ struct AppUpdateSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.glass)
             .accessibilityIdentifier("updateSheet.downloadIPA")
         }
     }

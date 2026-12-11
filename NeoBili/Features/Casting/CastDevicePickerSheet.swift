@@ -107,7 +107,7 @@ struct CastDevicePickerSheet: View {
                                 }
                                 .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.glassProminent)
                             .disabled(isAddingManual || manualAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                         .padding(.vertical, 4)
@@ -116,13 +116,12 @@ struct CastDevicePickerSheet: View {
                     Text("若系统未发现设备（例如跨网段或未启用多播），可直接输入电视或 Macast/Kodi 的 UPnP 描述地址。")
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("投屏到设备")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button {
                         castSession.discover()
                     } label: {
@@ -131,9 +130,15 @@ struct CastDevicePickerSheet: View {
                     .disabled(castSession.isDiscovering)
                     .accessibilityLabel("重新搜索设备")
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly)
+                }
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .onAppear {
             castSession.discover()
         }

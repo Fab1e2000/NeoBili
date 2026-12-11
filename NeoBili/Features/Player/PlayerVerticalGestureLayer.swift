@@ -82,7 +82,7 @@ struct PlayerVerticalGestureLayer: View {
             Label("2×", systemImage: "forward.fill")
                 .font(.app(.callout)).monospacedDigit()
                 .padding(12)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12))
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .modifier(placement)
         } else if let seek, zone == .seek {
             VStack(spacing: 6) {
@@ -99,13 +99,13 @@ struct PlayerVerticalGestureLayer: View {
             }
             .font(.app(.subheadline))
             .padding(12)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12))
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .modifier(placement)
         } else if zone == .brightness || zone == .volume {
             Label("\(Int((value * 100).rounded()))%", systemImage: zone == .brightness ? "sun.max.fill" : "speaker.wave.2.fill")
                 .font(.app(.callout)).monospacedDigit()
                 .padding(12)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12))
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .modifier(placement)
         }
     }

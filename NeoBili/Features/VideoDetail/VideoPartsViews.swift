@@ -39,9 +39,8 @@ struct VideoPickerRow: View {
             .padding(.horizontal, 16)
             .frame(minHeight: 48)
             .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardPressStyle(cornerRadius: 12))
         .accessibilityLabel(accessibilityTitle)
     }
 }
@@ -97,12 +96,14 @@ struct VideoPickerSheet<Item: Identifiable, Empty: View>: View where Item.ID: Se
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly)
                 }
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
     }
 }
@@ -141,10 +142,10 @@ private struct VideoPickerSelection: ViewModifier {
         content
             .overlay {
                 if selected {
-                    RoundedRectangle(cornerRadius: VideoListCardLayout.cardCornerRadius)
+                    RoundedRectangle(cornerRadius: VideoListCardLayout.cardCornerRadius, style: .continuous)
                         .fill(themeColor.opacity(0.12))
                         .overlay {
-                            RoundedRectangle(cornerRadius: VideoListCardLayout.cardCornerRadius)
+                            RoundedRectangle(cornerRadius: VideoListCardLayout.cardCornerRadius, style: .continuous)
                                 .strokeBorder(themeColor, lineWidth: 1.5)
                         }
                         .allowsHitTesting(false)

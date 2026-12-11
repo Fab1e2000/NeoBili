@@ -126,7 +126,9 @@ struct HomeView: View {
                 InlineLoadFailure(title: "推荐未能刷新", message: refreshFailure) {
                     startRefresh()
                 }
-                .background(.bar)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
             }
         }
         // 左缘一小条是触控死区：点击不生效，避免滑动返回时误触卡片。

@@ -74,14 +74,16 @@ struct CommentThreadView: View {
             .navigationTitle("回复")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly)
                 }
             }
             .imageViewerHost()
             .commentLinkHost(beforeOpeningVideo: { dismiss() })
         }
         .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemBackground))
         .task { await viewModel.loadRepliesIfNeeded(for: root) }
         .onChange(of: viewModel.deletedIDs.contains(root.id), initial: true) { _, deleted in
             if deleted { dismiss() }

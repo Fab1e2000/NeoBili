@@ -15,6 +15,7 @@ struct VideoDanmakuComposer: View {
     let send: (String, DanmakuMode) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeColor) private var themeColor
     @FocusState private var isFocused: Bool
     @State private var isSending = false
     @State private var errorMessage: String?
@@ -24,29 +25,38 @@ struct VideoDanmakuComposer: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
-                    TextField("发个友善的弹幕见证当下", text: $draft)
-                        .textFieldStyle(.roundedBorder)
-                        .submitLabel(.send)
-                        .focused($isFocused)
-                        .disabled(isSending)
-                        .onSubmit(submit)
-                        .onChange(of: draft) { _, text in
-                            if text.count > Self.maxLength { draft = String(text.prefix(Self.maxLength)) }
-                            errorMessage = nil
+                GlassEffectContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        TextField("发个友善的弹幕见证当下", text: $draft)
+                            .font(.app(.body))
+                            .textFieldStyle(.plain)
+                            .submitLabel(.send)
+                            .focused($isFocused)
+                            .disabled(isSending)
+                            .onSubmit(submit)
+                            .onChange(of: draft) { _, text in
+                                if text.count > Self.maxLength { draft = String(text.prefix(Self.maxLength)) }
+                                errorMessage = nil
+                            }
+                            .padding(.horizontal, 18)
+                            .frame(height: 48)
+                            .glassEffect(.regular, in: Capsule())
+
+                        Button(action: submit) {
+                            if isSending {
+                                ProgressView()
+                                    .tint(.white)
+                                    .frame(width: 24, height: 24)
+                            } else {
+                                Image(systemName: "arrow.up")
+                                    .font(.app(.headline))
+                                    .frame(width: 24, height: 24)
+                            }
                         }
-                    Button(action: submit) {
-                        if isSending {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "arrow.up")
-                                .font(.app(.headline))
-                        }
+                        .buttonStyle(DanmakuSendButtonStyle(keepsAccentFill: isSending, themeColor: themeColor))
+                        .disabled(message.isEmpty || isSending)
+                        .accessibilityLabel("发送弹幕")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.circle)
-                    .disabled(message.isEmpty || isSending)
-                    .accessibilityLabel("发送弹幕")
                 }
 
                 Picker("弹幕位置", selection: $mode) {
@@ -63,7 +73,9 @@ struct VideoDanmakuComposer: View {
                 }
             }
             .padding(.horizontal, 16)
-            .frame(maxHeight: .infinity, alignment: .top)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("发弹幕")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -73,8 +85,9 @@ struct VideoDanmakuComposer: View {
                 }
             }
         }
-        .presentationDetents([.height(210)])
+        .presentationDetents([.height(220)])
         .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .onAppear { isFocused = true }
     }
 
@@ -92,6 +105,23 @@ struct VideoDanmakuComposer: View {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+}
+
+/// 与单行胶囊输入框共用 48pt 外径，风格与评论输入发送按钮一致。
+private struct DanmakuSendButtonStyle: ButtonStyle {
+    var keepsAccentFill = false
+    let themeColor: Color
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let active = isEnabled || keepsAccentFill
+        configuration.label
+            .frame(width: 48, height: 48)
+            .foregroundStyle(active ? Color.white : Color.secondary)
+            .glassEffect(.regular.tint(active ? themeColor : Color.clear).interactive(), in: Circle())
+            .contentShape(Circle())
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
     }
 }
 

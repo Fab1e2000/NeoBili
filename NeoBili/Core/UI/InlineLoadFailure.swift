@@ -18,7 +18,7 @@ struct InlineLoadFailure: View {
                 .foregroundStyle(.secondary)
 
             Button(retryTitle, action: onRetry)
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
                 .controlSize(.large)
                 .disabled(isRetryDisabled)
                 .accessibilityIdentifier(retryIdentifier ?? "", isEnabled: retryIdentifier != nil)

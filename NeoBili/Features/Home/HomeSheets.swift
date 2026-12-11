@@ -32,14 +32,17 @@ struct RecommendedDynamicSheet: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(uiColor: .systemBackground))
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button { dismiss() } label: { Image(systemName: "xmark") }
-                            .accessibilityLabel("关闭动态")
+                        Button("关闭动态", systemImage: "xmark") { dismiss() }
+                            .labelStyle(.iconOnly)
                     }
                 }
             }
         }
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemBackground))
         .task(id: [id, String(retryGeneration)]) {
             detail = nil
             errorMessage = nil
@@ -70,11 +73,13 @@ struct RecommendedSpaceSheet: View {
         NavigationStack {
             SpaceView(up: up)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { dismiss() } label: { Image(systemName: "xmark") }
-                            .accessibilityLabel("关闭")
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("关闭", systemImage: "xmark") { dismiss() }
+                            .labelStyle(.iconOnly)
                     }
                 }
         }
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
     }
 }

@@ -347,6 +347,8 @@ private struct FavoriteFolderEditorSheet: View {
                         .foregroundStyle(.red)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle(mode.navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -368,6 +370,7 @@ private struct FavoriteFolderEditorSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
     }
 
     private var trimmedTitle: String {

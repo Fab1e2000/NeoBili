@@ -104,7 +104,7 @@ struct OfflineDownloadSheet: View {
             .leftEdgeTapDeadZone()
             .navigationTitle("缓存视频").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.foregroundStyle(accent) }
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             }
             .safeAreaBar(edge: .bottom, spacing: 0) { confirmationBar }
             .confirmationDialog("替换已有缓存画质？", isPresented: $confirmsReplacement, titleVisibility: .visible) {
@@ -118,6 +118,7 @@ struct OfflineDownloadSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+        .presentationBackground(OfflineCacheStyle.background)
         .videoCardAnimationSource(.collection)
     }
 
@@ -131,9 +132,9 @@ struct OfflineDownloadSheet: View {
                             .foregroundStyle(model.quality == quality ? accent : .secondary)
                             .frame(maxWidth: .infinity, minHeight: 42).padding(.horizontal, 4)
                             .background(model.quality == quality ? accent.opacity(0.08) : OfflineCacheStyle.card,
-                                        in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(model.quality == quality ? accent : .clear))
-                    }.buttonStyle(.plain).disabled(model.isLoading)
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(model.quality == quality ? accent : .clear))
+                    }.buttonStyle(CardPressStyle(cornerRadius: 10)).disabled(model.isLoading)
                         .accessibilityAddTraits(model.quality == quality ? .isSelected : [])
                 }
             }

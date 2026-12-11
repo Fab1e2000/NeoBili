@@ -104,8 +104,8 @@ struct VideoActionBar: View {
                             .frame(width: VideoActionBarLayout.iconSize, height: VideoActionBarLayout.iconSize)
                             .frame(maxWidth: .infinity)
                             .frame(height: VideoActionBarLayout.buttonHeight)
-                            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
-                    }.buttonStyle(.plain).accessibilityLabel("缓存")
+                            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }.buttonStyle(CardPressStyle(cornerRadius: 12)).accessibilityLabel("缓存")
                     captionText(String(localized: "缓存"), isActive: false)
                 }.frame(maxWidth: .infinity)
             }

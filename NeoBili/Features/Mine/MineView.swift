@@ -116,7 +116,8 @@ struct MineView: View {
                 .font(.app(.title3, weight: .semibold))
 
             Button("短信验证码登录") { loginSheet = .sms }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
                 .padding(.top, 4)
 
             standaloneOfflineEntry
