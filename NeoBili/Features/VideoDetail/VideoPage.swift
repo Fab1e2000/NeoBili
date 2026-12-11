@@ -516,6 +516,7 @@ struct VideoPage: View {
     private var sectionPages: some View {
         let selection = Binding(get: { store.section }, set: { store.section = $0 })
         return VideoSectionPager(selection: selection, showsComments: store.offline == nil,
+            topEdge: collapseMotion.topScrollEdge,
             description: descriptionSection,
             comments: VisibleCommentsPage(selected: store.section == .comments,
                                           entranceComplete: !store.awaitsPageEntrance) {
@@ -881,7 +882,6 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
                                     // 原生列表持有逻辑折叠距离，顶部预留同时计入悬浮顶栏高度与本帧可见画幅。
                                     reservation: layout.containerHeight(for: offset) - layout.minimumHeight
                                         + effectiveBarHeight + collapseMotion.distance,
-                                    topFeatherHeight: effectiveBarHeight > 0 ? effectiveBarHeight + 14 : 0,
                                     selectedSection: store.section,
                                     enabled: canInteractWithVideoCollapse,
                                     store: store,
@@ -894,7 +894,10 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
                         }
                         .animation(contentFade, value: store.awaitsPageEntrance)
 
-                        sectionBar
+                        if showsSectionBar {
+                            NativeVideoSectionBar(content: sectionBar, edge: collapseMotion.topScrollEdge)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(uiColor: .systemBackground))
@@ -1030,36 +1033,29 @@ private struct VideoSectionCanvas<Content: View>: View {
     let height: CGFloat
     let minimumHeight: CGFloat
     let reservation: CGFloat
-    let topFeatherHeight: CGFloat
     let selectedSection: VideoPageSection
     let enabled: Bool
+    let topEdge: VideoTopScrollEdgeCoordinator
     let content: Content
     private let context: VideoScrollContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(height: CGFloat, minimumHeight: CGFloat, reservation: CGFloat,
-         topFeatherHeight: CGFloat, selectedSection: VideoPageSection, enabled: Bool,
+         selectedSection: VideoPageSection, enabled: Bool,
          store: NowPlayingStore, motion: VideoCollapseMotion, @ViewBuilder content: () -> Content) {
         self.height = height
         self.minimumHeight = minimumHeight
         self.reservation = reservation
-        self.topFeatherHeight = topFeatherHeight
         self.selectedSection = selectedSection
         self.enabled = enabled
+        self.topEdge = motion.topScrollEdge
         self.content = content()
         context = motion.scrollContext(store: store, minimumHeight: minimumHeight, reservation: reservation, enabled: enabled)
     }
 
     var body: some View {
-        VideoScrollCanvas(height: height, content: content.environment(\.videoScrollContext, context))
-            .overlay(alignment: .top) {
-                if topFeatherHeight > 0 {
-                    VideoTopScrollEdge(context: context)
-                        .frame(height: topFeatherHeight)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
+        VideoScrollCanvas(height: height, topEdge: topEdge,
+                          content: content.environment(\.videoScrollContext, context))
             .onChange(of: enabled, initial: true) { _, value in context.enabled = value }
             .onChange(of: minimumHeight, initial: true) { _, value in context.minimumContentHeight = value }
             .onChange(of: reservation, initial: true) { _, value in context.reservation = value }
@@ -1072,6 +1068,7 @@ private struct VideoSectionCanvas<Content: View>: View {
 struct VideoSectionPager<Description: View, Comments: View>: View {
     @Binding var selection: VideoPageSection
     let showsComments: Bool
+    let topEdge: VideoTopScrollEdgeCoordinator
     let description: Description
     let comments: Comments
 
@@ -1086,6 +1083,7 @@ struct VideoSectionPager<Description: View, Comments: View>: View {
                 }
             }
             .scrollTargetLayout()
+            .background(VideoSectionPagerProbe(edge: topEdge))
         }
         .defaultScrollAnchor(showsComments && selection == .comments ? .trailing : .leading, for: .initialOffset)
         .scrollPosition(id: Binding(get: { selection }, set: {
