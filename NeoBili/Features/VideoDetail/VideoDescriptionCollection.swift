@@ -112,7 +112,6 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         let footersChanged = environmentChanged || !Self.componentsMatch(c.footers, footers, checkRevision: true)
         let previous = c.components
         let section0Diff = Self.section0Changes(from: previous, to: components)
-        let structureChanged = section0Diff.reload || !section0Diff.inserted.isEmpty || !section0Diff.deleted.isEmpty
         let publish = {
             c.typeSize = context.environment.dynamicTypeSize
             c.theme = context.environment.appThemeColor
@@ -156,6 +155,7 @@ struct VideoDescriptionCollection: UIViewRepresentable {
                         view.insertItems(at: section0Diff.inserted)
                     }
                 } else {
+                    let isFirstRelatedArrival = c.videos.isEmpty && !videos.isEmpty
                     UIView.performWithoutAnimation {
                         view.performBatchUpdates {
                             // UIKit may lay out old items before entering the batch.
@@ -166,6 +166,19 @@ struct VideoDescriptionCollection: UIViewRepresentable {
                             if !section0Diff.inserted.isEmpty { view.insertItems(at: section0Diff.inserted) }
                             if !changes.inserted.isEmpty { view.insertItems(at: changes.inserted) }
                             if !changes.updated.isEmpty { view.reconfigureItems(at: changes.updated) }
+                        }
+                    }
+                    if isFirstRelatedArrival, !context.environment.accessibilityReduceMotion {
+                        view.layoutIfNeeded()
+                        let relatedCells = view.indexPathsForVisibleItems
+                            .filter { $0.section == 1 }
+                            .compactMap { view.cellForItem(at: $0) }
+                        if !relatedCells.isEmpty {
+                            for cell in relatedCells { cell.alpha = 0 }
+                            UIView.animate(withDuration: VideoPageAnimation.contentDuration, delay: 0,
+                                           options: [.curveEaseInOut, .allowUserInteraction]) {
+                                for cell in relatedCells { cell.alpha = 1 }
+                            }
                         }
                     }
                 }
@@ -651,6 +664,11 @@ final class RelatedVideoCollectionCell: UICollectionViewCell {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        alpha = 1
+    }
 
     override var isHighlighted: Bool {
         didSet { highlightView.isHidden = !isHighlighted }

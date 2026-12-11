@@ -16,8 +16,6 @@ struct VideoOwnerRow: View {
     /// 头像是进 UP 主空间页的入口。
     let onOpenSpace: () -> Void
     var isOffline = false
-    /// 详情尚未返回前的预览态：展示已拿到的 UP 主头像与昵称，关注按钮保持柔和占位直至详情就绪。
-    var isPreview = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -54,9 +52,6 @@ struct VideoOwnerRow: View {
 
             if !isOffline, showsFollowButton {
                 followButton
-                    .disabled(isPreview)
-                    .opacity(isPreview ? 0.55 : 1)
-                    .animation(.easeInOut(duration: VideoPageAnimation.contentDuration), value: isPreview)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

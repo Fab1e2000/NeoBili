@@ -82,12 +82,7 @@ struct SpaceCollectionDetailView: View {
                 nowPlaying.open(
                     VideoDetailRoute(bvid: video.bvid, cover: video.pic, title: video.title,
                                      artist: authorName, aid: video.aid, playbackEntry: .spaceVideo,
-                                     dimension: video.dimension,
-                                     preview: .init(
-                                        ownerMid: hostMID > 0 ? hostMID : nil,
-                                        viewCount: video.viewCount > 0 ? video.viewCount : nil,
-                                        pubdate: video.pubdate > 0 ? video.pubdate : nil
-                                     )),
+                                     dimension: video.dimension),
                     from: video.bvid
                 )
             } label: {

@@ -262,7 +262,6 @@ struct VideoPage: View {
                 video: videoArea(expandedHeight: fullHeight),
                 detailError: detailErrorBanner,
                 sectionBar: sectionBarView,
-                entrancePreview: { topInset in AnyView(entrancePreview(topInset: topInset)) },
                 pages: pages
             )
             .onChange(of: nextOwner, initial: true) { _, owner in
@@ -546,131 +545,38 @@ struct VideoPage: View {
         .animation(contentFade, value: modelIdentity)
     }
 
+    private var isDescriptionReady: Bool {
+        if store.offline != nil { return true }
+        return viewModel?.detail != nil && viewModel?.isPresentationReady == true
+    }
+
     @ViewBuilder private var descriptionSection: some View {
-        if store.awaitsPageEntrance {
-            entrancePreview(topInset: 0)
-        } else {
-            loadedDescriptionSection
+        let ready = !store.awaitsPageEntrance && isDescriptionReady
+        ZStack {
+            if ready {
+                loadedDescriptionSection
+                    .transition(.opacity)
+            } else {
+                VideoDescriptionLoadingBlank(
+                    ownerID: store.descriptionScroll.id,
+                    hasError: store.offline == nil && viewModel?.errorMessage != nil,
+                    consume: consumeVideoScroll,
+                    canConsume: canConsumeVideoScroll,
+                    contentFade: contentFade
+                )
+                .transition(.opacity)
+            }
         }
+        .animation(contentFade, value: ready)
     }
 
     private var loadedDescriptionSection: some View {
         VideoDescriptionContent(store: store, viewModel: viewModel,
                                 components: store.offline.map(offlineInfoComponents)
                                     ?? viewModel?.detail.map(infoComponents)
-                                    ?? previewDescriptionComponents
                                     ?? [],
                                 showsRelated: store.offline == nil,
                                 consume: consumeVideoScroll, canConsume: canConsumeVideoScroll)
-    }
-
-    private var previewDescriptionComponents: [VideoDescriptionComponent]? {
-        guard store.offline == nil, viewModel?.errorMessage == nil,
-              let route = store.route, route.hasPreviewContent else { return nil }
-        let ownerMid = route.preview?.ownerMid ?? 0
-        let ownerName = route.artist ?? ""
-        let ownerFace = route.preview?.ownerFace ?? ""
-        return VideoDescriptionComponents(
-            viewModel: viewModel,
-            contentInset: Self.contentInset,
-            descriptionExpanded: Binding(get: { store.isDescriptionExpanded }, set: { store.isDescriptionExpanded = $0 }),
-            currentEpisodeIndex: currentEpisodeIndex,
-            currentPartIndex: currentPartIndex,
-            followPhase: previewFollowPhase(for: ownerMid),
-            showsFollowButton: showsFollowButton(for: ownerMid),
-            isFollowBusy: false,
-            onFollow: {},
-            onUnfollow: {},
-            onRetryFollow: {},
-            onOpenSpace: {
-                guard ownerMid > 0 else { return }
-                spacePath.append(FollowedUp(mid: ownerMid, uname: ownerName, face: ownerFace, hasUpdate: false))
-            },
-            onOpenTag: { _ in },
-            onShowSeason: {},
-            onShowParts: {},
-            actionBar: actionBar
-        ).makePreview(route) {
-            previewActionBar(for: route)
-        }
-    }
-
-    private func previewActionBar(for route: VideoDetailRoute) -> some View {
-        VideoActionBar(
-            likeCount: route.preview?.likeCount ?? 0,
-            coinCount: route.preview?.coinCount ?? 0,
-            favoriteCount: route.preview?.favoriteCount ?? 0,
-            shareCount: route.preview?.shareCount ?? 0,
-            isLiked: false,
-            isDisliked: false,
-            isCoined: false,
-            isFavorited: false,
-            shareURL: URL(string: "https://www.bilibili.com/video/\(route.bvid)"),
-            onLike: {},
-            onTriple: {},
-            onDislike: {},
-            onCoin: {},
-            onFavorite: {},
-            onPickFavoriteFolder: {},
-            onCache: showCacheSelection,
-            isPreview: true
-        )
-    }
-
-    @ViewBuilder
-    private func entrancePreview(topInset: CGFloat) -> some View {
-        if let detail = store.detailViewModel?.detail {
-            VideoEntrancePreviewSurface(topInset: topInset, contentInset: Self.contentInset) {
-                VideoOwnerRow(
-                    owner: detail.owner,
-                    avatarURL: detail.secureAvatarURL,
-                    card: store.detailViewModel?.ownerCard,
-                    followPhase: entranceDetailFollowPhase(for: detail.owner.mid),
-                    showsFollowButton: showsFollowButton(for: detail.owner.mid),
-                    onOpenSpace: {}
-                )
-            } introduction: {
-                VideoIntroductionCard(
-                    title: detail.title,
-                    stat: detail.stat,
-                    pubdate: detail.pubdate,
-                    desc: detail.desc,
-                    isExpanded: .constant(false)
-                )
-            } actionBar: {
-                actionBar(detail)
-            }
-        } else if let route = store.route, route.hasPreviewContent {
-            let owner = VideoOwner(
-                mid: route.preview?.ownerMid ?? 0,
-                name: route.artist ?? "",
-                face: route.preview?.ownerFace ?? ""
-            )
-            let rawMetadata = route.preview?.metadataText ?? ""
-            VideoEntrancePreviewSurface(topInset: topInset, contentInset: Self.contentInset) {
-                VideoOwnerRow(
-                    owner: owner,
-                    avatarURL: route.preview?.secureAvatarURL,
-                    card: nil,
-                    followPhase: previewFollowPhase(for: owner.mid),
-                    showsFollowButton: showsFollowButton(for: owner.mid),
-                    onOpenSpace: {},
-                    isPreview: true
-                )
-            } introduction: {
-                VideoIntroductionCard(
-                    title: route.title ?? "",
-                    metadata: rawMetadata.isEmpty ? " " : rawMetadata,
-                    desc: route.preview?.desc ?? "",
-                    isExpanded: .constant(false)
-                )
-            } actionBar: {
-                previewActionBar(for: route)
-            }
-        } else {
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
     }
 
     private func offlineInfoComponents(_ descriptor: OfflinePlaybackDescriptor) -> [VideoDescriptionComponent] {
@@ -691,21 +597,6 @@ struct VideoPage: View {
             return known ? .following : .notFollowing
         }
         if viewModel?.relationLoadFailed == true { return .retry }
-        return .pending
-    }
-
-    private func entranceDetailFollowPhase(for ownerMid: Int) -> FollowButtonPhase {
-        if !account.isLoggedIn { return .notFollowing }
-        if let known = store.detailViewModel?.displayedFollowState ?? stores.relations.knownValue(for: ownerMid) {
-            return known ? .following : .notFollowing
-        }
-        return .pending
-    }
-
-    private func previewFollowPhase(for ownerMid: Int) -> FollowButtonPhase {
-        if account.isLoggedIn, let known = stores.relations.knownValue(for: ownerMid) {
-            return known ? .following : .notFollowing
-        }
         return .pending
     }
 
@@ -938,7 +829,6 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
     let video: Video
     let detailError: DetailError
     let sectionBar: SectionBar
-    let entrancePreview: (CGFloat) -> AnyView
     let pages: Pages
 
     private var targetDistance: CGFloat {
@@ -979,9 +869,8 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
                     ZStack(alignment: .top) {
                         ZStack {
                             if store.awaitsPageEntrance && store.section == .description {
-                                // 系统 zoom 期间只挂轻量首屏预览（复用卡片已有数据，布局与真实列表像素对齐），
-                                // 动画停稳后无缝交接给真正的原生滚动画布。
-                                entrancePreview(effectiveBarHeight)
+                                // 系统 zoom 期间保持干净留白，动画停稳后再挂载滚动画布并整体淡入。
+                                Color.clear
                                     .transition(.opacity)
                             } else {
                                 VideoSectionCanvas(
@@ -1068,30 +957,51 @@ private struct InlineVideoHeightTransition<Content: View>: View, Animatable {
     }
 }
 
-private struct VideoEntrancePreviewSurface<Owner: View, Introduction: View, ActionBar: View>: View {
-    let topInset: CGFloat
-    let contentInset: CGFloat
-    @ViewBuilder var owner: () -> Owner
-    @ViewBuilder var introduction: () -> Introduction
-    @ViewBuilder var actionBar: () -> ActionBar
+/// 详情尚未就绪时的留白页：首秒保持纯粹空白，超时后柔和淡入居中系统转圈。
+private struct VideoDescriptionLoadingBlank: View {
+    let ownerID: UUID
+    let hasError: Bool
+    let consume: (CGFloat) -> CGFloat
+    let canConsume: (CGFloat) -> Bool
+    let contentFade: Animation?
+    @Environment(\.videoScrollContext) private var geometry
+    @State private var showsSpinner = false
+
+    private struct SpinnerTaskKey: Equatable {
+        let ownerID: UUID
+        let hasError: Bool
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            owner()
-                .padding(.horizontal, contentInset)
-                .padding(.top, 12)
-                .padding(.bottom, 10)
-            introduction()
-                .padding(.horizontal, contentInset)
-                .padding(.bottom, 12)
-            actionBar()
-                .padding(.horizontal, contentInset)
-                .padding(.bottom, 14)
+        ScrollView {
+            Color.clear
+                .frame(maxWidth: .infinity, minHeight: geometry?.minimumContentHeight ?? 0, alignment: .top)
+                .background {
+                    PausedVideoCollapseScroll(consume: consume, canConsume: canConsume, section: .description)
+                        .allowsHitTesting(false)
+                }
+                .padding(.top, geometry?.reservation ?? 0)
         }
-        .padding(.top, topInset)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .clipped()
-        .allowsHitTesting(false)
+        .scrollBounceBehavior(.always, axes: .vertical)
+        .overlay {
+            if showsSpinner, !hasError {
+                GeometryReader { proxy in
+                    let hiddenTop = max(0, (geometry?.reservation ?? 0) - (geometry?.distance() ?? 0))
+                    ProgressView()
+                        .frame(width: proxy.size.width, height: max(0, proxy.size.height - hiddenTop))
+                        .offset(y: hiddenTop)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
+        .task(id: SpinnerTaskKey(ownerID: ownerID, hasError: hasError)) {
+            showsSpinner = false
+            guard !hasError else { return }
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, !hasError else { return }
+            withAnimation(contentFade) { showsSpinner = true }
+        }
     }
 }
 

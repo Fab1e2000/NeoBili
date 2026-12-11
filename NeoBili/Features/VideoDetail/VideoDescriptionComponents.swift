@@ -90,58 +90,6 @@ struct VideoDescriptionComponents<ActionBar: View> {
         }
     }
 
-    /// 详情尚未返回时，用入口路由携带的预览信息先渲染与真实详情完全同构的组件
-    /// （同一套 cell ID：`owner`、`introduction`、`actions`），详情返回后原地更新避免整块跳变。
-    func makePreview<PreviewBar: View>(_ route: VideoDetailRoute, previewActionBar: () -> PreviewBar) -> [VideoDescriptionComponent] {
-        let owner = VideoOwner(
-            mid: route.preview?.ownerMid ?? 0,
-            name: route.artist ?? "",
-            face: route.preview?.ownerFace ?? ""
-        )
-        let avatarURL = route.preview?.secureAvatarURL
-        let rawMetadata = route.preview?.metadataText ?? ""
-        // 尚无任何统计字段时保留单行空格高度，防止详情返回后元信息行把下方操作栏突然顶下去。
-        let metadata = rawMetadata.isEmpty ? " " : rawMetadata
-        let result: [VideoDescriptionComponent] = [
-            VideoDescriptionComponent("owner", revision: [owner.mid, owner.name, owner.face, followPhase, showsFollowButton, true], bottomSpacing: 10) {
-                VideoOwnerRow(
-                    owner: owner,
-                    avatarURL: avatarURL,
-                    card: nil,
-                    followPhase: followPhase,
-                    showsFollowButton: showsFollowButton,
-                    onOpenSpace: onOpenSpace,
-                    isPreview: true
-                )
-                .padding(.horizontal, contentInset)
-                .padding(.top, 12)
-            },
-            VideoDescriptionComponent(introduction:
-                VideoIntroductionCard(
-                    title: route.title ?? "",
-                    metadata: metadata,
-                    desc: route.preview?.desc ?? "",
-                    isExpanded: descriptionExpanded
-                )
-            ),
-            VideoDescriptionComponent("actions", revision: [
-                true,
-                route.preview?.likeCount ?? 0,
-                route.preview?.coinCount ?? 0,
-                route.preview?.favoriteCount ?? 0,
-                route.preview?.shareCount ?? 0
-            ], bottomSpacing: 14) {
-                previewActionBar().padding(.horizontal, contentInset)
-            }
-        ]
-        return result.map { component in
-            if component.introduction != nil { return component }
-            return VideoDescriptionComponent(component.id, revision: component.revision) {
-                component.content.padding(.bottom, component.bottomSpacing)
-            }
-        }
-    }
-
 }
 
 @MainActor

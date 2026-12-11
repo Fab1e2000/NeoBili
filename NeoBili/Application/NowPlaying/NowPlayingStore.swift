@@ -127,6 +127,8 @@ final class NowPlayingStore {
 
     var section: VideoPageSection = .description
     private(set) var awaitsPageEntrance = false
+    /// 进场放大动画期间锁定播放器画幅，避免详情中途返回导致内容区顶边无动画硬跳。
+    private var entranceAspectRatio: Double?
     var presentedDetailModel: VideoDetailViewModel? { awaitsPageEntrance ? nil : detailViewModel }
 
     var isDescriptionExpanded = false
@@ -238,6 +240,7 @@ final class NowPlayingStore {
     }
 
     var inlineAspectRatio: Double? {
+        if awaitsPageEntrance, let entranceAspectRatio { return entranceAspectRatio }
         if let ratio = trustedAspectRatio { return ratio }
         return previousAspectRatio ?? player?.displayAspectRatio
     }
@@ -310,12 +313,7 @@ final class NowPlayingStore {
                 cover: episode.arc?.pic,
                 title: episode.title,
                 artist: owner?.name, aid: episode.aid, playbackEntry: .collection,
-                dimension: episode.dimension,
-                preview: .init(
-                    ownerMid: owner.flatMap { $0.mid > 0 ? $0.mid : nil },
-                    ownerFace: owner.flatMap { $0.face.isEmpty ? nil : $0.face },
-                    viewCount: episode.arc?.stat?.view.flatMap { $0 > 0 ? $0 : nil }
-                )
+                dimension: episode.dimension
             ),
             forceAutoPlay: forceAutoPlay
         )
@@ -336,6 +334,7 @@ final class NowPlayingStore {
         guard isExpanded, hasMedia, !isVideoPageInteractionInProgress,
               !isVideoPageDismissalInProgress else { return }
         awaitsPageEntrance = false
+        entranceAspectRatio = nil
         presentationState.completeEntrance(returningTo: PlaybackWindowSettings.isEnabled(in: defaults)
             ? Self.miniPlayerTransitionSourceID : presentationState.entrySourceID)
     }
@@ -420,6 +419,7 @@ final class NowPlayingStore {
     private func close(cancellingOfflineOpen: Bool) {
         releaseOffline(cancellingPendingOpen: cancellingOfflineOpen)
         awaitsPageEntrance = false
+        entranceAspectRatio = nil
         minimizeReleaseTask?.cancel()
         holdsTabBarMinimize = false
         pendingPresentationID = nil
@@ -518,6 +518,7 @@ final class NowPlayingStore {
 
         let viewModel = detailModelFactory(newRoute, cached)
         detailViewModel = viewModel
+        entranceAspectRatio = awaitsPageEntrance ? (trustedAspectRatio ?? InlineVideoLayout.defaultAspectRatio) : nil
         isReplacingVideo = replacesVideo
         previousAspectRatio = replacesVideo && trustedAspectRatio == nil ? oldRatio : nil
         if previousAspectRatio != nil {

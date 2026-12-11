@@ -28,10 +28,17 @@ final class VideoDetailViewModel {
     private let services: ApplicationServices
     private let fetchDetail: @MainActor (String) async throws -> VideoDetail
     private let fetchRelation: @MainActor (Int, String) async throws -> VideoRelation
+    private let fetchTags: @MainActor (Int) async throws -> [VideoTag]
     private let sendLike: @MainActor (Int, Bool) async throws -> Void
+    private let presentationGraceDuration: Duration
     @ObservationIgnored private var aidExtrasStarted: Int?
     @ObservationIgnored private var relationTask: Task<Void, Never>?
+    @ObservationIgnored private var tagsSettled = false
+    @ObservationIgnored private var relationSettled = false
+    @ObservationIgnored private var presentationGraceTask: Task<Void, Never>?
     private(set) var detail: VideoDetail?
+    /// 详情就绪，且并发的标签与互动状态已就绪（或超过短宽限时间），可供页面一次性淡入。
+    private(set) var isPresentationReady = false
     private(set) var isLoading = false
     private(set) var errorMessage: String?
 
@@ -101,8 +108,10 @@ final class VideoDetailViewModel {
              try await VideoPreparationCache.shared.detail(for: $0)
          },
          fetchRelation: (@MainActor (Int, String) async throws -> VideoRelation)? = nil,
+         fetchTags: (@MainActor (Int) async throws -> [VideoTag])? = nil,
          relatedPageLoader: (@MainActor (Data?) async throws -> AppRelatedPage)? = nil,
-         sendLike: (@MainActor (Int, Bool) async throws -> Void)? = nil) {
+         sendLike: (@MainActor (Int, Bool) async throws -> Void)? = nil,
+         presentationGraceDuration: Duration = .milliseconds(200)) {
         let session = session ?? services.session
         self.bvid = bvid
         self.entryAid = aid
@@ -117,6 +126,8 @@ final class VideoDetailViewModel {
         self.appAccountSessionID = session.currentID()
         self.fetchDetail = fetchDetail
         self.fetchRelation = fetchRelation ?? { try await services.video.videoRelation(aid: $0, bvid: $1) }
+        self.fetchTags = fetchTags ?? { try await services.video.videoTags(aid: $0) }
+        self.presentationGraceDuration = presentationGraceDuration
         let accountSession = session.currentID()
         self.sendLike = sendLike ?? { aid, liked in
             try await services.video.likeVideo(aid: aid, like: liked, entry: playbackEntry,
@@ -149,9 +160,12 @@ final class VideoDetailViewModel {
         if entryAid > 0, loaded.aid != entryAid {
             relationTask?.cancel()
             relationTask = nil
+            aidExtrasStarted = nil
             relation = nil
             relationLoadFailed = false
             tags = []
+            tagsSettled = false
+            relationSettled = false
         }
         detail = loaded
         likeCount = loaded.stat.like
@@ -161,6 +175,29 @@ final class VideoDetailViewModel {
             relationStore.recordServerValue(mid: loaded.owner.mid, isFollowing: relation.isFollowing,
                                             sessionID: relationSessionID)
         }
+        schedulePresentationReadiness()
+    }
+
+    private func schedulePresentationReadiness() {
+        guard detail != nil else { return }
+        if completePresentationIfReady() { return }
+        guard !isPresentationReady, presentationGraceTask == nil else { return }
+        let duration = presentationGraceDuration
+        presentationGraceTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard let self, !Task.isCancelled else { return }
+            self.isPresentationReady = true
+            self.presentationGraceTask = nil
+        }
+    }
+
+    @discardableResult
+    private func completePresentationIfReady() -> Bool {
+        guard detail != nil, tagsSettled, relationSettled else { return isPresentationReady }
+        presentationGraceTask?.cancel()
+        presentationGraceTask = nil
+        if !isPresentationReady { isPresentationReady = true }
+        return true
     }
 
     func loadRelated() async { await fetchRelatedPage(loadMore: false) }
@@ -248,9 +285,13 @@ final class VideoDetailViewModel {
         guard acceptsLoadResult, aid == (detail?.aid ?? entryAid), aidExtrasStarted != aid else { return }
         aidExtrasStarted = aid
         async let relation: Void = loadRelationIfNeeded()
-        if let loaded = try? await services.video.videoTags(aid: aid),
+        if let loaded = try? await fetchTags(aid),
            acceptsLoadResult, aid == (detail?.aid ?? entryAid) {
             tags = loaded
+        }
+        if acceptsLoadResult, aid == (detail?.aid ?? entryAid) {
+            tagsSettled = true
+            completePresentationIfReady()
         }
         await relation
         if Task.isCancelled, aidExtrasStarted == aid { aidExtrasStarted = nil }
@@ -259,7 +300,10 @@ final class VideoDetailViewModel {
     /// 操作前和初次进入页面共用同一请求，避免迟到的快照覆盖已完成的互动。
     private func loadRelationIfNeeded() async {
         let aid = detail?.aid ?? entryAid
-        guard aid > 0, relation == nil, acceptsLoadResult else { return }
+        guard aid > 0, relation == nil, acceptsLoadResult else {
+            if relation != nil { relationSettled = true; completePresentationIfReady() }
+            return
+        }
         if let relationTask { await relationTask.value; return }
         relationLoadFailed = false
         let task = Task { [weak self] in
@@ -269,14 +313,18 @@ final class VideoDetailViewModel {
                 guard acceptsLoadResult, aid == (detail?.aid ?? entryAid) else { return }
                 relation = loaded
                 relationLoadFailed = false
+                relationSettled = true
                 if let mid = detail?.owner.mid, mid > 0 {
                     relationStore.recordServerValue(mid: mid, isFollowing: loaded.isFollowing,
                                                     sessionID: relationSessionID)
                 }
+                completePresentationIfReady()
             } catch {
                 if !error.isCancellation, acceptsLoadResult, aid == (detail?.aid ?? entryAid) {
                     relationLoadFailed = true
+                    relationSettled = true
                     actionMessage = String(localized: "互动状态加载失败，请重试")
+                    completePresentationIfReady()
                 }
             }
         }

@@ -93,7 +93,7 @@ final class VideoEntranceDimensionTests: XCTestCase {
         XCTAssertNil(cache.cachedDimension(for: route))
     }
 
-    func testRouteReusesCardPreviewMetadataAndRetainsCommentsSectionOnInPlaceSwitch() async throws {
+    func testInPlaceSwitchRetainsCommentsSectionAndReplyCount() async throws {
         let suite = "neobili.switch-section-tests.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -115,12 +115,7 @@ final class VideoEntranceDimensionTests: XCTestCase {
             stat: VideoStat(view: 25_000, danmaku: 320, like: 1200, favorite: 400, coin: 200, share: 50, reply: 88)
         )
         let firstRoute = VideoDetailRoute(video: firstVideo)
-        XCTAssertTrue(firstRoute.hasPreviewContent)
         XCTAssertEqual(firstRoute.replyCount, 88)
-        XCTAssertEqual(firstRoute.preview?.ownerMid, 42)
-        XCTAssertEqual(firstRoute.preview?.ownerFace, "https://example.com/face.jpg")
-        XCTAssertEqual(firstRoute.preview?.likeCount, 1200)
-        XCTAssertFalse(firstRoute.preview?.metadataText.isEmpty ?? true)
 
         store.open(firstRoute, from: firstVideo.bvid)
         store.videoPageDidAppear()
@@ -143,12 +138,75 @@ final class VideoEntranceDimensionTests: XCTestCase {
         store.openRelated(relatedVideo)
         XCTAssertEqual(store.section, .comments)
         XCTAssertEqual(store.route?.replyCount, 19)
-        XCTAssertEqual(store.route?.preview?.ownerMid, 99)
 
-        // 回退上一条视频同样保留在「评论」页，且路由保留原预览信息。
+        // 回退上一条视频同样保留在「评论」页，且保留评论总数。
         store.goBack()
         XCTAssertEqual(store.section, .comments)
         XCTAssertEqual(store.route?.bvid, "BV1FIRST")
-        XCTAssertEqual(store.route?.preview?.ownerMid, 42)
+        XCTAssertEqual(store.route?.replyCount, 88)
+    }
+
+    func testEntranceLocksAspectRatioUntilZoomCompletes() async throws {
+        let suite = "neobili.entrance-lock-tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: DetailPlaybackSettings.storageKey)
+        let dependencies = PlaybackDependencies.isolated(defaults: defaults)
+        let store = NowPlayingStore(defaults: defaults, detailModelFactory: { route in
+            VideoDetailViewModel(bvid: route.bvid, services: dependencies.services, fetchDetail: { bvid in
+                var detail = OfflineSelectionTests.detail(bvid)
+                detail.dimension = .init(width: 9, height: 16)
+                return detail
+            })
+        }, dependencies: dependencies)
+        defer { store.close() }
+
+        store.open(.init(bvid: "unknown-aspect"), from: "card")
+        XCTAssertTrue(store.awaitsPageEntrance)
+        XCTAssertEqual(store.inlineAspectRatio, InlineVideoLayout.defaultAspectRatio)
+
+        // 即使详情在缩放期间返回竖屏画幅，进场动画完成前也保持锁定的默认画幅。
+        let current = try XCTUnwrap(store.detailViewModel)
+        await current.load()
+        XCTAssertEqual(store.inlineAspectRatio, InlineVideoLayout.defaultAspectRatio)
+
+        store.videoPageDidAppear()
+        XCTAssertFalse(store.awaitsPageEntrance)
+        XCTAssertEqual(store.inlineAspectRatio, 9.0 / 16)
+    }
+
+    func testPresentationReadinessWaitsBrieflyForExtrasThenReleasesOnGraceTimeout() async throws {
+        let detail = OfflineSelectionTests.detail("BV1READY")
+        // 1. 标签和互动状态在宽限期内都完成时，立即就绪。
+        let fastModel = VideoDetailViewModel(
+            bvid: detail.bvid,
+            aid: detail.aid,
+            fetchDetail: { _ in detail },
+            fetchRelation: { _, _ in VideoRelation(attention: true, favorite: false, like: false, dislike: false, coin: 0) },
+            fetchTags: { _ in [VideoTag(tagId: 1, tagName: "测试标签")] },
+            presentationGraceDuration: .seconds(5)
+        )
+        XCTAssertFalse(fastModel.isPresentationReady)
+        await fastModel.load()
+        XCTAssertFalse(fastModel.isPresentationReady)
+        await fastModel.loadEntryExtras()
+        XCTAssertTrue(fastModel.isPresentationReady)
+
+        // 2. 扩展接口慢于宽限时间时，宽限到期自动放行，不长期白屏。
+        let slowModel = VideoDetailViewModel(
+            bvid: detail.bvid,
+            aid: detail.aid,
+            fetchDetail: { _ in detail },
+            fetchRelation: { _, _ in
+                try await Task.sleep(for: .seconds(5))
+                return VideoRelation(attention: false, favorite: false, like: false, dislike: false, coin: 0)
+            },
+            fetchTags: { _ in [] },
+            presentationGraceDuration: .milliseconds(30)
+        )
+        await slowModel.load()
+        XCTAssertFalse(slowModel.isPresentationReady)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertTrue(slowModel.isPresentationReady)
     }
 }

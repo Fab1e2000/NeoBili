@@ -161,13 +161,7 @@ struct DynamicDetailView: View {
                     title: video.title,
                     artist: video.authorName, aid: video.aid, playbackEntry: .dynamicDetail,
                     dimension: video.dimension,
-                    replyCount: entry.commentType == 1 ? entry.commentCount : nil,
-                    preview: .init(
-                        ownerMid: video.authorMid > 0 ? video.authorMid : nil,
-                        ownerFace: video.authorFace.isEmpty ? nil : video.authorFace,
-                        playText: video.playText.isEmpty ? nil : video.playText,
-                        publishedText: video.publishedText.isEmpty ? nil : video.publishedText
-                    )
+                    replyCount: entry.commentType == 1 ? entry.commentCount : nil
                 ),
                 from: video.bvid
             )

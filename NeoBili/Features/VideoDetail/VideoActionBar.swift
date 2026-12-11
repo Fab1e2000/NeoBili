@@ -53,9 +53,6 @@ struct VideoActionBar: View {
     /// 按住收藏 0.5 秒＝挑收藏夹；轻点执行收藏／取消。
     let onPickFavoriteFolder: () -> Void
     var onCache: (() -> Void)? = nil
-    /// 详情尚未返回前的预览态：保留完整 6 键排版，已知计数直接显示，未知计数先显示按钮文案，
-    /// 交互按钮暂不可点并在详情就绪后平滑亮起。
-    var isPreview = false
 
     @State private var showsShare = false
 
@@ -63,15 +60,13 @@ struct VideoActionBar: View {
         HStack(alignment: .top, spacing: VideoActionBarLayout.buttonSpacing) {
             item(
                 icon: "VideoActionLike",
-                caption: countCaption(likeCount, fallback: String(localized: "点赞")),
+                caption: likeCount.biliCountText,
                 isActive: isLiked,
                 label: isLiked ? String(localized: "取消点赞") : String(localized: "点赞"),
                 hint: String(localized: "持续按住一键三连"),
                 action: onLike,
                 longPressAction: onTriple
             )
-            .disabled(isPreview)
-            .opacity(isPreview ? 0.65 : 1)
 
             // 点踩没有公开的计数，官方这里显示的也是文字而不是数字。
             item(
@@ -81,30 +76,24 @@ struct VideoActionBar: View {
                 label: isDisliked ? String(localized: "取消不喜欢") : String(localized: "不喜欢"),
                 action: onDislike
             )
-            .disabled(isPreview)
-            .opacity(isPreview ? 0.65 : 1)
 
             item(
                 icon: "VideoActionCoin",
-                caption: countCaption(coinCount, fallback: String(localized: "投币")),
+                caption: coinCount.biliCountText,
                 isActive: isCoined,
                 label: isCoined ? String(localized: "已投币") : String(localized: "投币"),
                 action: onCoin
             )
-            .disabled(isPreview)
-            .opacity(isPreview ? 0.65 : 1)
 
             item(
                 icon: "VideoActionFavorite",
-                caption: countCaption(favoriteCount, fallback: String(localized: "favorite.action", defaultValue: "收藏")),
+                caption: favoriteCount.biliCountText,
                 isActive: isFavorited,
                 label: isFavorited ? String(localized: "取消收藏") : String(localized: "favorite.action", defaultValue: "收藏"),
                 hint: String(localized: "持续按住选择收藏夹"),
                 action: onFavorite,
                 longPressAction: onPickFavoriteFolder
             )
-            .disabled(isPreview)
-            .opacity(isPreview ? 0.65 : 1)
 
             shareItem
             if let onCache {
@@ -121,16 +110,10 @@ struct VideoActionBar: View {
                 }.frame(maxWidth: .infinity)
             }
         }
-        .animation(.easeInOut(duration: VideoPageAnimation.contentDuration), value: isPreview)
         .controlSize(.large)
         .sheet(isPresented: $showsShare) {
             if let shareURL { VideoActionShareSheet(url: shareURL) }
         }
-    }
-
-    private func countCaption(_ count: Int, fallback: String) -> String {
-        if isPreview, count <= 0 { return fallback }
-        return count.biliCountText
     }
 
     private func item(
@@ -150,7 +133,7 @@ struct VideoActionBar: View {
     }
 
     private var shareItem: some View {
-        item(icon: "VideoActionShare", caption: countCaption(shareCount, fallback: String(localized: "分享")),
+        item(icon: "VideoActionShare", caption: shareCount.biliCountText,
              isActive: false, label: String(localized: "分享"), action: { showsShare = true })
             .disabled(shareURL == nil)
     }

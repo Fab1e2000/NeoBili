@@ -400,14 +400,6 @@ private struct SpacePage: View {
         } else {
             ForEach(visibleVideos) { video in
                 Button {
-                    let ownerMid: Int? = video.mid > 0 ? video.mid : (up.mid > 0 ? up.mid : nil)
-                    let ownerFace: String? = viewModel.card?.face ?? (up.face.isEmpty ? nil : up.face)
-                    let preview = VideoDetailRoute.PreviewMetadata(
-                        ownerMid: ownerMid,
-                        ownerFace: ownerFace,
-                        viewCount: video.play > 0 ? video.play : nil,
-                        pubdate: video.created > 0 ? video.created : nil
-                    )
                     let route = VideoDetailRoute(
                         bvid: video.bvid,
                         cover: video.pic,
@@ -416,8 +408,7 @@ private struct SpacePage: View {
                         aid: video.aid,
                         playbackEntry: .spaceVideo,
                         dimension: video.dimension,
-                        replyCount: video.comment,
-                        preview: preview
+                        replyCount: video.comment
                     )
                     nowPlaying.open(route, from: video.bvid)
                 } label: {
@@ -536,13 +527,7 @@ private struct SpacePage: View {
                 title: video.title,
                 artist: video.authorName, aid: video.aid, playbackEntry: .spaceDynamic,
                 dimension: video.dimension,
-                replyCount: entry.commentType == 1 ? entry.commentCount : nil,
-                preview: .init(
-                    ownerMid: video.authorMid > 0 ? video.authorMid : nil,
-                    ownerFace: video.authorFace.isEmpty ? nil : video.authorFace,
-                    playText: video.playText.isEmpty ? nil : video.playText,
-                    publishedText: video.publishedText.isEmpty ? nil : video.publishedText
-                )
+                replyCount: entry.commentType == 1 ? entry.commentCount : nil
             ),
             from: video.bvid
         )
