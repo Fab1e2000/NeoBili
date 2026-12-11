@@ -1,5 +1,6 @@
 import NeoBiliDomain
 import SwiftUI
+import UIKit
 
 /// Within the chrome, only this leaf observes playback progress.
 struct PlayerTimeline: View {
@@ -150,41 +151,30 @@ private struct PlayerChapterMenu: View, Equatable {
         func canJump(to chapter: VideoChapter) -> Bool { !hasKnownDuration || chapter.from < duration }
         let title = current?.title ?? String(localized: "章节")
         let isEnabled = canControlPlayback && !chapters.isEmpty
-        return ZStack {
-            Menu {
-                ForEach(chapters) { chapter in
-                    Button {
-                        onSelect(chapter.from)
-                    } label: {
-                        let label = "\(PlaybackTime.text(chapter.from, minimumMinuteDigits: 2)) \(chapter.title)"
-                        if chapter == current { Label(label, systemImage: "checkmark") }
-                        else { Text(label) }
-                    }
-                    .disabled(!canJump(to: chapter))
-                }
-            } label: {
-                Color.clear.frame(width: menuWidth, height: 48).contentShape(Rectangle())
+        return PlayerNativeGlassMenuButton(
+            content: .capsule(
+                title: title,
+                fontSize: AppFont.preferred(.caption1, weight: .semibold).pointSize,
+                horizontalPadding: 8,
+                trailingSymbol: "chevron.down",
+                trailingSymbolSize: AppFont.preferred(.caption2, weight: .semibold).pointSize
+            ),
+            isEnabled: isEnabled,
+            accessibilityLabel: String(localized: "视频章节"),
+            accessibilityValue: title,
+            accessibilityIdentifier: "player.chapters",
+            preferredElementOrder: .fixed,
+            onMenuOpen: onMenuInteraction
+        ) {
+            chapters.map { chapter in
+                let label = "\(PlaybackTime.text(chapter.from, minimumMinuteDigits: 2)) \(chapter.title)"
+                return UIAction(
+                    title: label,
+                    attributes: canJump(to: chapter) ? [] : .disabled,
+                    state: chapter == current ? .on : .off
+                ) { _ in onSelect(chapter.from) }
             }
-            .menuOrder(.fixed)
-            .menuIndicator(.hidden)
-            .buttonStyle(PlayerMenuButtonStyle(onPress: onMenuInteraction))
-            .disabled(!isEnabled)
-            .accessibilityLabel("视频章节")
-            .accessibilityValue(title)
-            .accessibilityIdentifier("player.chapters")
-
-            HStack(spacing: 4) {
-                Text(title).lineLimit(1).truncationMode(.tail)
-                Image(systemName: "chevron.down").font(.app(.caption2, weight: .semibold))
-            }
-            .font(.app(.caption, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .frame(width: menuWidth, height: 32)
-            .playerGlassSurface(in: Capsule())
-            .opacity(isEnabled ? 1 : 0.4)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
         }
+        .frame(width: menuWidth, height: 48)
     }
 }

@@ -88,7 +88,7 @@ struct DanmakuBadge: View {
 }
 
 /// 玻璃控制层只接收值与动作，便于在真机上独立检查每种画幅，不加载播放内核。
-struct PlayerGlassChrome<MenuContent: View>: View {
+struct PlayerGlassChrome: View {
     var title = ""
     var subtitle = ""
     var shareURL: URL?
@@ -119,7 +119,7 @@ struct PlayerGlassChrome<MenuContent: View>: View {
     var onScrub: (Double) -> Void = { _ in }
     var onScrubEnd: (Double) -> Void = { _ in }
     var onMenuInteraction: () -> Void = {}
-    @ViewBuilder var menuContent: () -> MenuContent
+    var menuElements: () -> [UIMenuElement] = { [] }
     @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
 
     var body: some View {
@@ -340,47 +340,53 @@ struct PlayerGlassChrome<MenuContent: View>: View {
     private var compactSymbol: String { isCompact ? "chevron.compact.up" : "chevron.compact.down" }
 
     private func settingsMenu(inlineQualities: Bool, inlineHiRes: Bool, inlinePlaybackMode: Bool, needsPlaybackAction: Bool) -> some View {
-        ZStack {
-        Menu {
+        PlayerNativeGlassMenuButton(
+            content: .icon(symbol: "ellipsis", diameter: 32, symbolSize: 16),
+            accessibilityLabel: String(localized: "更多播放选项"),
+            accessibilityIdentifier: "player.more",
+            onMenuOpen: onMenuInteraction
+        ) {
+            var elements: [UIMenuElement] = []
             if needsPlaybackAction {
-                Button(isPlaying ? "暂停" : "播放", systemImage: isPlaying ? "pause.fill" : "play.fill", action: onTogglePlayback)
-                    .disabled(!canControlPlayback)
+                elements.append(UIAction(
+                    title: isPlaying ? String(localized: "暂停") : String(localized: "播放"),
+                    image: UIImage(systemName: isPlaying ? "pause.fill" : "play.fill"),
+                    attributes: canControlPlayback ? [] : .disabled
+                ) { _ in onTogglePlayback() })
             }
             // 极矮画幅装不下顶栏胶囊时，回退到更多菜单。
-            if !inlineQualities {
-                if let videoQualityControl { Menu(videoQualityControl.accessibilityLabel) { qualityOptions(videoQualityControl) } }
+            if !inlineQualities, let videoQualityControl {
+                elements.append(UIMenu(
+                    title: videoQualityControl.accessibilityLabel,
+                    children: qualityMenuElements(videoQualityControl)
+                ))
             }
             if !inlineHiRes, let hiResControl {
-                Button(action: hiResControl.onToggle) {
-                    if hiResControl.isActive {
-                        Label("Hi-Res 无损", systemImage: "checkmark")
-                    } else {
-                        Text("Hi-Res 无损")
-                    }
-                }
-                .disabled(!hiResControl.isEnabled)
+                elements.append(UIAction(
+                    title: String(localized: "Hi-Res 无损"),
+                    attributes: hiResControl.isEnabled ? [] : .disabled,
+                    state: hiResControl.isActive ? .on : .off
+                ) { _ in hiResControl.onToggle() })
             }
             if !inlinePlaybackMode, let playbackModeControl {
-                Menu("播放模式", systemImage: playbackModeControl.symbol) {
-                    playbackModeOptions(playbackModeControl)
-                }
+                elements.append(UIMenu(
+                    title: String(localized: "播放模式"),
+                    image: UIImage(systemName: playbackModeControl.symbol),
+                    children: playbackModeMenuElements(playbackModeControl)
+                ))
             }
-            menuContent()
+            elements.append(contentsOf: menuElements())
             if !hasError, !isFullScreen, let onToggleCompact {
-                Divider()
-                Button(compactTitle, systemImage: compactSymbol) {
+                let compactAction = UIAction(
+                    title: compactTitle,
+                    image: UIImage(systemName: compactSymbol)
+                ) { _ in
                     onToggleCompact()
                     onMenuInteraction()
                 }
+                elements.append(UIMenu(title: "", options: .displayInline, children: [compactAction]))
             }
-        } label: {
-            Color.clear.frame(width: 48, height: 48).contentShape(Rectangle())
-        }
-        .buttonStyle(PlayerMenuButtonStyle(onPress: onMenuInteraction))
-        .accessibilityLabel("更多播放选项")
-        .accessibilityIdentifier("player.more")
-            PlayerGlassCircleLabel(symbol: "ellipsis", diameter: 32, symbolSize: 16, hitDiameter: 48)
-                .allowsHitTesting(false).accessibilityHidden(true)
+            return elements
         }
     }
 
@@ -404,86 +410,56 @@ struct PlayerGlassChrome<MenuContent: View>: View {
     }
 
     private func playbackModeMenuButton(_ control: PlayerPlaybackModeControl) -> some View {
-        ZStack {
-            Menu {
-                playbackModeOptions(control)
-            } label: {
-                Color.clear.frame(width: 48, height: 48).contentShape(Rectangle())
-            }
-            .buttonStyle(PlayerMenuButtonStyle(onPress: onMenuInteraction))
-            .accessibilityLabel("播放模式")
-            .accessibilityValue(control.currentTitle)
-            .accessibilityIdentifier("player.mode")
-            PlayerGlassCircleLabel(symbol: control.symbol, diameter: 32, symbolSize: 15, hitDiameter: 48)
-                .allowsHitTesting(false).accessibilityHidden(true)
+        PlayerNativeGlassMenuButton(
+            content: .icon(symbol: control.symbol, diameter: 32, symbolSize: 15),
+            accessibilityLabel: String(localized: "播放模式"),
+            accessibilityValue: control.currentTitle,
+            accessibilityIdentifier: "player.mode",
+            onMenuOpen: onMenuInteraction
+        ) {
+            playbackModeMenuElements(control)
         }
     }
 
-    @ViewBuilder
-    private func playbackModeOptions(_ control: PlayerPlaybackModeControl) -> some View {
-        Button(action: control.onToggleLoop) {
-            if control.loopEnabled {
-                Label("洗脑循环", systemImage: "checkmark")
-            } else {
-                Text("洗脑循环")
-            }
-        }
-        .accessibilityIdentifier("player.mode.loop")
-
-        Divider()
-
-        Button {
-            control.onSetAutoAdvance(true)
-        } label: {
-            if control.autoAdvanceEnabled {
-                Label(control.autoAdvanceTitle, systemImage: "checkmark")
-            } else {
-                Text(control.autoAdvanceTitle)
-            }
-        }
-        .accessibilityIdentifier("player.mode.autoAdvance")
-
-        Button {
-            control.onSetAutoAdvance(false)
-        } label: {
-            if !control.autoAdvanceEnabled {
-                Label("播完暂停", systemImage: "checkmark")
-            } else {
-                Text("播完暂停")
-            }
-        }
-        .accessibilityIdentifier("player.mode.pauseAtEnd")
+    private func playbackModeMenuElements(_ control: PlayerPlaybackModeControl) -> [UIMenuElement] {
+        let loopAction = UIAction(
+            title: String(localized: "洗脑循环"),
+            state: control.loopEnabled ? .on : .off
+        ) { _ in control.onToggleLoop() }
+        let autoAdvanceAction = UIAction(
+            title: control.autoAdvanceTitle,
+            state: control.autoAdvanceEnabled ? .on : .off
+        ) { _ in control.onSetAutoAdvance(true) }
+        let pauseAtEndAction = UIAction(
+            title: String(localized: "播完暂停"),
+            state: control.autoAdvanceEnabled ? .off : .on
+        ) { _ in control.onSetAutoAdvance(false) }
+        return [
+            loopAction,
+            UIMenu(title: "", options: .displayInline, children: [autoAdvanceAction, pauseAtEndAction])
+        ]
     }
 
     private func qualityMenu(_ control: PlayerQualityControl, identifier: String) -> some View {
-        ZStack {
-        Menu { qualityOptions(control) } label: {
-            Color.clear.frame(maxWidth: .infinity).frame(height: 48).contentShape(Rectangle())
-        }
-        .buttonStyle(PlayerMenuButtonStyle(onPress: onMenuInteraction))
-        .menuIndicator(.hidden)
-        .disabled(!control.isEnabled)
-        .accessibilityLabel(control.accessibilityLabel)
-        .accessibilityValue(control.title)
-        .accessibilityIdentifier(identifier)
-            Text(control.title)
-                .font(.system(size: 12 * textScale, weight: .semibold))
-                .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity).frame(height: 32)
-                .glassEffect(.clear, in: Capsule())
-                .opacity(control.isEnabled ? 1 : 0.4)
-                .allowsHitTesting(false).accessibilityHidden(true)
+        PlayerNativeGlassMenuButton(
+            content: .capsule(title: control.title, fontSize: 12 * textScale, horizontalPadding: 10),
+            isEnabled: control.isEnabled,
+            accessibilityLabel: control.accessibilityLabel,
+            accessibilityValue: control.title,
+            accessibilityIdentifier: identifier,
+            onMenuOpen: onMenuInteraction
+        ) {
+            qualityMenuElements(control)
         }
     }
 
-    @ViewBuilder private func qualityOptions(_ control: PlayerQualityControl) -> some View {
-        ForEach(control.options) { option in
-            Button { control.onSelect(option.id) } label: {
-                if option.id == control.selectedID { Label(option.title, systemImage: "checkmark") }
-                else { Text(option.title) }
-            }
-            .disabled(!control.isEnabled)
+    private func qualityMenuElements(_ control: PlayerQualityControl) -> [UIMenuElement] {
+        control.options.map { option in
+            UIAction(
+                title: option.title,
+                attributes: control.isEnabled ? [] : .disabled,
+                state: option.id == control.selectedID ? .on : .off
+            ) { _ in control.onSelect(option.id) }
         }
     }
 }
@@ -579,18 +555,7 @@ private struct PlayerChromeScrim: View {
     }
 }
 
-struct PlayerMenuButtonStyle: ButtonStyle {
-    let onPress: () -> Void
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .onChange(of: configuration.isPressed) { _, pressed in
-                if pressed { onPress() }
-            }
-    }
-}
-
-/// PlayerGlassChrome 是泛型类型放不下静态存储属性；字体测量的记忆化挂在这里。
+/// 字体测量的记忆化挂在这里。
 @MainActor
 private enum PlayerGlassWidthMemo {
     static let cache: NSCache<NSString, NSNumber> = {
@@ -614,7 +579,7 @@ private extension View {
         hiResControl: PlayerHiResControl(isActive: true, isEnabled: true, onToggle: {}),
         position: 83, duration: 300, buffered: 120, isPlaying: true,
         isDanmakuEnabled: true, showsDanmakuToggle: true, onToggleDanmaku: {}
-    ) { EmptyView() }
+    )
     .frame(height: 230)
     .background(.indigo.gradient)
 }
@@ -628,7 +593,7 @@ private extension View {
         position: 83, duration: 300, buffered: 120, isPlaying: false, isFullScreen: true,
         safeAreaInsets: EdgeInsets(top: 0, leading: 59, bottom: 21, trailing: 59),
         isDanmakuEnabled: true, showsDanmakuToggle: true, onToggleDanmaku: {}, onSendDanmaku: {}
-    ) { EmptyView() }
+    )
     .background(.indigo.gradient)
     .ignoresSafeArea()
 }

@@ -1,5 +1,6 @@
 import NeoBiliDomain
 import SwiftUI
+import UIKit
 
 struct LiveRoomView: View {
     @Environment(\.dismiss) private var dismiss
@@ -24,6 +25,7 @@ struct LiveRoomView: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var keepsControlsForMenu = false
     @State private var isCastPickerPresented = false
+    @State private var isShareSheetPresented = false
     @State private var manualCastTarget: CastSessionModel.HandoffTarget?
     @State private var castSelectedQuality: Int?
     @State private var danmaku = LiveDanmakuModel()
@@ -141,6 +143,9 @@ struct LiveRoomView: View {
                 )
             }
         }
+        .sheet(isPresented: $isShareSheetPresented) {
+            LiveRoomShareSheet(url: shareURL)
+        }
     }
 
     private var videoSurface: some View {
@@ -222,16 +227,32 @@ struct LiveRoomView: View {
                     onBack: { if isFullScreen { toggleFullScreen() } else { if let onReturn { onReturn() } else { dismiss() } } },
                     onTogglePlayback: togglePlayback,
                     onToggleFullScreen: toggleFullScreen,
-                    onMenuInteraction: { hideTask?.cancel(); keepsControlsForMenu = true; controlsVisible = true }
-                ) {
-                    Button("投屏", systemImage: "tv.badge.wifi") {
-                        isCastPickerPresented = true
-                        scheduleHide()
+                    onMenuInteraction: { hideTask?.cancel(); keepsControlsForMenu = true; controlsVisible = true },
+                    menuElements: {
+                        let isCastDisabled = player.isOffline || player.preferredCastCandidate() == nil
+                        return [
+                            UIAction(
+                                title: String(localized: "投屏"),
+                                image: UIImage(systemName: "tv.badge.wifi"),
+                                attributes: isCastDisabled ? .disabled : []
+                            ) { _ in
+                                isCastPickerPresented = true
+                                scheduleHide()
+                            },
+                            UIAction(
+                                title: String(localized: "重新连接"),
+                                image: UIImage(systemName: "arrow.clockwise")
+                            ) { _ in reconnect() },
+                            UIAction(
+                                title: String(localized: "分享直播间"),
+                                image: UIImage(systemName: "square.and.arrow.up")
+                            ) { _ in
+                                isShareSheetPresented = true
+                                scheduleHide()
+                            }
+                        ]
                     }
-                    .disabled(player.isOffline || player.preferredCastCandidate() == nil)
-                    Button("重新连接", systemImage: "arrow.clockwise", action: reconnect)
-                    ShareLink(item: shareURL) { Label("分享直播间", systemImage: "square.and.arrow.up") }
-                }
+                )
                 .transition(.opacity)
             }
         }
@@ -447,4 +468,12 @@ private struct PlayerClearGlassButtonStyle: ViewModifier {
             content.buttonStyle(.glass)
         }
     }
+}
+
+private struct LiveRoomShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

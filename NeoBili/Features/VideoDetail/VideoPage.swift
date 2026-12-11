@@ -1,5 +1,6 @@
 import NeoBiliDomain
 import SwiftUI
+import UIKit
 
 enum VideoPageAnimation {
     static let contentDuration: TimeInterval = 0.22
@@ -1115,6 +1116,9 @@ private struct VideoPlaceholderControlsTapLayer: View {
 }
 
 private struct VideoPlaceholderChromeOverlay: View {
+    @Environment(\.applicationServices) private var services
+    @Environment(AccountStore.self) private var account
+    @Environment(ActionFeedback.self) private var feedback
     let visibility: VideoControlsVisibilityBox
     let isWaitingForPlayback: Bool
     let hasError: Bool
@@ -1145,10 +1149,19 @@ private struct VideoPlaceholderChromeOverlay: View {
                 safeAreaInsets: safeAreaInsets,
                 onBack: onBack,
                 onTogglePlayback: onTogglePlayback,
-                onToggleFullScreen: onToggleFullScreen, onToggleCompact: onToggleCompact
-            ) {
-                if let bvid { WatchLaterMenuButton(bvid: bvid) }
-            }
+                onToggleFullScreen: onToggleFullScreen, onToggleCompact: onToggleCompact,
+                menuElements: {
+                    guard let bvid else { return [] }
+                    return [
+                        UIAction(
+                            title: String(localized: "稍后再看"),
+                            image: UIImage(systemName: "flag")
+                        ) { _ in
+                            WatchLaterAction.add(aid: nil, bvid: bvid, services: services, account: account, feedback: feedback)
+                        }
+                    ]
+                }
+            )
         }
     }
 }
