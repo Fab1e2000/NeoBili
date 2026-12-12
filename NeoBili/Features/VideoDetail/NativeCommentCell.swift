@@ -166,12 +166,12 @@ final class NativeCommentCell: UICollectionViewCell {
             elements.append(label)
         }
         metadata.apply(layout.metadata, color: Self.metadataLabelColor)
-        like.apply(layout.like, color: row.isLiked ? theme : Self.emphasisLabelColor,
+        like.apply(layout.like, color: row.isLiked ? theme : Self.metadataLabelColor,
                    accessibility: row.isLiked ? Self.unlikeLabel : Self.likeLabel,
                    action: { actions.like(comment) })
         like.accessibilityValue = "\(row.likeCount)"
         if row.isLiked { like.accessibilityTraits.insert(.selected) }
-        reply.apply(layout.reply, color: Self.emphasisLabelColor,
+        reply.apply(layout.reply, color: Self.metadataLabelColor,
                     accessibility: Self.replyCommentLabel, action: { actions.reply(comment) })
         elements += [metadata, like, reply]
 

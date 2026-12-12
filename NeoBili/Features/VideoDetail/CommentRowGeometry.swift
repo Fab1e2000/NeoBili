@@ -549,12 +549,12 @@ struct CommentRowGeometry: Sendable {
             Self.metadataCache.insert(metadataText, for: metadataKey, cost: metadataText.utf8.count + 96)
         }
         let likeLabel = label(model.likes > 0 ? model.likes.biliCountText : String(localized: "赞"),
-            font: e.font(.caption, weight: model.liked ? .semibold : .regular), x: 0, y: y,
+            font: metaFont, x: 0, y: y,
             symbol: model.liked ? AppCustomIcon.like.rawValue : AppCustomIcon.likeOutline.rawValue)
         let replyLabel = label(String(localized: "回复"), font: metaFont, x: 0, y: y,
                                symbol: AppSymbol.comment)
         let metaLineHeight = e.aligned(max(metaFont.lineHeight, CJKTextMetrics.metrics(for: metaFont).lineHeight))
-        let controlsHeight = max(24, metaLineHeight, likeLabel.frame.height, replyLabel.frame.height)
+        let controlsHeight = e.aligned(max(24, metaLineHeight, likeLabel.frame.height, replyLabel.frame.height))
         let trailingEdge = x + width
         let likeContentWidth = e.aligned(likeLabel.contentWidth)
         let likeWidth = max(44, likeContentWidth)
@@ -578,7 +578,7 @@ struct CommentRowGeometry: Sendable {
         let measuredMeta = e.aligned((metadataText as NSString).size(withAttributes: [.font: metaFont]).width)
         let metaWidth = min(max(0, likeFrame.minX - x - 8), measuredMeta)
         metadata = Label(
-            frame: CGRect(x: x, y: y + (controlsHeight - metaLineHeight) / 2, width: metaWidth, height: metaLineHeight),
+            frame: CGRect(x: x, y: y, width: metaWidth, height: controlsHeight),
             title: metadataText, font: metaFont, symbol: nil, textWidth: measuredMeta
         )
         like = Label(frame: likeFrame, title: likeLabel.title, font: likeLabel.font,
