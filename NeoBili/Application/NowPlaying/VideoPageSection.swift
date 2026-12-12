@@ -17,7 +17,7 @@ enum VideoPageSection: Hashable, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .description: "text.alignleft"
-        case .comments: "bubble.left.and.bubble.right"
+        case .comments: AppSymbol.comment
         }
     }
 }

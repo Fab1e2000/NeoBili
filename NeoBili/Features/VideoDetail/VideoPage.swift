@@ -1155,7 +1155,7 @@ private struct VideoPlaceholderChromeOverlay: View {
                     return [
                         UIAction(
                             title: String(localized: "稍后再看"),
-                            image: UIImage(systemName: "flag")
+                            image: UIImage(systemName: AppSymbol.watchLater)
                         ) { _ in
                             WatchLaterAction.add(aid: nil, bvid: bvid, services: services, account: account, feedback: feedback)
                         }

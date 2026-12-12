@@ -121,7 +121,7 @@ private struct LiveDanmakuMessageList: View {
         .overlay {
             if model.messages.isEmpty {
                 VStack(spacing: 8) {
-                    Image(systemName: "bubble.left.and.bubble.right")
+                    Image(systemName: AppSymbol.danmaku)
                         .font(.app(.title2))
                     Text(model.connection == .connected ? "暂时没有弹幕" : "正在连接弹幕")
                         .font(.app(.subheadline))
@@ -301,8 +301,8 @@ struct SuperChatCard: View {
             if let onClose {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .font(.app(.caption2, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.75))
                         .frame(width: Self.closeTarget, height: Self.closeTarget)
                         .contentShape(Rectangle())
                 }

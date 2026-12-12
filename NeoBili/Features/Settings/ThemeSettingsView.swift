@@ -46,7 +46,7 @@ struct ThemeSettingsView: View {
                                     .overlay {
                                         if theme.id == AppTheme.selected(themeID).id {
                                             Image(systemName: "checkmark")
-                                                .font(.system(size: 13, weight: .bold))
+                                                .font(.app(.footnote, weight: .semibold))
                                                 .foregroundStyle(.primary)
                                                 .padding(7)
                                                 .background(Color(uiColor: .systemBackground), in: Circle())

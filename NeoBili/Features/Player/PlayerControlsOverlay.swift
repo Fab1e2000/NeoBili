@@ -165,7 +165,7 @@ struct PlayerControlsOverlay: View {
             let isWatchLaterDisabled = isAddingWatchLater || viewModel.bvid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             elements.append(UIAction(
                 title: isAddingWatchLater ? String(localized: "正在加入稍后再看…") : String(localized: "稍后再看"),
-                image: UIImage(systemName: "flag"),
+                image: UIImage(systemName: AppSymbol.watchLater),
                 attributes: isWatchLaterDisabled ? .disabled : []
             ) { _ in addToWatchLater() })
             if let onCache {

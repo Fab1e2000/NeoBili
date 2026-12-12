@@ -436,6 +436,12 @@ private final class CommentLabelButton: UIControl {
     private static func cachedSymbol(_ symbol: String, trailing: Bool, symbolSide: CGFloat, font: UIFont) -> UIImage? {
         let key = trailing ? "\(symbol)|t|\(symbolSide)" : "\(symbol)|f|\(font.pointSize)|\(font.fontName)"
         if let cached = symbolCache[key] { return cached }
+        if let custom = AppCustomIcon(rawValue: symbol) {
+            let side = trailing ? symbolSide * AppCustomIcon.opticalCanvasMultiplier : font.pointSize * AppCustomIcon.opticalCanvasMultiplier
+            guard let image = AppCustomIcon.uiImage(custom, canvasSide: side) else { return nil }
+            symbolCache[key] = image
+            return image
+        }
         let configuration = trailing
             ? UIImage.SymbolConfiguration(pointSize: symbolSide, weight: .semibold)
             : UIImage.SymbolConfiguration(font: font)

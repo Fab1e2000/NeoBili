@@ -92,7 +92,7 @@ struct OfflineCacheView: View {
 
     @ViewBuilder private var library: some View {
         if completed.isEmpty {
-            ContentUnavailableView("暂无缓存", systemImage: "arrow.down.to.line")
+            ContentUnavailableView("暂无缓存", systemImage: AppSymbol.cache)
         } else {
             let groups = groupID == nil ? grouped(completed) : []
             VStack(spacing: 12) {
@@ -175,7 +175,7 @@ struct OfflineCacheView: View {
 
     @ViewBuilder private var downloads: some View {
         if cache.tasks.isEmpty {
-            ContentUnavailableView("暂无下载任务", systemImage: "arrow.down.circle")
+            ContentUnavailableView("暂无下载任务", systemImage: AppSymbol.cache)
         } else {
             let groups = grouped(cache.tasks)
             LazyVStack(alignment: .leading, spacing: 16) {
@@ -277,7 +277,7 @@ private struct OfflineDownloadCard: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Button(action: toggle) {
                     Image(systemName: entry.state.canSchedule ? "pause.fill" : entry.state == .failed ? "arrow.clockwise" : "play.fill")
-                        .font(.system(size: 12, weight: .semibold)).frame(width: 40, height: 40)
+                        .font(.app(.caption, weight: .semibold)).frame(width: 40, height: 40)
                         .overlay(Circle().stroke(accent.opacity(0.5), lineWidth: 1.5))
                 }.foregroundStyle(accent)
                     .accessibilityLabel(entry.state.canSchedule ? "暂停" : entry.state == .failed ? "重试" : "继续")

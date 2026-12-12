@@ -36,7 +36,7 @@ struct GeetestView: View {
                     EmptyView()
                 case .failed:
                     ContentUnavailableView {
-                        Label("安全验证加载失败", systemImage: "exclamationmark.bubble")
+                        Label("安全验证加载失败", systemImage: AppSymbol.loadFailure)
                     } description: {
                         Text("请检查网络连接后重试。")
                     } actions: {

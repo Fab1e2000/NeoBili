@@ -388,8 +388,8 @@ struct ImageViewer: View {
                     }
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 22, height: 22)
+                        .font(.app(.callout, weight: .semibold))
+                        .frame(minWidth: 22, minHeight: 22)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
@@ -459,11 +459,11 @@ struct ImageViewer: View {
                                 ProgressView()
                                     .controlSize(.small)
                             } else {
-                                Image(systemName: "arrow.down.to.line")
-                                    .font(.system(size: 16, weight: .semibold))
+                                Image(systemName: AppSymbol.saveToPhotos)
+                                    .font(.app(.callout, weight: .semibold))
                             }
                         }
-                        .frame(width: 22, height: 22)
+                        .frame(minWidth: 22, minHeight: 22)
                     }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.circle)
@@ -475,9 +475,8 @@ struct ImageViewer: View {
                         Button {
                             presentShare(for: file)
                         } label: {
-                            Image(systemName: "square.and.arrow.up")
-                                .font(.system(size: 16, weight: .semibold))
-                                .frame(width: 22, height: 22)
+                            AppCustomIconView(.shareOutline, matching: .callout)
+                                .frame(minWidth: 22, minHeight: 22)
                         }
                         .buttonStyle(.glass)
                         .buttonBorderShape(.circle)
@@ -580,7 +579,7 @@ struct ImageViewer: View {
         var actions: [UIAction] = []
         actions.append(UIAction(
             title: String(localized: "保存图片"),
-            image: UIImage(systemName: "arrow.down.to.line")
+            image: UIImage(systemName: AppSymbol.saveToPhotos)
         ) { _ in
             Task { @MainActor in await saveImage(at: index) }
         })
@@ -595,7 +594,7 @@ struct ImageViewer: View {
         if let file = model.originals[index] ?? model.previews[index] {
             actions.append(UIAction(
                 title: String(localized: "分享图片"),
-                image: UIImage(systemName: "square.and.arrow.up")
+                image: AppCustomIcon.uiImage(.shareOutline)
             ) { _ in
                 Task { @MainActor in presentShare(for: file) }
             })

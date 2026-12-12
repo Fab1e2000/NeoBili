@@ -134,7 +134,7 @@ struct WatchLaterMenuButton: View {
         Button {
             WatchLaterAction.add(aid: aid, bvid: bvid, services: services, account: account, feedback: feedback)
         } label: {
-            Label("稍后再看", systemImage: "flag")
+            Label("稍后再看", systemImage: AppSymbol.watchLater)
         }
         .disabled(aid == nil && bvid == nil)
     }

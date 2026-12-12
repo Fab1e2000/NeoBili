@@ -31,14 +31,14 @@ enum MainTab: String, Hashable, CaseIterable, Identifiable {
 
     var systemImage: String {
         switch self {
-        case .live: "dot.radiowaves.left.and.right"
-        case .home: "house.fill"
-        case .following: "person.2.fill"
-        case .offlineCache: "arrow.down.circle.fill"
-        case .watchLater: "flag.checkered"
-        case .favorites: "star.fill"
-        case .history: "clock.arrow.circlepath"
-        case .search: "magnifyingglass"
+        case .live: AppSymbol.liveFill
+        case .home: AppSymbol.homeFill
+        case .following: AppSymbol.followingFill
+        case .offlineCache: AppSymbol.cacheFill
+        case .watchLater: AppSymbol.watchLaterFill
+        case .favorites: AppSymbol.favoritesFill
+        case .history: AppSymbol.historyFill
+        case .search: AppSymbol.search
         }
     }
 

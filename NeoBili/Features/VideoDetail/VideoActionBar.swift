@@ -5,12 +5,11 @@ enum VideoActionBarLayout {
     static let captionSpacing: CGFloat = 5
     static let buttonSpacing: CGFloat = 8
     static let buttonHeight: CGFloat = 44
+    static let maxButtonHeight: CGFloat = 52
     static let cornerRadius: CGFloat = 12
-    /// 图标画布边长。素材四周带留白，25pt 画布里的字形约 20pt。
+    /// 图标基准画布边长。素材四周带留白，25pt 画布里的实心字形约 20pt，随系统字号适度放大。
     static let iconSize: CGFloat = 25
-    /// SF Symbol 的圆径约为字号的 1.17 倍；18pt 刚好和 25pt 画布里的
-    /// 20pt 线性图标视觉体量一致，之前的 23pt 会大出一圈。
-    static let cacheSymbolSize: CGFloat = 18
+    static let maxIconSize: CGFloat = 31
     /// 数字与「不喜欢」相对主文字色的强度。
     static let captionOpacity: Double = 0.6
 }
@@ -31,6 +30,8 @@ private enum VideoActionPalette {
 /// 视频详情操作栏；点赞、收藏的长按动作与轻点动作互斥。
 struct VideoActionBar: View {
     @Environment(\.appThemeColor) private var themeColor
+    @ScaledMetric(relativeTo: .caption) private var scaledIconSize = VideoActionBarLayout.iconSize
+    @ScaledMetric(relativeTo: .caption) private var scaledButtonHeight = VideoActionBarLayout.buttonHeight
     let likeCount: Int
     let coinCount: Int
     let favoriteCount: Int
@@ -106,17 +107,13 @@ struct VideoActionBar: View {
 
             shareItem
             if let onCache {
-                VStack(spacing: VideoActionBarLayout.captionSpacing) {
-                    Button(action: onCache) {
-                        Image(systemName: "arrow.down.circle")
-                            .font(.system(size: VideoActionBarLayout.cacheSymbolSize))
-                            .frame(width: VideoActionBarLayout.iconSize, height: VideoActionBarLayout.iconSize)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: VideoActionBarLayout.buttonHeight)
-                            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }.buttonStyle(CardPressStyle(cornerRadius: 12)).accessibilityLabel("缓存")
-                    captionText(String(localized: "缓存"), isActive: false)
-                }.frame(maxWidth: .infinity)
+                item(
+                    icon: AppCustomIcon.cache.rawValue,
+                    caption: String(localized: "缓存"),
+                    isActive: false,
+                    label: String(localized: "缓存"),
+                    action: onCache
+                )
             }
         }
         .controlSize(.large)
@@ -130,12 +127,14 @@ struct VideoActionBar: View {
         hint: String? = nil, action: @escaping () -> Void,
         longPressAction: (() -> Void)? = nil
     ) -> some View {
-        VStack(spacing: VideoActionBarLayout.captionSpacing) {
-            VideoHoldButton(icon: icon, theme: UIColor(themeColor),
+        let iconSide = min(scaledIconSize, VideoActionBarLayout.maxIconSize)
+        let buttonHeight = min(scaledButtonHeight, VideoActionBarLayout.maxButtonHeight)
+        return VStack(spacing: VideoActionBarLayout.captionSpacing) {
+            VideoHoldButton(icon: icon, iconSize: iconSide, theme: UIColor(themeColor),
                             isActive: isActive, label: label,
                             secondaryLabel: hint, action: action, secondaryAction: longPressAction)
                 .frame(maxWidth: .infinity)
-                .frame(height: VideoActionBarLayout.buttonHeight)
+                .frame(height: buttonHeight)
             captionText(caption, isActive: isActive)
         }
         .frame(maxWidth: .infinity)
@@ -162,6 +161,7 @@ struct VideoActionBar: View {
 /// 原生 UIKit 按钮：轻点执行，按下时的高亮由系统处理。
 private struct VideoHoldButton: UIViewRepresentable {
     let icon: String
+    let iconSize: CGFloat
     let theme: UIColor
     let isActive: Bool
     let label: String
@@ -177,7 +177,7 @@ private struct VideoHoldButton: UIViewRepresentable {
         var config = UIButton.Configuration.filled()
         config.background.backgroundColor = isActive ? VideoActionPalette.background(theme: theme) : .tertiarySystemFill
         config.baseForegroundColor = isActive ? VideoActionPalette.foreground(theme: theme) : .label
-        config.image = Self.image(named: icon)
+        config.image = AppCustomIcon.uiImage(named: icon, canvasSide: iconSize)
         config.cornerStyle = .fixed
         config.background.cornerRadius = VideoActionBarLayout.cornerRadius
         config.contentInsets = .zero
@@ -190,18 +190,6 @@ private struct VideoHoldButton: UIViewRepresentable {
         button.accessibilityCustomActions = secondaryLabel.map {
             [UIAccessibilityCustomAction(name: $0, target: button, selector: #selector(HoldButton.accessibleSecondary))]
         }
-    }
-
-    /// 矢量素材按固定画布重绘一次后缓存，图标大小不随素材自带尺寸变化。
-    @MainActor private static var images: [String: UIImage] = [:]
-    @MainActor private static func image(named name: String) -> UIImage? {
-        if let cached = images[name] { return cached }
-        guard let source = UIImage(named: name) else { return nil }
-        let size = CGSize(width: VideoActionBarLayout.iconSize, height: VideoActionBarLayout.iconSize)
-        let image = UIGraphicsImageRenderer(size: size).image { _ in source.draw(in: CGRect(origin: .zero, size: size)) }
-            .withRenderingMode(.alwaysTemplate)
-        images[name] = image
-        return image
     }
 }
 

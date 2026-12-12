@@ -46,7 +46,7 @@ struct FollowCapsuleButton: View {
         compact ? .app(.footnote, weight: .medium) : .app(.subheadline, weight: .semibold)
     }
     private var iconFont: Font {
-        compact ? .app(.caption2, weight: .bold) : .app(.caption, weight: .bold)
+        compact ? .app(.caption2, weight: .semibold) : .app(.caption, weight: .semibold)
     }
     private var morphAnimation: Animation? {
         reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0)

@@ -192,7 +192,7 @@ struct LiveRoomView: View {
             if player.isOffline || player.errorMessage != nil {
                 VStack(spacing: 8) {
                     Label(player.isOffline ? "主播暂未开播" : "直播连接中断",
-                          systemImage: player.isOffline ? "moon.zzz" : "wifi.exclamationmark")
+                          systemImage: player.isOffline ? "moon.zzz" : AppSymbol.networkFailure)
                         .font(.app(.headline))
                     Button("重新连接", systemImage: "arrow.clockwise", action: reconnect)
                         .modifier(PlayerClearGlassButtonStyle())
@@ -245,7 +245,7 @@ struct LiveRoomView: View {
                             ) { _ in reconnect() },
                             UIAction(
                                 title: String(localized: "分享直播间"),
-                                image: UIImage(systemName: "square.and.arrow.up")
+                                image: AppCustomIcon.uiImage(.shareOutline)
                             ) { _ in
                                 isShareSheetPresented = true
                                 scheduleHide()
@@ -293,7 +293,7 @@ struct LiveRoomView: View {
                         LiveRoomIntroductionCard(room: player.room, isOffline: player.isOffline,
                                                  isExpanded: $isIntroductionExpanded)
                         if let error = player.errorMessage {
-                            Label(error, systemImage: "wifi.exclamationmark")
+                            Label(error, systemImage: AppSymbol.networkFailure)
                                 .font(.app(.callout))
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)

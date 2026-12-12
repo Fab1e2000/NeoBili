@@ -396,7 +396,7 @@ private struct SpacePage: View {
             LoadingTaskAnchor().padding(.vertical, 40)
         } else if let message = viewModel.videoPages.errorMessage, viewModel.videoPages.items.isEmpty {
             ContentUnavailableView {
-                Label("投稿加载失败", systemImage: "video.slash")
+                Label("投稿加载失败", systemImage: AppSymbol.loadFailure)
             } description: {
                 Text(message)
             } actions: {

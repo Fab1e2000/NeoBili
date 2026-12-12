@@ -94,7 +94,7 @@ struct AppUpdateSheet: View {
                     Label(Self.dateFormatter.string(from: date), systemImage: "calendar")
                 }
                 if let size = release.packageSize, size > 0 {
-                    Label(Self.byteFormatter.string(fromByteCount: size), systemImage: "arrow.down.doc")
+                    Label(Self.byteFormatter.string(fromByteCount: size), systemImage: "internaldrive")
                 }
             }
             .font(.app(.footnote))
@@ -133,7 +133,7 @@ struct AppUpdateSheet: View {
                 } label: {
                     Label(
                         String(localized: "在 \(installer.displayName) 中更新"),
-                        systemImage: "arrow.down.app"
+                        systemImage: AppSymbol.cache
                     )
                     .font(.app(.headline, weight: .semibold))
                     .frame(maxWidth: .infinity)
@@ -227,7 +227,7 @@ struct AppUpdateSheet: View {
             Menu {
                 downloadSourceMenuItems
             } label: {
-                Label(title, systemImage: "square.and.arrow.down")
+                Label(title, systemImage: AppSymbol.cache)
                     .font(.app(.headline, weight: .semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -238,7 +238,7 @@ struct AppUpdateSheet: View {
             Menu {
                 downloadSourceMenuItems
             } label: {
-                Label(title, systemImage: "square.and.arrow.down")
+                Label(title, systemImage: AppSymbol.cache)
                     .font(.app(.subheadline, weight: .medium))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)

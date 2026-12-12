@@ -36,7 +36,7 @@ struct WatchLaterView: View {
                 LoadingTaskAnchor()
             } else if let errorMessage, items.isEmpty {
                 ContentUnavailableView {
-                    Label("稍后再看加载失败", systemImage: "flag.slash")
+                    Label("稍后再看加载失败", systemImage: AppSymbol.loadFailure)
                 } description: {
                     Text(errorMessage)
                 } actions: {
@@ -45,7 +45,7 @@ struct WatchLaterView: View {
             } else if !isLoading, visibleItems.isEmpty, !model.hasMore, errorMessage == nil {
                 ContentUnavailableView(
                     items.isEmpty ? "稍后再看是空的" : "没有可显示的视频",
-                    systemImage: items.isEmpty ? "flag.checkered" : "rectangle.slash"
+                    systemImage: items.isEmpty ? AppSymbol.watchLater : AppSymbol.filteredEmpty
                 )
             } else {
                 ScrollView {
@@ -210,7 +210,7 @@ struct WatchLaterView: View {
                 model.selectedIDs = [target]
             })
         }
-        actions.append(menuRegistry.action("移出稍后再看", systemImage: "flag.slash", destructive: true, enabled: !busy, id: id) { target in
+        actions.append(menuRegistry.action("移出稍后再看", systemImage: AppSymbol.watchLaterRemove, destructive: true, enabled: !busy, id: id) { target in
             Task { await remove(ids: [target]) }
         })
         return UIMenu(children: actions)

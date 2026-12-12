@@ -227,7 +227,7 @@ struct DynamicCard: View {
                 onLike()
             } label: {
                 counter(
-                    icon: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
+                    customIcon: isLiked ? .like : .likeOutline,
                     text: countText(likeCount, zero: String(localized: "点赞")),
                     isHighlighted: isLiked
                 )
@@ -241,17 +241,25 @@ struct DynamicCard: View {
         .padding(.bottom, 10)
     }
 
-    private func counter(icon: String, text: String, isHighlighted: Bool = false) -> some View {
+    private func counter(
+        icon: String? = nil,
+        customIcon: AppCustomIcon? = nil,
+        text: String,
+        isHighlighted: Bool = false
+    ) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: icon)
+            if let customIcon {
+                AppCustomIconView(customIcon, matching: .caption)
+            } else if let icon {
+                Image(systemName: icon)
+            }
             Text(text)
                 .lineLimit(1)
                 .monospacedDigit()
         }
-        .font(.app(.caption))
+        .font(.app(.caption, weight: isHighlighted ? .semibold : .regular))
         .foregroundStyle(isHighlighted ? AnyShapeStyle(themeColor) : AnyShapeStyle(.secondary))
-        // `hand.thumbsup` 与 `hand.thumbsup.fill` 以及中文/数字的字形高度存在细微差异，
-        // 固定操作栏行高可避免点赞时卡片整体高度跳动。
+        // 固定操作栏行高可避免点赞状态与中文/数字切换时卡片整体高度跳动。
         .frame(height: actionRowHeight)
     }
 

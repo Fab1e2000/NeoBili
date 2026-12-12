@@ -248,13 +248,13 @@ struct CastPlaybackOverlay: View {
         VStack(spacing: compact ? 3 : 6) {
             if !compact {
                 Image(systemName: "tv.badge.wifi")
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.app(.title, weight: .semibold))
                     .foregroundStyle(.white)
             }
             HStack(spacing: 6) {
                 if compact {
                     Image(systemName: "tv.badge.wifi")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.app(.subheadline, weight: .semibold))
                         .foregroundStyle(.white)
                 }
                 Text(castSession.activeDevice?.name ?? String(localized: "投屏设备"))
@@ -362,7 +362,7 @@ struct CastPlaybackOverlay: View {
             }
             .frame(height: compact ? 24 : 32)
         } else if castSession.activeMedia?.kind == .live {
-            Label("直播投屏中", systemImage: "dot.radiowaves.left.and.right")
+            Label("直播投屏中", systemImage: AppSymbol.live)
                 .font(.app(.caption2))
                 .foregroundStyle(.white.opacity(0.8))
                 .frame(height: 20)

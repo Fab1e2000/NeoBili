@@ -72,8 +72,8 @@ struct FollowingUpStrip: View {
     private var allFollowingsCell: some View {
         Button(action: onOpenAll) {
             label(title: String(localized: "全部关注"), selected: false) {
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: 20))
+                Image(systemName: AppSymbol.followingFill)
+                    .font(.app(.title3))
                     .foregroundStyle(.secondary)
                     .frame(width: 52, height: 52)
                     .background(Color(uiColor: .tertiarySystemFill), in: Circle())

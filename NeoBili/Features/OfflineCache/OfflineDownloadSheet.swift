@@ -163,7 +163,7 @@ struct OfflineDownloadSheet: View {
                 if model.needsReplacement(in: cache.snapshot) { confirmsReplacement = true }
                 else { submit(replace: false) }
             } label: {
-                Label(model.isSubmitting ? "正在添加" : "开始缓存", systemImage: "arrow.down.to.line")
+                Label(model.isSubmitting ? "正在添加" : "开始缓存", systemImage: AppSymbol.cache)
                     .font(.app(.subheadline, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 44)
             }

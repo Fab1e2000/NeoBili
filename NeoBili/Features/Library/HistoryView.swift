@@ -33,7 +33,7 @@ struct HistoryView: View {
                 LoadingTaskAnchor()
             } else if let errorMessage = model.errorMessage, model.items.isEmpty {
                 ContentUnavailableView {
-                    Label("历史加载失败", systemImage: "clock.arrow.circlepath")
+                    Label("历史加载失败", systemImage: AppSymbol.loadFailure)
                 } description: {
                     Text(errorMessage)
                 } actions: {
@@ -42,7 +42,7 @@ struct HistoryView: View {
             } else if !model.hasMore, visibleItems.isEmpty {
                 ContentUnavailableView(
                     model.items.isEmpty ? "还没有观看记录" : "没有可显示的视频",
-                    systemImage: model.items.isEmpty ? "clock.arrow.circlepath" : "rectangle.slash"
+                    systemImage: model.items.isEmpty ? AppSymbol.history : AppSymbol.filteredEmpty
                 )
             } else {
                 ScrollView {
@@ -180,7 +180,7 @@ struct HistoryView: View {
                 model.selectedIDs = [target]
             })
         }
-        actions.append(menuRegistry.action("稍后再看", systemImage: "flag", id: id) { target in
+        actions.append(menuRegistry.action("稍后再看", systemImage: AppSymbol.watchLater, id: id) { target in
             guard let item = model.items.first(where: { $0.id == target }) else { return }
             WatchLaterAction.add(aid: item.asVideoSummary?.aid, bvid: item.asVideoSummary?.bvid,
                                  services: services, account: account, feedback: feedback)

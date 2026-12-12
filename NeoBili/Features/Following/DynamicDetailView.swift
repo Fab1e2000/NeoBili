@@ -201,7 +201,7 @@ struct DynamicDetailView: View {
 
             Button(action: toggleLike) {
                 counter(
-                    icon: feed.isLiked(entry) ? "hand.thumbsup.fill" : "hand.thumbsup",
+                    customIcon: feed.isLiked(entry) ? .like : .likeOutline,
                     text: countText(feed.likeCount(entry), zero: String(localized: "点赞")),
                     isHighlighted: feed.isLiked(entry)
                 )
@@ -215,14 +215,23 @@ struct DynamicDetailView: View {
         .padding(.bottom, 12)
     }
 
-    private func counter(icon: String, text: String, isHighlighted: Bool = false) -> some View {
+    private func counter(
+        icon: String? = nil,
+        customIcon: AppCustomIcon? = nil,
+        text: String,
+        isHighlighted: Bool = false
+    ) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: icon)
+            if let customIcon {
+                AppCustomIconView(customIcon, matching: .footnote)
+            } else if let icon {
+                Image(systemName: icon)
+            }
             Text(text)
                 .lineLimit(1)
                 .monospacedDigit()
         }
-        .font(.app(.footnote))
+        .font(.app(.footnote, weight: isHighlighted ? .semibold : .regular))
         .foregroundStyle(isHighlighted ? AnyShapeStyle(themeColor) : AnyShapeStyle(.secondary))
         .frame(height: actionRowHeight)
     }

@@ -62,7 +62,7 @@ struct NativeHomeVideoCard: UIViewRepresentable {
 
         init(pipeline: BiliImagePipeline = .live, resolveAvatar: @escaping @Sendable (Int) async -> URL? = { await OwnerAvatarCache.shared.url(for: $0) }) {
             cover = CardImageView(pipeline: pipeline)
-            avatar = CardImageView(symbol: "person.crop.circle", pipeline: pipeline)
+            avatar = CardImageView(symbol: AppSymbol.avatarPlaceholder, pipeline: pipeline)
             self.resolveAvatar = resolveAvatar
             super.init(frame: .zero)
             isUserInteractionEnabled = false

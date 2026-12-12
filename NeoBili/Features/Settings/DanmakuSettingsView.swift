@@ -7,13 +7,18 @@ struct DanmakuSettingsView: View {
     @AppStorage(DanmakuSettings.blockTopKey) private var blockTop = DanmakuSettings.defaultBlockTop
     @AppStorage(DanmakuSettings.blockBottomKey) private var blockBottom = DanmakuSettings.defaultBlockBottom
     @AppStorage(DanmakuSettings.coloredEnabledKey) private var colored = true
+    @ScaledMetric(relativeTo: .largeTitle) private var previewIconSize: CGFloat = 48
 
     var body: some View {
         Form {
             Section("实时预览") {
                 ZStack {
                     LinearGradient(colors: [Color(red: 0.13, green: 0.22, blue: 0.35), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image(systemName: "play.rectangle").font(.system(size: 48)).foregroundStyle(.white.opacity(0.2))
+                    Image(systemName: AppSymbol.videoPlaceholder)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: min(previewIconSize, 64), height: min(previewIconSize, 64))
+                        .foregroundStyle(.white.opacity(0.2))
                     DanmakuSettingsPreview(fontScale: fontScale, opacity: opacity, blockTop: blockTop, blockBottom: blockBottom, colored: colored)
                 }
                 .frame(height: 190)

@@ -35,7 +35,7 @@ struct FavoritesView: View {
         Group {
             if let errorMessage, folders.isEmpty {
                 ContentUnavailableView {
-                    Label("收藏加载失败", systemImage: "star.slash")
+                    Label("收藏加载失败", systemImage: AppSymbol.loadFailure)
                 } description: {
                     Text(errorMessage)
                 } actions: {
@@ -424,7 +424,7 @@ struct FavoriteFolderView: View {
                 LoadingTaskAnchor()
             } else if let errorMessage = model.errorMessage, model.items.isEmpty {
                 ContentUnavailableView {
-                    Label("内容加载失败", systemImage: "star.slash")
+                    Label("内容加载失败", systemImage: AppSymbol.loadFailure)
                 } description: {
                     Text(errorMessage)
                 } actions: {
@@ -559,7 +559,7 @@ struct FavoriteFolderView: View {
                 model.selectedIDs = [target]
             })
         }
-        actions.append(menuRegistry.action("稍后再看", systemImage: "flag", id: id) { target in
+        actions.append(menuRegistry.action("稍后再看", systemImage: AppSymbol.watchLater, id: id) { target in
             guard let media = model.items.first(where: { $0.id == target }) else { return }
             WatchLaterAction.add(aid: media.id, bvid: media.bvid, services: services, account: account, feedback: feedback)
         })

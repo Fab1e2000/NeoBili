@@ -19,10 +19,12 @@ struct PlayerGlassCircleLabel: View {
     var diameter: CGFloat = 44
     var symbolSize: CGFloat = 20
     var hitDiameter: CGFloat?
+    @ScaledMetric(relativeTo: .callout) private var scaleFactor: CGFloat = 1
 
     var body: some View {
+        let clampedScale = min(max(0.95, scaleFactor), 1.15)
         Image(systemName: symbol)
-            .font(.system(size: symbolSize, weight: .semibold))
+            .font(.system(size: symbolSize * clampedScale, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: diameter, height: diameter)
             .glassEffect(.clear.interactive(), in: Circle())
@@ -77,7 +79,7 @@ struct DanmakuBadge: View {
 
     var body: some View {
         Text("弹")
-            .font(.system(size: 15, weight: .bold))
+            .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(isEnabled ? Color.white : Color.white.opacity(0.4))
             .frame(width: 19, height: 21)
             .overlay {

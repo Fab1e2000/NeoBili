@@ -35,4 +35,5 @@ __pycache__/
 # Separate website and unused icon experiments; retain the production asset
 /website/
 /design/app-icon-2026/*.png
+/design/app-icon-2026/archive/
 !/design/app-icon-2026/Cards-production.png

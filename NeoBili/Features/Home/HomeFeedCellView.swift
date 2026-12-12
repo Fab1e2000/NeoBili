@@ -136,11 +136,22 @@ struct HomeFeedCellView: View {
         }
     }
 
+    @ViewBuilder
+    private func dislikeMenuLabel(_ title: LocalizedStringKey) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            if let image = AppCustomIcon.uiImage(.dislikeOutline) {
+                Image(uiImage: image)
+            }
+        }
+    }
+
     /// 照 PiliPlus：列出卡片自带的「我不想看」和「反馈」原因，选一个提交；末尾可撤销。
     @ViewBuilder
     private func uninterestedMenu(_ video: VideoSummary) -> some View {
         if account.isLoggedIn, let options = video.recommendationFeedback, options.hasReasons {
-            Menu("不感兴趣", systemImage: "hand.thumbsdown") {
+            Menu {
                 if let reasons = options.dislikeReasons {
                     Section("我不想看") { reasonButtons(reasons, video: video) }
                 }
@@ -154,20 +165,26 @@ struct HomeFeedCellView: View {
                         }
                     }
                 }
+            } label: {
+                dislikeMenuLabel("不感兴趣")
             }
             .disabled(viewModel.reportingIDs.contains(video.bvid))
         } else if account.isLoggedIn, video.isWebRecommendation {
-            Menu("不感兴趣", systemImage: "hand.thumbsdown") {
+            Menu {
                 Section("网页端暂不支持精细选择") {
-                    Button("点踩", systemImage: "hand.thumbsdown") { dislikeWeb(video, dislike: true) }
+                    Button { dislikeWeb(video, dislike: true) } label: { dislikeMenuLabel("点踩") }
                     Button("撤销", systemImage: "arrow.uturn.backward") { dislikeWeb(video, dislike: false) }
                 }
+            } label: {
+                dislikeMenuLabel("不感兴趣")
             }
             .disabled(viewModel.reportingIDs.contains(video.bvid))
         } else {
-            Button("不感兴趣", systemImage: "hand.thumbsdown") {
+            Button {
                 feedback.show(account.isLoggedIn ? String(localized: "这条推荐没有提供不感兴趣选项")
                               : String(localized: "账号未登录"))
+            } label: {
+                dislikeMenuLabel("不感兴趣")
             }
         }
     }

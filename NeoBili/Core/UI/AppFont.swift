@@ -121,7 +121,7 @@ extension Font {
     }
 }
 
-private extension Font.TextStyle {
+extension Font.TextStyle {
     var uiTextStyle: UIFont.TextStyle {
         switch self {
         case .largeTitle: .largeTitle

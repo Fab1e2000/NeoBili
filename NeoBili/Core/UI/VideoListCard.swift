@@ -131,7 +131,7 @@ private struct VideoListCardContent: View, Equatable {
 
                     if !showsDurationOnCover, !durationText.isEmpty {
                         HStack(spacing: VideoListCardLayout.metadataIconTextSpacing) {
-                            Image(systemName: "clock")
+                            Image(systemName: AppSymbol.duration)
                             Text(durationText)
                         }
                     }
@@ -187,7 +187,7 @@ struct AccessibleVideoListCard: View {
             Text(author)
                 .font(.app(.caption)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Label(durationText, systemImage: "clock")
+            Label(durationText, systemImage: AppSymbol.duration)
                 .font(.app(.caption2)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

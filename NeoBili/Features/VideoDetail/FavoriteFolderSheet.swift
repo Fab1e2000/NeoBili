@@ -32,7 +32,7 @@ struct FavoriteFolderSheet: View {
                     LoadingTaskAnchor().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let errorMessage {
                     ContentUnavailableView {
-                        Label("收藏夹加载失败", systemImage: "star.slash")
+                        Label("收藏夹加载失败", systemImage: AppSymbol.loadFailure)
                     } description: {
                         Text(errorMessage)
                     } actions: {

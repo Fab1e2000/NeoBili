@@ -383,7 +383,7 @@ struct VideoDescriptionCollection: UIViewRepresentable {
                 return controller
             } : nil
             return UIContextMenuConfiguration(identifier: nil, previewProvider: previewProvider) { [weak self] _ in
-                let action = UIAction(title: String(localized: "稍后再看"), image: UIImage(systemName: "flag")) { [weak self] _ in
+                let action = UIAction(title: String(localized: "稍后再看"), image: UIImage(systemName: AppSymbol.watchLater)) { [weak self] _ in
                     guard let self, let account = self.account, let feedback = self.feedback else { return }
                     WatchLaterAction.add(aid: video.aid, bvid: video.bvid, services: self.environment.applicationServices,
                                          account: account, feedback: feedback)
@@ -570,7 +570,7 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
                 playCountLabel.font = metaFont
                 durationLabel.font = metaFont
                 playIcon.image = Self.cachedSymbol("play.rectangle", font: metaFont)
-                clockIcon.image = Self.cachedSymbol("clock", font: metaFont)
+                clockIcon.image = Self.cachedSymbol(AppSymbol.duration, font: metaFont)
             }
             self.video = video; self.typeSize = typeSize; self.scale = scale
             // 两行标题按真实 CJK 行盒排版，和 `cardHeight` 的预留一致，汉字不会被裁切。

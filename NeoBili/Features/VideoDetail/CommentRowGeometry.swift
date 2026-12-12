@@ -509,8 +509,8 @@ struct CommentRowGeometry: Sendable {
         if let last = pictures.last { y = last.frame.maxY }
 
         let actions: [(String, String)] = [
-            comment.upAction?.like == true ? (String(localized: "UP 主觉得很赞"), "hand.thumbsup") : nil,
-            comment.upAction?.reply == true ? (String(localized: "UP 主回复过"), "bubble.left") : nil
+            comment.upAction?.like == true ? (String(localized: "UP 主觉得很赞"), AppCustomIcon.likeOutline.rawValue) : nil,
+            comment.upAction?.reply == true ? (String(localized: "UP 主回复过"), AppSymbol.comment) : nil
         ].compactMap { $0 }
         var interactionLabels: [Label] = []
         if !actions.isEmpty {
@@ -539,9 +539,9 @@ struct CommentRowGeometry: Sendable {
         }
         let likeLabel = label(model.likes > 0 ? model.likes.biliCountText : String(localized: "赞"),
             font: e.font(.caption, weight: model.liked ? .semibold : .regular), x: 0, y: y,
-            symbol: model.liked ? "hand.thumbsup.fill" : "hand.thumbsup", horizontal: 8)
+            symbol: model.liked ? AppCustomIcon.like.rawValue : AppCustomIcon.likeOutline.rawValue, horizontal: 8)
         let replyLabel = label(String(localized: "回复"), font: metaFont, x: 0, y: y,
-                               symbol: "arrowshape.turn.up.left", horizontal: 8)
+                               symbol: AppSymbol.comment, horizontal: 8)
         let controlsHeight = max(32, likeLabel.frame.height, replyLabel.frame.height)
         let likeWidth = max(44, likeLabel.frame.width)
         let replyWidth = e.allowsReply ? max(44, replyLabel.frame.width) : 0

@@ -5,6 +5,7 @@ import SwiftUI
 /// 各类服务与设置均在全屏导航栈内左右推入，支持边缘左滑返回「我的」。
 struct MineView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeColor) private var themeColor
     @Environment(AccountStore.self) private var account
     @Environment(NowPlayingStore.self) private var nowPlaying
     @Environment(AppUpdateStore.self) private var appUpdate: AppUpdateStore?
@@ -17,6 +18,7 @@ struct MineView: View {
     }
 
     @State private var loginSheet: LoginSheet?
+    @ScaledMetric(relativeTo: .largeTitle) private var loggedOutIconSize: CGFloat = 54
     @State private var path = NavigationPath()
     @State private var activeService: MineService?
     @State private var confirmLogout = false
@@ -30,7 +32,7 @@ struct MineView: View {
                     VStack { LoadingTaskAnchor(); standaloneOfflineEntry.padding() }
                 } else if account.isLoggedIn {
                     ContentUnavailableView {
-                        Label("账号信息暂未加载", systemImage: "wifi.exclamationmark")
+                        Label("账号信息暂未加载", systemImage: AppSymbol.networkFailure)
                     } description: {
                         Text(account.sessionError ?? String(localized: "登录信息已保留，可以重试加载。"))
                     } actions: {
@@ -109,7 +111,9 @@ struct MineView: View {
     private var loggedOutView: some View {
         VStack(spacing: 14) {
             Image(systemName: "person.crop.circle.badge.exclamationmark")
-                .font(.system(size: 54))
+                .resizable()
+                .scaledToFit()
+                .frame(width: min(loggedOutIconSize, 72), height: min(loggedOutIconSize, 72))
                 .foregroundStyle(.secondary)
 
             Text("尚未登录")
@@ -148,26 +152,26 @@ struct MineView: View {
 
             Section {
                 serviceRow(
-                    icon: "arrow.down.circle.fill",
-                    color: .green,
+                    icon: MainTab.offlineCache.systemImage,
+                    color: themeColor,
                     title: String(localized: "离线缓存"),
                     service: .offlineCache
                 )
                 serviceRow(
-                    icon: "star.fill",
-                    color: .orange,
+                    icon: MainTab.favorites.systemImage,
+                    color: themeColor,
                     title: String(localized: "收藏"),
                     service: .favorites
                 )
                 serviceRow(
-                    icon: "clock.arrow.circlepath",
-                    color: .blue,
+                    icon: MainTab.history.systemImage,
+                    color: themeColor,
                     title: String(localized: "历史记录"),
                     service: .history
                 )
                 serviceRow(
-                    icon: "flag.checkered",
-                    color: .pink,
+                    icon: MainTab.watchLater.systemImage,
+                    color: themeColor,
                     title: String(localized: "稍后再看"),
                     service: .watchLater
                 )
@@ -180,10 +184,10 @@ struct MineView: View {
     /// 未登录或会话恢复阶段使用的独立离线缓存入口按钮。
     private var standaloneOfflineEntry: some View {
         Button { pushService(.offlineCache) } label: {
-            Label("离线缓存", systemImage: "arrow.down.circle.fill")
+            Label("离线缓存", systemImage: AppSymbol.cacheFill)
         }
         .buttonStyle(.bordered)
-        .tint(.green)
+        .tint(themeColor)
     }
 
     /// 个人资料竖排展示，昵称与等级、会员和硬币徽章各占一行。

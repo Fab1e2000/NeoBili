@@ -176,7 +176,7 @@ private struct LiveFeedPage: View {
             }
         } else {
             ContentUnavailableView {
-                Label("暂时没有直播", systemImage: "dot.radiowaves.left.and.right")
+                Label("暂时没有直播", systemImage: AppSymbol.live)
             }
         }
     }
