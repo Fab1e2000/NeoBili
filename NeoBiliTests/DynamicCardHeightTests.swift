@@ -89,7 +89,12 @@ final class DynamicCardHeightTests: XCTestCase {
         .environment(\.dynamicTypeSize, dynamicTypeSize)
 
         let host = UIHostingController(rootView: root)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            XCTFail("缺少活跃的 UIWindowScene", file: file, line: line)
+            return
+        }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true }

@@ -36,41 +36,43 @@ final class CommentEmoteStore {
     @ObservationIgnored private let maximumPixelDimension: CGFloat
     @ObservationIgnored private let scaledCache: ImageMemoryCache<RenderRequest, UIImage>
 
+    private nonisolated static func defaultLoad(_ url: URL) async throws -> UIImage {
+        let pipeline = BiliImagePipeline.live
+        let pixelSize = ImagePixelSize(points: CGSize(width: 192, height: 192), scale: 1)
+        let data: Data
+        if let pixelSize, let resized = BiliImageLoader.cdnResizedURL(for: url, pixelSize: pixelSize) {
+            do { data = try await pipeline.download(resized) }
+            catch {
+                guard !Task.isCancelled else { throw error }
+                data = try await pipeline.download(url)
+            }
+        } else {
+            data = try await pipeline.download(url)
+        }
+        try await pipeline.decodeGate.enter()
+        do {
+            try Task.checkCancellation()
+            let decoding = Task.detached(priority: .utility) {
+                try Task.checkCancellation()
+                guard let decoded = ImageDownsampling.decode(data, fitting: pixelSize) else {
+                    throw BiliAPIError.invalidURL
+                }
+                return UIImage(cgImage: decoded)
+            }
+            let image = try await withTaskCancellationHandler {
+                try await decoding.value
+            } onCancel: { decoding.cancel() }
+            await pipeline.decodeGate.leave()
+            return image
+        } catch {
+            await pipeline.decodeGate.leave()
+            throw error
+        }
+    }
+
     init(maximumOriginalBytes: Int = 16 * 1024 * 1024,
          notifications: NotificationCenter = .default,
-         loader: @escaping @Sendable (URL) async throws -> UIImage = { url in
-             let pipeline = BiliImagePipeline.live
-             let pixelSize = ImagePixelSize(points: CGSize(width: 192, height: 192), scale: 1)
-             let data: Data
-             if let pixelSize, let resized = BiliImageLoader.cdnResizedURL(for: url, pixelSize: pixelSize) {
-                 do { data = try await pipeline.download(resized) }
-                 catch {
-                     guard !Task.isCancelled else { throw error }
-                     data = try await pipeline.download(url)
-                 }
-             } else {
-                 data = try await pipeline.download(url)
-             }
-             try await pipeline.decodeGate.enter()
-             do {
-                 try Task.checkCancellation()
-                 let decoding = Task.detached(priority: .utility) {
-                     try Task.checkCancellation()
-                     guard let decoded = ImageDownsampling.decode(data, fitting: pixelSize) else {
-                         throw BiliAPIError.invalidURL
-                     }
-                     return UIImage(cgImage: decoded)
-                 }
-                 let image = try await withTaskCancellationHandler {
-                     try await decoding.value
-                 } onCancel: { decoding.cancel() }
-                 await pipeline.decodeGate.leave()
-                 return image
-             } catch {
-                 await pipeline.decodeGate.leave()
-                 throw error
-             }
-         }) {
+         loader: @escaping @Sendable (URL) async throws -> UIImage = CommentEmoteStore.defaultLoad) {
         let budget = max(4096, maximumOriginalBytes)
         let cache = ImageMemoryCache<URL, UIImage>(maximumBytes: budget, maximumEntries: 256)
         let variants = ImageMemoryCache<RenderRequest, UIImage>(maximumBytes: Self.scaledByteBudget, maximumEntries: 800)
@@ -312,22 +314,29 @@ struct CommentEmoteText: View {
             return (Text(text), false)
         }
         var hasMissingImages = false
-        let text = CommentEmoteSegments.prepared(message: message, emotes: emotes)
-            .reduce(Text(verbatim: "")) { partial, segment in
+        let segments = CommentEmoteSegments.prepared(message: message, emotes: emotes)
+        guard !segments.isEmpty else { return (Text(verbatim: ""), false) }
+        var interpolation = LocalizedStringKey.StringInterpolation(literalCapacity: 0, interpolationCount: segments.count)
+        for segment in segments {
             switch segment {
             case .text(let value):
-                return partial + Text(CommentLinks.attributed(value, metadata: [:], includesTimes: timeJump != nil))
+                interpolation.appendInterpolation(
+                    Text(CommentLinks.attributed(value, metadata: [:], includesTimes: timeJump != nil))
+                )
             case .emote(let literal, let emote):
-                guard let url = emote.secureURL, let font = scaledFont else { return partial + Text(literal) }
+                guard let url = emote.secureURL, let font = scaledFont else {
+                    interpolation.appendInterpolation(Text(verbatim: literal))
+                    continue
+                }
                 let size = Self.renderSize(for: emote, font: font, scale: displayScale, constrainedToLineBox: true)
                 let baseline = Self.baseline(for: emote, height: size.points.height, font: font)
                 let bitmap = store.image(for: url, size: size)
                 if bitmap == nil { hasMissingImages = true }
                 let image = bitmap ?? Self.placeholder(size: size)
-                return partial + Text(Image(uiImage: image)).baselineOffset(baseline)
+                interpolation.appendInterpolation(Text(Image(uiImage: image)).baselineOffset(baseline))
             }
         }
-        return (text, hasMissingImages)
+        return (Text(LocalizedStringKey(stringInterpolation: interpolation)), hasMissingImages)
     }
 
     private static let placeholders: NSCache<NSString, UIImage> = {

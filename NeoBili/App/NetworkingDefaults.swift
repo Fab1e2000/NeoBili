@@ -6,14 +6,18 @@ import Foundation
 // Data initializers accept the same dependencies explicitly.
 
 extension APIClient {
+    private static func liveAuthenticatedSnapshot() async -> DeviceIdentity.AuthenticatedRequestSnapshot {
+        await DeviceIdentity.shared.authenticatedRequestSnapshot()
+    }
+
+    private static func liveAppAccount() async -> DeviceIdentity.AppRequestAccount {
+        await DeviceIdentity.shared.appAccount()
+    }
+
     init(session: URLSession = AppNetwork.session,
          appEncoder: any AppRequestEncoding = AppRequestEncoder(),
-         authentication: @escaping @Sendable () async -> DeviceIdentity.AuthenticatedRequestSnapshot = {
-             await DeviceIdentity.shared.authenticatedRequestSnapshot()
-         },
-         appAuthentication: @escaping @Sendable () async -> DeviceIdentity.AppRequestAccount = {
-             await DeviceIdentity.shared.appAccount()
-         },
+         authentication: @escaping @Sendable () async -> DeviceIdentity.AuthenticatedRequestSnapshot = Self.liveAuthenticatedSnapshot,
+         appAuthentication: @escaping @Sendable () async -> DeviceIdentity.AppRequestAccount = Self.liveAppAccount,
          appHeaders: @escaping @Sendable (UUID) async throws -> [String: String] = { session in
              guard !AppNetwork.isRegression else { return [:] }
              return try await DeviceIdentity.shared.appRequestHeaders(expectedSessionID: session)

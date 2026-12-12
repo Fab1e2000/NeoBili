@@ -1,5 +1,6 @@
 import NeoBiliDomain
 import SwiftUI
+import Synchronization
 import UIKit
 import XCTest
 @testable import NeoBili
@@ -49,8 +50,12 @@ final class OfflineReentryTests: XCTestCase {
     /// `S1 <-> S2` 之间陷入主线程布局死循环。单调扩大的测量策略应快速收敛并正常显示完整封面。
     func testCachedFitImageDoesNotOscillateLayoutOnReentry() async throws {
         let containerSize = CGSize(width: 393, height: 221)
-        let window = UIWindow(frame: CGRect(origin: .zero, size: containerSize))
-        let scale = window.screen.scale
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: containerSize)
+        let scale = scene.screen.scale
         let coverURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("offline-cover-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: coverURL) }
@@ -151,12 +156,12 @@ final class OfflineReentryTests: XCTestCase {
         defer { store.close() }
         let first = makeDescriptor(idSuffix: "first", cid: 1)
         let second = makeDescriptor(idSuffix: "second", cid: 2)
-        var resumeSecond: CheckedContinuation<OfflinePlaybackDescriptor, Never>?
+        let resumeSecond = Mutex<CheckedContinuation<OfflinePlaybackDescriptor, Never>?>(nil)
 
         let service = OfflineCacheService(playback: { id in
             if id == first.entry.id { return first }
             return await withCheckedContinuation { continuation in
-                resumeSecond = continuation
+                resumeSecond.withLock { $0 = continuation }
             }
         })
 
@@ -166,11 +171,11 @@ final class OfflineReentryTests: XCTestCase {
         let openSecond = Task {
             try await store.openOffline(second.entry.id, service: service, from: "offline-second")
         }
-        while resumeSecond == nil { await Task.yield() }
+        while resumeSecond.withLock({ $0 == nil }) { await Task.yield() }
 
         // 旧页面退出完成并清理，不应取消正在打开的新离线视频。
         store.finishDismissal()
-        resumeSecond?.resume(returning: second)
+        resumeSecond.withLock({ $0 })?.resume(returning: second)
         try await openSecond.value
 
         XCTAssertEqual(store.offline?.entry.id, second.entry.id)

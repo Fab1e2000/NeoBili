@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 import UIKit
 import XCTest
 @testable import NeoBili
@@ -12,7 +13,7 @@ final class UserRelationStoreTests: XCTestCase {
         let accountSession = UUID()
         let likeStore = VideoLikeStore()
         let relationStore = UserRelationStore()
-        var recordedWrites: [(Int, Bool)] = []
+        let recordedWrites = Mutex<[(Int, Bool)]>([])
 
         var services = ApplicationServices(
             session: .init(
@@ -25,7 +26,7 @@ final class UserRelationStoreTests: XCTestCase {
             try JSONDecoder().decode(MemberCard.self, from: Data(#"{"mid":"8801","name":"测试UP","follower":1200}"#.utf8))
         }
         services.video.modifyRelationOperation = { mid, follow in
-            recordedWrites.append((mid, follow))
+            recordedWrites.withLock { $0.append((mid, follow)) }
         }
         services.community.spaceProfileOperation = { mid in
             Self.makeSpaceCard(mid: mid, isFollowing: true)
@@ -70,7 +71,7 @@ final class UserRelationStoreTests: XCTestCase {
         let liveModel = LiveRoomFollowModel(
             relationStore: relationStore,
             cardLoader: { Self.makeSpaceCard(mid: $0, isFollowing: true) },
-            relationWriter: { mid, follow in recordedWrites.append((mid, follow)) }
+            relationWriter: { mid, follow in recordedWrites.withLock { $0.append((mid, follow)) } }
         )
         await liveModel.load(liveContext)
         XCTAssertEqual(liveModel.displayedIsFollowing, true)
@@ -102,10 +103,11 @@ final class UserRelationStoreTests: XCTestCase {
         )
         await secondVideoModel.loadExtras()
         XCTAssertEqual(secondVideoModel.displayedFollowState, true, "同会话内显式关注应优先于延迟刷新的旧服务端快照")
-        XCTAssertEqual(recordedWrites.count, 2)
-        XCTAssertEqual(recordedWrites[0].0, creatorMid)
-        XCTAssertEqual(recordedWrites[0].1, false)
-        XCTAssertEqual(recordedWrites[1].1, true)
+        let writes = recordedWrites.withLock { $0 }
+        XCTAssertEqual(writes.count, 2)
+        XCTAssertEqual(writes[0].0, creatorMid)
+        XCTAssertEqual(writes[0].1, false)
+        XCTAssertEqual(writes[1].1, true)
     }
 
     func testFailedFollowModificationRollsBackLocalAndSharedRelationStore() async {
@@ -152,7 +154,7 @@ final class UserRelationStoreTests: XCTestCase {
     func testOwnAccountRejectsFollowMutationOnVideoSpaceAndLive() async {
         let myMid = 42
         let accountSession = UUID()
-        var writeCount = 0
+        let writeCount = Mutex(0)
         let relationStore = UserRelationStore()
 
         var services = ApplicationServices(
@@ -161,7 +163,7 @@ final class UserRelationStoreTests: XCTestCase {
                 homeAccount: { .init(accountID: myMid, hasAppCredential: true) }
             )
         )
-        services.video.modifyRelationOperation = { _, _ in writeCount += 1 }
+        services.video.modifyRelationOperation = { _, _ in writeCount.withLock { $0 += 1 } }
 
         let detail = Self.makeDetail(bvid: "BV1self", aid: 301, ownerMid: myMid)
         let detailModel = VideoDetailViewModel(
@@ -175,7 +177,7 @@ final class UserRelationStoreTests: XCTestCase {
             fetchRelation: { _, _ in VideoRelation(attention: false) }
         )
         await detailModel.setFollow(true, isLoggedIn: true, currentAccountID: myMid)
-        XCTAssertEqual(writeCount, 0)
+        XCTAssertEqual(writeCount.withLock { $0 }, 0)
         XCTAssertEqual(detailModel.actionMessage, String(localized: "不能关注自己"))
 
         let spaceContext = SpaceViewModel.FollowContext(sessionID: accountSession, isLoggedIn: true, accountID: myMid)
@@ -183,17 +185,17 @@ final class UserRelationStoreTests: XCTestCase {
         spaceModel.setFollowContext(spaceContext)
         let spaceMessage = await spaceModel.setFollow(true, spaceContext)
         XCTAssertEqual(spaceMessage, String(localized: "不能关注自己"))
-        XCTAssertEqual(writeCount, 0)
+        XCTAssertEqual(writeCount.withLock { $0 }, 0)
 
         let liveContext = LiveRoomFollowModel.Context(mid: myMid, sessionID: accountSession, isLoggedIn: true, accountID: myMid)
         let liveModel = LiveRoomFollowModel(
             relationStore: relationStore,
             cardLoader: { Self.makeSpaceCard(mid: $0, isFollowing: false) },
-            relationWriter: { _, _ in writeCount += 1 }
+            relationWriter: { _, _ in writeCount.withLock { $0 += 1 } }
         )
         let liveMessage = await liveModel.setFollow(true, liveContext)
         XCTAssertEqual(liveMessage, String(localized: "不能关注自己"))
-        XCTAssertEqual(writeCount, 0)
+        XCTAssertEqual(writeCount.withLock { $0 }, 0)
     }
 
     func testAccountLogoutResetsUserRelationStoreAndDropsLateSessionWrites() async throws {

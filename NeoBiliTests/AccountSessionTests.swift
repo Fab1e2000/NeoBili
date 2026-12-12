@@ -1,5 +1,6 @@
 @testable import NeoBiliData
 @testable import NeoBiliDomain
+import Synchronization
 import XCTest
 @testable import NeoBili
 
@@ -223,23 +224,23 @@ final class AccountSessionTests: XCTestCase {
 extension AccountSessionTests {
     func testOfflineSessionKeepsCredentialsAndRecoversOnRetry() async throws {
         let defaults = try temporaryDefaults()
-        var online = false
+        let online = Mutex(false)
         let payload = try profile()
         let client = AccountSessionClient(
             credentials: { AccountCredentialsSnapshot(hasCredentials: true, accountID: 42) },
             save: { _, _ in }, clear: {},
-            profile: { if !online { throw URLError(.notConnectedToInternet) }; return payload }
+            profile: { if !online.withLock({ $0 }) { throw URLError(.notConnectedToInternet) }; return payload }
         )
         let account = AccountStore(client: client, defaults: defaults, likeStore: VideoLikeStore(), monitorNetwork: false)
         await account.restoreSessionIfNeeded()
         XCTAssertTrue(account.isLoggedIn)
         XCTAssertFalse(account.isRestoringSession)
         XCTAssertNotNil(account.sessionError)
-        online = true
+        online.withLock { $0 = true }
         await account.retrySessionIfNeeded()
         XCTAssertEqual(account.profile?.mid, 42)
         XCTAssertNil(account.sessionError)
-        online = false
+        online.withLock { $0 = false }
         let restored = AccountStore(client: client, defaults: defaults, likeStore: VideoLikeStore(), monitorNetwork: false)
         await restored.restoreSessionIfNeeded()
         XCTAssertEqual(restored.profile?.mid, 42, "同账号可使用缓存资料离线启动")

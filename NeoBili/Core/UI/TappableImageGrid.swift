@@ -98,12 +98,13 @@ struct TappableImageGrid: View {
             // 卡片整体也挂着"点进详情"的手势，这里的手势在内层，优先响应。
             .contentShape(Rectangle())
             .onTapGesture {
+                let registry = sources
                 openImageViewer(ImageViewerPayload(
                     images: items.map(\.viewerImage),
                     startIndex: position,
-                    placeholders: sources.currentImages(),
-                    sourceViewProvider: { [weak sources] targetIndex in
-                        sources?.view(at: targetIndex)
+                    placeholders: registry.currentImages(),
+                    sourceViewProvider: { [weak registry] targetIndex in
+                        registry?.view(at: targetIndex)
                     }
                 ))
             }
