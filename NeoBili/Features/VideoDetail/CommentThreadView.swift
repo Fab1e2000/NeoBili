@@ -36,6 +36,7 @@ private struct CommentThreadHost: ViewModifier {
             .sheet(item: $root) { comment in
                 CommentThreadView(root: comment, viewModel: viewModel)
                     .environment(\.commentBottomInset, 0)
+                    .appTextSize()
             }
     }
 }

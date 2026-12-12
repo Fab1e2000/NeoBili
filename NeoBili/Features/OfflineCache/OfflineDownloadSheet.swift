@@ -56,7 +56,7 @@ struct OfflineDownloadSheet: View {
                         HStack(spacing: 12) {
                             Text(error).font(.app(.footnote)).foregroundStyle(.secondary)
                             Spacer()
-                            Button("重新加载") {
+                            Button("重试") {
                                 if model.shouldRetryScope { model.retryScope() }
                                 else { Task { await model.load() } }
                             }
@@ -64,7 +64,7 @@ struct OfflineDownloadSheet: View {
                         }
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, AppLayout.standardPageInset)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
@@ -90,7 +90,7 @@ struct OfflineDownloadSheet: View {
                                 }
                                 .buttonStyle(.plain)
                                 .videoPickerSelection(model.selected.contains(video.id))
-                                .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
+                                .padding(.horizontal, AppLayout.standardPageInset)
                                 .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
                                 .id(video.id)
                             }
@@ -105,7 +105,10 @@ struct OfflineDownloadSheet: View {
             .leftEdgeTapDeadZone()
             .navigationTitle("缓存视频").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly)
+                }
             }
             .safeAreaBar(edge: .bottom, spacing: 0) { confirmationBar }
             .confirmationDialog("替换已有缓存画质？", isPresented: $confirmsReplacement, titleVisibility: .visible) {
@@ -171,7 +174,7 @@ struct OfflineDownloadSheet: View {
             .tint(accent)
             .disabled(cannotSubmit)
         }
-        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 10)
+        .padding(.horizontal, AppLayout.standardPageInset).padding(.top, 14).padding(.bottom, 10)
     }
 
     private var selectedDuration: some View {

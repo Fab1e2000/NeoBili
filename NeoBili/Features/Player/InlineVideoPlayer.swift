@@ -155,6 +155,7 @@ struct InlineVideoPlayer: View {
                     mediaTitle: videoTitle.isEmpty ? viewModel.bvid : videoTitle,
                     onSelectDevice: { manualCastTarget = castSession.selectedTarget(for: castMediaID, device: $0) }
                 )
+                .appTextSize()
             }
         }
         .onAppear { syncDanmaku() }

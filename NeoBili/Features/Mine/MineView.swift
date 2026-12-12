@@ -144,10 +144,8 @@ struct MineView: View {
             Section {
                 profileCard(profile)
             }
-            // 头部是一张自己排版的卡片，不该套 List 行那套内边距、分隔线和
-            // 点按高亮，所以把行样式整个撤掉，由卡片自己决定留白。
-            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 16, trailing: 16))
-            .listRowBackground(Color.clear)
+            // 与下方「我的服务」共用原生分组卡片的左右边线、底色和连续圆角，上下严格对齐。
+            .listRowInsets(EdgeInsets(top: 20, leading: 16, bottom: 20, trailing: 16))
             .listRowSeparator(.hidden)
 
             Section {
@@ -206,39 +204,19 @@ struct MineView: View {
                 .lineLimit(1)
 
             HStack(spacing: 8) {
-                badge("LV\(profile.level)", background: Color(uiColor: .systemGray))
+                ProfileIdentityBadge(text: "LV\(profile.level)", style: .level)
 
                 if profile.isVIP {
-                    badge(String(localized: "大会员"), background: Color(red: 0.98, green: 0.45, blue: 0.09))
+                    ProfileIdentityBadge(text: String(localized: "大会员"), style: .vip)
                 }
 
-                badge(
-                    String(format: String(localized: "%.1f 硬币"), profile.coins),
-                    background: Color(uiColor: .tertiarySystemFill),
-                    foreground: .secondary
+                ProfileIdentityBadge(
+                    text: String(format: String(localized: "%.1f硬币"), profile.coins),
+                    style: .neutral
                 )
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
-        .background(
-            Color(uiColor: .secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
-    }
-
-    /// 资料徽章共用字号、内边距和圆角。
-    private func badge(
-        _ text: String,
-        background: Color,
-        foreground: Color = .white
-    ) -> some View {
-        Text(text)
-            .font(.app(.caption2, weight: .semibold))
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(background, in: Capsule())
     }
 
     /// 系统设置风格的服务入口行：圆角彩色底 + SF Symbol + 标题，点击推入下一级页面。
@@ -257,7 +235,7 @@ struct MineView: View {
                     .background(color, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                 Text(title)
-                    .font(.app(.subheadline))
+                    .font(.app(.body))
                     .foregroundStyle(.primary)
             }
             .padding(.vertical, 2)

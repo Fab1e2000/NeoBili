@@ -67,7 +67,7 @@ struct AppUpdateSheet: View {
                     .padding(16)
                     .background(
                         Color(uiColor: .secondarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous)
                     )
                 }
 
@@ -104,7 +104,7 @@ struct AppUpdateSheet: View {
         .padding(16)
         .background(
             Color(uiColor: .secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            in: RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous)
         )
     }
 
@@ -209,7 +209,7 @@ struct AppUpdateSheet: View {
             .padding(14)
             .background(
                 Color(uiColor: .secondarySystemGroupedBackground),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                in: RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous)
             )
         case .failed(let message):
             VStack(alignment: .leading, spacing: 8) {

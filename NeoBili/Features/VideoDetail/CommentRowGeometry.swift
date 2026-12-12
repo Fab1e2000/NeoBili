@@ -223,6 +223,8 @@ final class CommentTextLayout: @unchecked Sendable {
             }
         } else {
             canExpand = false
+            container.maximumNumberOfLines = CommentLayout.previewReplyMaxLines
+            container.lineBreakMode = .byTruncatingTail
             glyphs = manager.glyphRange(for: container)
         }
         let used = manager.usedRect(for: container)
@@ -342,15 +344,23 @@ struct CommentRowGeometry: Sendable {
         let text: CommentTextLayout
     }
     struct Label: Sendable {
+        enum Alignment: Sendable {
+            case leading
+            case center
+            case trailing
+        }
+
         let frame: CGRect
         let title: String
         let font: UIFont
         var symbol: String? = nil
         var textWidth: CGFloat
         var trailingSymbol = false
+        var alignment: Alignment = .leading
 
         var symbolSide: CGFloat { symbol == nil ? 0 : font.pointSize * (trailingSymbol ? 0.78 : 1) }
         var symbolSpacing: CGFloat { symbol == nil ? 0 : (trailingSymbol ? 2 : 4) }
+        var contentWidth: CGFloat { textWidth + symbolSide + symbolSpacing }
     }
     struct Picture: Sendable {
         let frame: CGRect
@@ -490,10 +500,11 @@ struct CommentRowGeometry: Sendable {
         if body.canExpand {
             let button = label(model.expanded ? String(localized: "收起") : String(localized: "展开"),
                                font: e.font(.caption, weight: .medium), x: x, y: y)
-            let frame = CGRect(x: x, y: y + CommentLayout.textVerticalSpacing,
-                               width: max(44, button.frame.width), height: max(44, button.frame.height))
+            // 布局盒保持真实行高以紧贴截断正文，44×44 触控热区由按钮自身 `point(inside:)` 扩展。
+            let frame = CGRect(x: x, y: y + 4,
+                               width: max(44, button.frame.width), height: button.frame.height)
             expansion = Label(frame: frame, title: button.title, font: button.font, textWidth: button.textWidth)
-            y = frame.maxY
+            y = frame.maxY + 2
         } else { expansion = nil }
         let imageCount = comment.pictures.count
         let gridWidth = max(1, width - inset)
@@ -539,25 +550,43 @@ struct CommentRowGeometry: Sendable {
         }
         let likeLabel = label(model.likes > 0 ? model.likes.biliCountText : String(localized: "赞"),
             font: e.font(.caption, weight: model.liked ? .semibold : .regular), x: 0, y: y,
-            symbol: model.liked ? AppCustomIcon.like.rawValue : AppCustomIcon.likeOutline.rawValue, horizontal: 8)
+            symbol: model.liked ? AppCustomIcon.like.rawValue : AppCustomIcon.likeOutline.rawValue)
         let replyLabel = label(String(localized: "回复"), font: metaFont, x: 0, y: y,
-                               symbol: AppSymbol.comment, horizontal: 8)
-        let controlsHeight = max(32, likeLabel.frame.height, replyLabel.frame.height)
-        let likeWidth = max(44, likeLabel.frame.width)
-        let replyWidth = e.allowsReply ? max(44, replyLabel.frame.width) : 0
-        let reserved = likeWidth + (e.allowsReply ? 8 + replyWidth : 0)
-        let measuredMeta = e.aligned((metadataText as NSString).size(withAttributes: [.font: metaFont]).width)
-        let metaWidth = min(max(0, width - reserved - 12), measuredMeta)
+                               symbol: AppSymbol.comment)
         let metaLineHeight = e.aligned(max(metaFont.lineHeight, CJKTextMetrics.metrics(for: metaFont).lineHeight))
+        let controlsHeight = max(24, metaLineHeight, likeLabel.frame.height, replyLabel.frame.height)
+        let trailingEdge = x + width
+        let likeContentWidth = e.aligned(likeLabel.contentWidth)
+        let likeWidth = max(44, likeContentWidth)
+        let replyContentWidth = e.aligned(replyLabel.contentWidth)
+        let replyWidth = e.allowsReply ? max(44, replyContentWidth) : 0
+        let actionGap: CGFloat = 16
+
+        let replyFrame: CGRect?
+        let likeFrame: CGRect
+        if e.allowsReply {
+            let rFrame = CGRect(x: trailingEdge - replyWidth, y: y, width: replyWidth, height: controlsHeight)
+            replyFrame = rFrame
+            let replyVisualMinX = trailingEdge - replyContentWidth
+            let likeMaxX = min(rFrame.minX - 4, replyVisualMinX - actionGap)
+            likeFrame = CGRect(x: likeMaxX - likeWidth, y: y, width: likeWidth, height: controlsHeight)
+        } else {
+            replyFrame = nil
+            likeFrame = CGRect(x: trailingEdge - likeWidth, y: y, width: likeWidth, height: controlsHeight)
+        }
+
+        let measuredMeta = e.aligned((metadataText as NSString).size(withAttributes: [.font: metaFont]).width)
+        let metaWidth = min(max(0, likeFrame.minX - x - 8), measuredMeta)
         metadata = Label(
             frame: CGRect(x: x, y: y + (controlsHeight - metaLineHeight) / 2, width: metaWidth, height: metaLineHeight),
             title: metadataText, font: metaFont, symbol: nil, textWidth: measuredMeta
         )
-        let controlsX = x + metaWidth + (metaWidth > 0 ? 12 : 0)
-        like = Label(frame: CGRect(x: controlsX, y: y, width: likeWidth, height: controlsHeight),
-                     title: likeLabel.title, font: likeLabel.font, symbol: likeLabel.symbol, textWidth: likeLabel.textWidth)
-        reply = e.allowsReply ? Label(frame: CGRect(x: like.frame.maxX + 8, y: y, width: replyWidth, height: controlsHeight),
-                                     title: replyLabel.title, font: replyLabel.font, symbol: replyLabel.symbol, textWidth: replyLabel.textWidth) : nil
+        like = Label(frame: likeFrame, title: likeLabel.title, font: likeLabel.font,
+                     symbol: likeLabel.symbol, textWidth: likeLabel.textWidth, alignment: .trailing)
+        reply = replyFrame.map {
+            Label(frame: $0, title: replyLabel.title, font: replyLabel.font,
+                  symbol: replyLabel.symbol, textWidth: replyLabel.textWidth, alignment: .trailing)
+        }
         y += controlsHeight
 
         if model.count > 0 {
@@ -580,8 +609,9 @@ struct CommentRowGeometry: Sendable {
                 let font = e.font(.footnote, weight: .semibold)
                 var action = label(title, font: font, x: innerX, y: y, symbol: "chevron.right")
                 action.trailingSymbol = true
-                let width = min(innerWidth, max(44, e.aligned(action.textWidth + action.symbolSide + action.symbolSpacing)))
-                let frame = CGRect(x: innerX, y: y, width: width, height: max(32, action.frame.height))
+                let actionWidth = min(innerWidth, max(44, e.aligned(action.contentWidth)))
+                // 使用真实文字行高保证灰框上下内边距对称，44pt 垂直热区由按钮自身扩展。
+                let frame = CGRect(x: innerX, y: y, width: actionWidth, height: action.frame.height)
                 allReplies = Label(frame: frame, title: title, font: font, symbol: action.symbol,
                                    textWidth: action.textWidth, trailingSymbol: true)
                 y = frame.maxY

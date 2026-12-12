@@ -117,6 +117,7 @@ struct CastDevicePickerSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .leftEdgeTapDeadZone()
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("投屏到设备")
             .navigationBarTitleDisplayMode(.inline)
@@ -152,7 +153,7 @@ struct CastDevicePickerSheet: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "tv")
-                    .font(.title3)
+                    .font(.app(.title3))
                     .foregroundStyle(.tint)
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {

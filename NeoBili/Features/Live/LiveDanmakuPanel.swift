@@ -87,7 +87,7 @@ struct LiveDanmakuPanel: View {
     }
 
     private static func popularityText(_ value: Int) -> String {
-        String(localized: "\(value.biliCountText) 人气")
+        String(localized: "\(value.biliCountText)人气")
     }
 }
 
@@ -294,7 +294,7 @@ struct SuperChatCard: View {
                 .padding(.vertical, 5)
                 .background(item.bottomColor)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(String(localized: "\(item.userName)的\(item.price)元醒目留言：\(item.message)"))
         .overlay(alignment: .topTrailing) {

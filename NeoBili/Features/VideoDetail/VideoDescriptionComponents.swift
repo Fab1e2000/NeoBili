@@ -19,6 +19,8 @@ struct VideoDescriptionComponents<ActionBar: View> {
     let onOpenTag: (VideoTag) -> Void
     let onShowSeason: () -> Void
     let onShowParts: () -> Void
+    var onCopyBvid: ((String) -> Void)? = nil
+    var onOpenLink: ((URL) -> Void)? = nil
     let actionBar: (VideoDetail) -> ActionBar
 
     /// Each component owns one stable cell. Expanding the introduction never
@@ -41,10 +43,12 @@ struct VideoDescriptionComponents<ActionBar: View> {
 
         })
         result.append(VideoDescriptionComponent(introduction:
-            VideoIntroductionCard(title: detail.title, stat: detail.stat, pubdate: detail.pubdate, desc: detail.desc,
-                                  isExpanded: descriptionExpanded)))
+            VideoIntroductionCard(title: detail.title, stat: detail.stat, pubdate: detail.pubdate,
+                                  bvid: detail.bvid, desc: detail.desc,
+                                  isExpanded: descriptionExpanded,
+                                  onCopyBvid: onCopyBvid, onOpenLink: onOpenLink)))
         if let tags = viewModel?.tags, !tags.isEmpty {
-            result.append(VideoDescriptionComponent("tags", revision: [AnyHashable(tags)], bottomSpacing: 16) {
+            result.append(VideoDescriptionComponent("tags", revision: [AnyHashable(tags)], bottomSpacing: 14) {
                 VideoTagsRow(tags: tags, horizontalInset: contentInset) { tag in
                     onOpenTag(tag)
                 }

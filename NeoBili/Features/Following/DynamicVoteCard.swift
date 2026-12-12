@@ -21,11 +21,12 @@ struct DynamicVoteCard: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous))
         }
-        .buttonStyle(CardPressStyle(cornerRadius: 8))
+        .buttonStyle(CardPressStyle(cornerRadius: AppLayout.mediumCornerRadius))
         .sheet(item: $selectedVote) { vote in
             DynamicVoteSheet(vote: vote, dynamicID: dynamicID)
+                .appTextSize()
         }
     }
 }

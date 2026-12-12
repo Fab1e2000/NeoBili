@@ -59,12 +59,21 @@ struct SettingsView: View {
         return active == 0 ? String(localized: "未开启") : String(localized: "\(active) 项")
     }
 
+    private var tabBarSummary: String {
+        let visible = MainTabSettings.visible(order: tabOrder, hidden: hiddenTabs)
+        if visible.count <= 4 {
+            return visible.map(\.title).joined(separator: " · ")
+        }
+        let head = visible.prefix(3).map(\.title).joined(separator: " · ")
+        return String(localized: "\(head) 等 \(visible.count) 项")
+    }
+
     private func summary(for destination: SettingsDestination) -> String? {
         switch destination {
         case .theme: AppTheme.selected(themeID).name
         case .fontStyle: AppFontStyle.stored().title
         case .language: language.title
-        case .tabBar: MainTabSettings.visible(order: tabOrder, hidden: hiddenTabs).map(\.title).joined(separator: " · ")
+        case .tabBar: tabBarSummary
         case .contentFilter: contentFilterSummary
         default: nil
         }

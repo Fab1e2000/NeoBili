@@ -172,7 +172,7 @@ private struct LiveFeedPage: View {
             } description: {
                 Text(message)
             } actions: {
-                Button("重新加载") { startRefresh() }
+                Button("重试") { startRefresh() }
             }
         } else {
             ContentUnavailableView {

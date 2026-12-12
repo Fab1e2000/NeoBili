@@ -18,8 +18,9 @@ private struct LiveRoomCardContent: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.room == rhs.room }
 
     var body: some View {
-        let topCoverShape = UnevenRoundedRectangle(topLeadingRadius: 7, bottomLeadingRadius: 0,
-                                                   bottomTrailingRadius: 0, topTrailingRadius: 7, style: .continuous)
+        let radius = AppLayout.mediumCornerRadius
+        let topCoverShape = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: 0,
+                                                   bottomTrailingRadius: 0, topTrailingRadius: radius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             CoverThumbnail(url: room.coverURL)
                 .clipShape(topCoverShape)
@@ -66,12 +67,12 @@ private struct LiveRoomCardContent: View, Equatable {
             .frame(minHeight: detailsHeight, alignment: .top)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .stroke(Color(uiColor: .separator).opacity(0.18), lineWidth: 0.5)
         }
-        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(room.username)，\(room.title)，\(room.isLive ? "直播中" : "未开播")")
         .accessibilityHint("打开直播间")

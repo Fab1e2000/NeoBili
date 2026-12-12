@@ -23,8 +23,8 @@ struct ThemeSettingsView: View {
                             .background(themeColor.opacity(0.14), in: Capsule())
                     }
                 }
-                .padding(18)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+                .padding(16)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous))
 
                 if let message = themeIcon.errorMessage {
                     VStack(alignment: .leading, spacing: 8) {
@@ -66,7 +66,7 @@ struct ThemeSettingsView: View {
                 Button("恢复默认樱花粉") { themeID = AppTheme.defaultID }
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .padding(20)
+            .padding(AppLayout.standardPageInset)
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("主题色")

@@ -883,7 +883,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ popularity"
+            "value": "%@ viewers"
           }
         }
       }
@@ -1232,8 +1232,26 @@
         }
       }
     },
-    "App 登录授权已失效": {},
-    "App 登录授权已失效，请使用当前账号的短信验证码重新授权。网页登录状态已保留。": {},
+    "App 登录授权已失效": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Authorization Expired"
+          }
+        }
+      }
+    },
+    "App 登录授权已失效，请使用当前账号的短信验证码重新授权。网页登录状态已保留。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App authorization has expired. Please reauthorize with an SMS code for your current account. Your web session is preserved."
+          }
+        }
+      }
+    },
     "Bilibili 视频": {
       "localizations": {
         "en": {
@@ -1578,7 +1596,16 @@
         }
       }
     },
-    "保存": {},
+    "保存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save"
+          }
+        }
+      }
+    },
     "全屏": {
       "localizations": {
         "en": {
@@ -2611,7 +2638,16 @@
         }
       }
     },
-    "好": {},
+    "好": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
     "字体尺寸": {
       "localizations": {
         "en": {
@@ -5010,8 +5046,26 @@
         }
       }
     },
-    "登录已失效": {},
-    "登录已失效，请重新登录。": {},
+    "登录已失效": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session Expired"
+          }
+        }
+      }
+    },
+    "登录已失效，请重新登录。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your session has expired. Please sign in again."
+          }
+        }
+      }
+    },
     "登录成功但未收到凭据": {
       "localizations": {
         "en": {
@@ -5462,7 +5516,16 @@
         }
       }
     },
-    "稍后": {},
+    "稍后": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        }
+      }
+    },
     "稍后下拉刷新。": {
       "localizations": {
         "en": {
@@ -5852,7 +5915,16 @@
         }
       }
     },
-    "设备对照信息未准备": {},
+    "设备对照信息未准备": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Reference Data Unavailable"
+          }
+        }
+      }
+    },
     "设备编号": {
       "localizations": {
         "en": {
@@ -6013,7 +6085,16 @@
         }
       }
     },
-    "请安装包含本机对照信息的测试版本。": {},
+    "请安装包含本机对照信息的测试版本。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please install a test build that includes local device reference data."
+          }
+        }
+      }
+    },
     "请求被 B 站风控拦截，请稍后重试": {
       "localizations": {
         "en": {
@@ -6024,7 +6105,16 @@
         }
       }
     },
-    "请解锁手机后重新打开 NeoBili。原有登录不会继续使用。": {},
+    "请解锁手机后重新打开 NeoBili。原有登录不会继续使用。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please unlock your iPhone and reopen NeoBili. Your previous session will not be reused."
+          }
+        }
+      }
+    },
     "请退出账号后重新登录": {
       "localizations": {
         "en": {
@@ -6135,7 +6225,16 @@
         }
       }
     },
-    "身份重置未完成": {},
+    "身份重置未完成": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identity Reset Incomplete"
+          }
+        }
+      }
+    },
     "转发": {
       "localizations": {
         "en": {
@@ -6476,7 +6575,16 @@
         }
       }
     },
-    "重新授权": {},
+    "重新授权": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reauthorize"
+          }
+        }
+      }
+    },
     "重新播放": {
       "localizations": {
         "en": {
@@ -6487,7 +6595,16 @@
         }
       }
     },
-    "重新登录": {},
+    "重新登录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In Again"
+          }
+        }
+      }
+    },
     "重新连接": {
       "localizations": {
         "en": {
@@ -7124,6 +7241,96 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gestures"
+          }
+        }
+      }
+    },
+    "%.1f硬币": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.1f Coins"
+          }
+        }
+      }
+    },
+    "%lld 集 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld episodes · %@"
+          }
+        }
+      }
+    },
+    "已复制 BV 号": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "BV ID copied"
+          }
+        }
+      }
+    },
+    "稿件编号 %@，轻点复制": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video ID %@, tap to copy"
+          }
+        }
+      }
+    },
+    "更多投屏选项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More cast options"
+          }
+        }
+      }
+    },
+    "%@ 等 %lld 项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (%lld total)"
+          }
+        }
+      }
+    },
+    "切换后重新打开 NeoBili 生效。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen NeoBili for changes to take effect."
+          }
+        }
+      }
+    },
+    "退出并重新打开 NeoBili 后生效": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit and reopen NeoBili for changes to take effect"
+          }
+        }
+      }
+    },
+    "评论不能超过 1000 字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comments cannot exceed 1,000 characters"
           }
         }
       }

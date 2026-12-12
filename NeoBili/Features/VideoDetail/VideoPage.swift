@@ -80,8 +80,8 @@ struct VideoPage: View {
     @State private var collapseMotion = VideoCollapseMotion()
     @State private var sectionBarHeight: CGFloat = 48
     @State private var detailErrorHeight: CGFloat = 0
-    /// 内容区顶部的圆角半径（连续曲率），在预览页里调定。
-    private let contentCornerRadius: CGFloat = 21
+    /// 内容区顶部的圆角半径（连续曲率），与全局大圆角规格一致。
+    private let contentCornerRadius: CGFloat = AppLayout.largeCornerRadius
     /// 合集、分P 面板以「要展示的内容」作为弹出条件：点击时一次性取好，
     /// 面板第一次弹出也不会读到空数据。见 `VideoPickerPresentation`。
     private enum SheetContent {
@@ -139,22 +139,37 @@ struct VideoPage: View {
         }
     }
 
-    /// 评论里的时间链接跳到对应进度。只用到全局的 store 和提示浮层，页面出现时装一次即可。
+    /// 评论与简介里的时间链接跳到对应进度。只用到全局的 store 和提示浮层，页面出现时装一次即可。
     private func installCommentTimeJump() {
-        commentTimeJump.setHandler { [store, feedback] seconds in
-            guard let player = store.player, player.hasRenderedFirstFrame,
-                  !player.isLoading, player.duration.isFinite, player.duration > 0 else {
-                feedback.show(String(localized: "视频尚未准备好，请稍后重试"))
-                return
-            }
-            guard seconds.isFinite, seconds >= 0, seconds <= player.duration else {
-                feedback.show(String(localized: "该时间点超出当前视频时长"))
-                return
-            }
-            Task {
-                guard store.player === player else { return }
-                await player.seek(to: seconds)
-            }
+        commentTimeJump.setHandler { [weak store] seconds in
+            guard let store else { return }
+            jumpToPlaybackTime(seconds, store: store)
+        }
+    }
+
+    private func jumpToPlaybackTime(_ seconds: Double, store: NowPlayingStore) {
+        guard let player = store.player, player.hasRenderedFirstFrame,
+              !player.isLoading, player.duration.isFinite, player.duration > 0 else {
+            feedback.show(String(localized: "视频尚未准备好，请稍后重试"))
+            return
+        }
+        guard seconds.isFinite, seconds >= 0, seconds <= player.duration else {
+            feedback.show(String(localized: "该时间点超出当前视频时长"))
+            return
+        }
+        Task {
+            guard store.player === player else { return }
+            await player.seek(to: seconds)
+        }
+    }
+
+    private func handleIntroductionLink(_ url: URL) {
+        if let seconds = CommentTimeLinks.seconds(from: url) {
+            jumpToPlaybackTime(seconds, store: store)
+        } else if let route = CommentLinks.videoRoute(url) {
+            store.open(route, from: "intro-\(route.bvid)")
+        } else {
+            UIApplication.shared.open(url)
         }
     }
 
@@ -630,6 +645,10 @@ struct VideoPage: View {
                 guard detail.pages.count > 1 else { return }
                 sheet = .init(content: .parts(.init(parts: detail.pages, coverURL: store.route?.secureCoverURL)))
             },
+            onCopyBvid: { _ in
+                feedback.show(String(localized: "已复制 BV 号"))
+            },
+            onOpenLink: handleIntroductionLink,
             actionBar: actionBar).make(detail)
     }
 

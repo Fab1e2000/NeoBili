@@ -25,7 +25,7 @@ struct MiniPlayerBar: View {
     }
     var body: some View {
         if store.hasMedia || isCastMode {
-            HStack(spacing: isInline ? 6 : 10) {
+            HStack(spacing: isInline ? 4 : 2) {
                 Button {
                     if store.hasMedia { store.expandMiniPlayer() }
                 } label: {
@@ -66,7 +66,7 @@ struct MiniPlayerBar: View {
                         }
                     }
                     .font(.app(.title3, weight: .semibold))
-                    .frame(width: 44, height: 44)
+                    .frame(width: 40, height: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -78,7 +78,7 @@ struct MiniPlayerBar: View {
                     Button(action: handleClose) {
                         Image(systemName: "xmark")
                             .font(.app(.body, weight: .medium))
-                            .frame(width: 44, height: 44)
+                            .frame(width: 40, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -86,7 +86,8 @@ struct MiniPlayerBar: View {
                     .accessibilityIdentifier("miniPlayer.close")
                 }
             }
-            .padding(.horizontal, isInline ? 8 : 12)
+            .padding(.leading, isInline ? 10 : 16)
+            .padding(.trailing, 8)
             .padding(.vertical, isInline ? 2 : 6)
             .contentShape(Rectangle())
             .accessibilityElement(children: .contain)

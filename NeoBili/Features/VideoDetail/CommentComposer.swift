@@ -145,7 +145,7 @@ private struct CommentComposerHost: ViewModifier {
         let message = savedDraft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sending, !message.isEmpty else { return }
         guard message.count <= CommentInputBar.maxLength else {
-            sendError = String(localized: "评论不能超过1000字")
+            sendError = String(localized: "评论不能超过 1000 字")
             return
         }
         let reply = destination

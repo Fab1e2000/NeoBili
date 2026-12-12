@@ -52,7 +52,7 @@ struct HistoryView: View {
                                 .removalFillTransition()
                         }
                         if model.hasMore, !model.isLoadingMore, model.errorMessage == nil {
-                            Button("继续加载") { Task { await model.loadNextPage(services: services, refreshing: refresh.isRefreshing) } }
+                            Button("加载更多") { Task { await model.loadNextPage(services: services, refreshing: refresh.isRefreshing) } }
                                 .padding(.vertical, 12)
                                 .disabled(model.isLoading)
                         }

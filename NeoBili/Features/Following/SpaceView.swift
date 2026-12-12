@@ -439,7 +439,7 @@ private struct SpacePage: View {
                 }
                 .videoEntranceIdentity(video.bvid)
                 .videoTransitionSource(video.bvid, in: videoTransition)
-                .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
+                .padding(.horizontal, SpaceHeaderLayout.horizontalInset)
                 .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
                 .task(id: viewModel.videoPages.generation) {
                     await viewModel.loadMoreVideosIfNeeded(
@@ -495,12 +495,13 @@ private struct SpacePage: View {
                         : description,
                     playCount: -1,
                     durationText: badge,
+                    durationSymbol: "rectangle.stack",
                     animatesEntrance: false,
-                    showsDurationOnCover: true
+                    showsDurationOnCover: false
                 )
             }
             .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
-            .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
+            .padding(.horizontal, SpaceHeaderLayout.horizontalInset)
             .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
             .task(id: list.generation) { await model.loadMoreIfNeeded(current: collection) }
         }
@@ -525,6 +526,7 @@ private struct SpacePage: View {
             hidesPortraitVideos: hidesPortraitVideos, filtering: viewModel.filtering,
             dynamicTransition: dynamicTransition, transitionPrefix: dynamicTransitionPrefix, emptyTitle: "还没有动态",
             placeholderLayout: .padded,
+            horizontalInset: SpaceHeaderLayout.horizontalInset,
             onRetry: { Task { await feed.refresh() } },
             onLoadReplacement: { Task { await feed.loadReplacementPage() } },
             onOpenVideo: open, onOpenAuthor: nil, onLike: like, onOpenDetail: { detailEntry = $0 })
@@ -588,7 +590,7 @@ enum SpaceHeaderLayout {
         return collapse < headerHeight ? collapse : max(pageOffset, collapse)
     }
 
-    static let horizontalInset: CGFloat = 16
+    static let horizontalInset: CGFloat = 12
     static let avatarSize: CGFloat = 72
     /// 头图的宽高比。B 站的空间头图本身就是这个比例。
     static let bannerAspectRatio: CGFloat = 3.0

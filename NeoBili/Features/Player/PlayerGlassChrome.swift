@@ -79,11 +79,11 @@ struct DanmakuBadge: View {
 
     var body: some View {
         Text("弹")
-            .font(.system(size: 15, weight: .semibold))
+            .font(Font(AppFont.uiFont(ofSize: 15, weight: .semibold)))
             .foregroundStyle(isEnabled ? Color.white : Color.white.opacity(0.4))
             .frame(width: 19, height: 21)
             .overlay {
-                RoundedRectangle(cornerRadius: 5)
+                RoundedRectangle(cornerRadius: AppLayout.smallCornerRadius)
                     .strokeBorder(isEnabled ? Color.white : Color.white.opacity(0.4), lineWidth: 1.6)
             }
     }
@@ -144,7 +144,8 @@ struct PlayerGlassChrome: View {
                       safeAreaInsets.top - PlayerChromeSettings.tapAreaMargin)
                 : safeAreaInsets.top + inlineValues.topInset
             let bottom = usesScreenEdges
-                ? fullScreenValues.bottomInset
+                ? max(fullScreenValues.bottomInset,
+                      safeAreaInsets.bottom - PlayerChromeSettings.tapAreaMargin + 4)
                 : safeAreaInsets.bottom + inlineValues.bottomInset
             let bounds = CGRect(x: leading, y: top,
                                 width: max(0, geometry.size.width - leading - trailing),
@@ -395,7 +396,7 @@ struct PlayerGlassChrome: View {
     private func hiResToggleButton(_ control: PlayerHiResControl) -> some View {
         Button(action: control.onToggle) {
             Text(control.title)
-                .font(.system(size: 12 * textScale, weight: .semibold))
+                .font(Font(AppFont.uiFont(ofSize: 12 * textScale, weight: .semibold)))
                 .foregroundStyle(control.isActive ? Color.white : Color.white.opacity(0.42))
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .padding(.horizontal, 10)

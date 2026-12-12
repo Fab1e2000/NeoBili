@@ -116,7 +116,7 @@ final class NativeCommentCell: UICollectionViewCell {
         message.configure(layout.message, theme: theme, surface: .systemBackground, store: store,
                           scale: layout.environment.scale,
                           commands: { actions.menu?.commands(target) ?? [] }, open: actions.link)
-        expansion.apply(layout.expansion, color: .label,
+        expansion.apply(layout.expansion, color: theme,
                         accessibility: row.isExpanded ? Self.collapseMessageLabel : Self.expandMessageLabel,
                         action: { actions.expand(comment) })
         let menuFrame = layout.expansion.map { layout.message.frame.union($0.frame) } ?? layout.message.frame
@@ -133,7 +133,7 @@ final class NativeCommentCell: UICollectionViewCell {
             let button = reuse(&pictureViews, index: index) { CommentImageButton() }
             if !retainsImages { button.imageView.image = nil }
             button.layer.cornerCurve = .continuous
-            button.layer.cornerRadius = 4
+            button.layer.cornerRadius = AppLayout.smallCornerRadius
             button.isHidden = false
             button.frame = picture.frame
             button.accessibilityLabel = String(localized: "第 \(index + 1) 张图片，共 \(comment.pictures.count) 张")
@@ -166,13 +166,13 @@ final class NativeCommentCell: UICollectionViewCell {
             elements.append(label)
         }
         metadata.apply(layout.metadata, color: Self.metadataLabelColor)
-        like.apply(layout.like, color: row.isLiked ? .label : Self.emphasisLabelColor,
+        like.apply(layout.like, color: row.isLiked ? theme : Self.emphasisLabelColor,
                    accessibility: row.isLiked ? Self.unlikeLabel : Self.likeLabel,
-                   centered: true, action: { actions.like(comment) })
+                   action: { actions.like(comment) })
         like.accessibilityValue = "\(row.likeCount)"
         if row.isLiked { like.accessibilityTraits.insert(.selected) }
         reply.apply(layout.reply, color: Self.emphasisLabelColor,
-                    accessibility: Self.replyCommentLabel, centered: true, action: { actions.reply(comment) })
+                    accessibility: Self.replyCommentLabel, action: { actions.reply(comment) })
         elements += [metadata, like, reply]
 
         if let frame = layout.replyBlock {
@@ -195,7 +195,7 @@ final class NativeCommentCell: UICollectionViewCell {
                      text: preview, registry: actions.menu?.markers)
                 elements.append(preview)
             }
-            allReplies.apply(layout.allReplies, color: .label, action: { actions.thread(comment) })
+            allReplies.apply(layout.allReplies, color: theme, action: { actions.thread(comment) })
             elements.append(allReplies)
         }
         for preview in previews.dropFirst(layout.previews.count) { preview.reset() }
@@ -352,11 +352,20 @@ private final class CommentLabelButton: UIControl {
     private let title = UILabel()
     private var icon: UIImageView?
     private var action: (() -> Void)?
-    private var centered = false
+    private var alignment: CommentRowGeometry.Label.Alignment = .leading
     private var measuredTitleWidth: CGFloat = 0
     private var symbolSide: CGFloat = 0
     private var symbolSpacing: CGFloat = 0
     private var trailingSymbol = false
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard isUserInteractionEnabled, action != nil else {
+            return super.point(inside: point, with: event)
+        }
+        let dx = min(0, (bounds.width - 44) / 2)
+        let dy = min(0, (bounds.height - 44) / 2)
+        return bounds.insetBy(dx: dx, dy: dy).contains(point)
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -376,12 +385,12 @@ private final class CommentLabelButton: UIControl {
     }
 
     func apply(_ spec: CommentRowGeometry.Label?, color: UIColor, accessibility: String? = nil,
-               centered: Bool = false, action: (() -> Void)? = nil) {
+               action: (() -> Void)? = nil) {
         isHidden = spec == nil
         self.action = action
         guard let spec else { return }
         frame = spec.frame
-        self.centered = centered
+        alignment = spec.alignment
         measuredTitleWidth = spec.textWidth
         title.text = spec.title
         title.font = spec.font
@@ -411,21 +420,36 @@ private final class CommentLabelButton: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let center = centered || layer.borderWidth > 0
         let textWidth = max(0, min(bounds.width - symbolSide - symbolSpacing, measuredTitleWidth))
-        let x = center ? max(0, (bounds.width - textWidth - symbolSide - symbolSpacing) / 2) : 0
+        let contentWidth = textWidth + symbolSide + symbolSpacing
+        let x: CGFloat
+        if layer.borderWidth > 0 || alignment == .center {
+            x = max(0, (bounds.width - contentWidth) / 2)
+        } else if alignment == .trailing {
+            x = max(0, bounds.width - contentWidth)
+        } else {
+            x = 0
+        }
         if let icon, let image = icon.image {
-            // SF Symbol 自带和字体校准过的上下留白，按图片原生尺寸放置，
+            // SF Symbol 自带和字体校准过的上下留白与基线偏移，按图片原生尺寸放置，
             // 不再塞进 `pointSize × pointSize` 方框二次缩放。
             let size = image.size
             let font = title.font ?? UIFont.preferredFont(forTextStyle: .body)
             let metrics = CJKTextMetrics.metrics(for: font)
-            let lineHeight = max(font.lineHeight, metrics.lineHeight)
-            let baseline = (bounds.height - lineHeight) / 2 + font.ascender
+            let usesCJKBox = metrics.lineHeight >= font.lineHeight
+            let lineHeight = usesCJKBox ? metrics.lineHeight : font.lineHeight
+            let ascent = usesCJKBox ? metrics.ascent : font.ascender
+            let baseline = (bounds.height - lineHeight) / 2 + ascent
             let opticalCenter = baseline - metrics.opticalCenter
+            let iconY: CGFloat
+            if !trailingSymbol, let baselineOffset = image.baselineOffsetFromBottom {
+                iconY = baseline - (size.height - baselineOffset)
+            } else {
+                iconY = opticalCenter - size.height / 2
+            }
             let slotX = trailingSymbol ? x + textWidth + symbolSpacing : x
             icon.frame = CGRect(x: slotX + (symbolSide - size.width) / 2,
-                                y: opticalCenter - size.height / 2,
+                                y: iconY,
                                 width: size.width, height: size.height)
         }
         let titleX = trailingSymbol ? x : x + symbolSide + symbolSpacing

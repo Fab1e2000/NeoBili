@@ -16,6 +16,7 @@ struct FollowingFeedContent: View {
     let transitionPrefix: String
     let emptyTitle: LocalizedStringKey
     var placeholderLayout: PlaceholderLayout = .centered
+    var horizontalInset: CGFloat = DynamicCardLayout.pageHorizontalInset
     let onRetry: () -> Void
     let onLoadReplacement: () -> Void
     let onOpenVideo: (DynamicEntry) -> Void
@@ -53,13 +54,13 @@ struct FollowingFeedContent: View {
                 if feed.entries.compactMap(\.video).hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering) {
                     LoadingTaskAnchor().padding()
                 } else {
-                    Button("继续加载动态") { onLoadReplacement() }
+                    Button("加载更多") { onLoadReplacement() }
                         .padding()
                 }
             }
             ForEach(visibleEntries) { entry in
                 card(for: entry, lastVisibleID: visibleEntries.last?.id)
-                    .padding(.horizontal, DynamicCardLayout.pageHorizontalInset)
+                    .padding(.horizontal, horizontalInset)
                     .padding(.vertical, DynamicCardLayout.cardVerticalSpacing)
             }
 

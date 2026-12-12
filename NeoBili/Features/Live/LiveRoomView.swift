@@ -141,6 +141,7 @@ struct LiveRoomView: View {
                     mediaTitle: player.room.title,
                     onSelectDevice: { manualCastTarget = castSession.selectedTarget(for: castMediaID, device: $0) }
                 )
+                .appTextSize()
             }
         }
         .sheet(isPresented: $isShareSheetPresented) {
@@ -315,9 +316,9 @@ struct LiveRoomView: View {
             .scrollEdgeEffectHidden(true, for: .bottom)
         }
         .background(Color(uiColor: .systemBackground))
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: AppLayout.largeCornerRadius, topTrailingRadius: AppLayout.largeCornerRadius, style: .continuous))
         .background {
-            UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12)
+            UnevenRoundedRectangle(topLeadingRadius: AppLayout.largeCornerRadius, topTrailingRadius: AppLayout.largeCornerRadius, style: .continuous)
                 .fill(Color(uiColor: .systemBackground))
                 .ignoresSafeArea(edges: .bottom)
         }

@@ -2,12 +2,12 @@ import NeoBiliDomain
 import SwiftUI
 
 enum DynamicCardLayout {
-    static let pageHorizontalInset: CGFloat = 8
+    static let pageHorizontalInset: CGFloat = AppLayout.compactPageInset
     /// 上下两张卡片之间的半间距。
     static let cardVerticalSpacing: CGFloat = 4
     static let contentInset: CGFloat = 10
-    static let cardCornerRadius: CGFloat = 7
-    static let imageCornerRadius: CGFloat = 4
+    static let cardCornerRadius: CGFloat = AppLayout.mediumCornerRadius
+    static let imageCornerRadius: CGFloat = AppLayout.smallCornerRadius
     static let avatarSize: CGFloat = 32
     static let gridSpacing: CGFloat = 4
     static let collapsedTextLines = 6

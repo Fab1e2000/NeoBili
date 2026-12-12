@@ -607,8 +607,9 @@ struct CommentCollectionView: UIViewRepresentable {
         private func chromeHeight(for id: ItemID, kind: ChromeHeight, spec: CommentGeometryEnvironment) -> CGFloat {
             switch kind {
             case .replyTitle:
-                return Self.replyTitleTop + Self.replyTitleBottom + 1 / spec.scale
-                    + spec.aligned(spec.font(.footnote, weight: .semibold).lineHeight)
+                let titleFont = spec.font(.footnote, weight: .semibold)
+                let lineHeight = max(titleFont.lineHeight, CJKTextMetrics.metrics(for: titleFont).lineHeight)
+                return Self.replyTitleTop + Self.replyTitleBottom + 1 / spec.scale + spec.aligned(lineHeight)
             case .empty:
                 return 0
             case .paging:

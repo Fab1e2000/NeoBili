@@ -29,7 +29,7 @@ struct LiveRoomOwnerRow: View {
             HStack(spacing: 10) {
                 BiliImage(url: card?.secureAvatarURL ?? room.faceURL)
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 40, height: 40)
                     .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name.isEmpty ? String(localized: "主播") : name)
@@ -44,14 +44,13 @@ struct LiveRoomOwnerRow: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
 
             if !isOwnAccount {
                 followButton
             }
 
         }
-        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("live.owner")
     }
@@ -76,7 +75,7 @@ struct LiveRoomIntroductionCard: View {
     let isOffline: Bool
     @Binding var isExpanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .callout) private var titleLineHeight: CGFloat = 22
+    @ScaledMetric(relativeTo: .title3) private var titleLineHeight: CGFloat = 25
 
     private var announcement: String? { LiveRoomText.readable(room.announcement) }
     private var description: String? { LiveRoomText.readable(room.description) }
@@ -101,10 +100,11 @@ struct LiveRoomIntroductionCard: View {
     }
 
     private var card: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(room.title)
-                .font(.app(.callout, weight: .semibold))
+                .font(.app(.title3, weight: .semibold))
                 .foregroundStyle(.primary)
+                .lineLimit(isExpanded ? nil : 2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -113,7 +113,6 @@ struct LiveRoomIntroductionCard: View {
                 .overlay(alignment: .topTrailing) {
                     if hasDetails {
                         Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                            // 跟随标题的字号档位，不再固定 14pt。
                             .font(.app(.footnote, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .frame(height: titleLineHeight)
@@ -126,14 +125,15 @@ struct LiveRoomIntroductionCard: View {
                 room.online > 0 ? String(localized: "\(room.online.biliCountText)人气") : nil,
                 room.areaName.isEmpty ? nil : room.areaName,
                 String(localized: "房间 \(room.roomID)")
-            ].compactMap { $0 }.joined(separator: "  "))
-            .font(.app(.caption))
+            ].compactMap { $0 }.joined(separator: " · "))
+            .font(.app(.footnote))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("live.introduction.metadata")
 
             if isExpanded, hasDetails {
                 Divider()
+                    .padding(.vertical, 4)
                 VStack(alignment: .leading, spacing: 12) {
                     if let announcement {
                         detailsSection(String(localized: "直播公告"), text: announcement)
@@ -146,8 +146,7 @@ struct LiveRoomIntroductionCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
     }
 
     private func toggleDetails() {
@@ -158,10 +157,13 @@ struct LiveRoomIntroductionCard: View {
     }
 
     private func detailsSection(_ title: String, text: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.app(.subheadline, weight: .medium))
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.app(.subheadline, weight: .semibold))
+                .foregroundStyle(.primary)
             Text(text)
-                .font(.app(.callout))
+                .font(.app(.subheadline))
+                .lineSpacing(4)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)

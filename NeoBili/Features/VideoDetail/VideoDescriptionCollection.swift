@@ -17,9 +17,9 @@ struct VideoDescriptionComponent {
         self.content = AnyView(content())
         self.bottomSpacing = bottomSpacing
     }
-    @MainActor init(introduction: VideoIntroductionCard, bottomSpacing: CGFloat = 12) {
+    @MainActor init(introduction: VideoIntroductionCard, bottomSpacing: CGFloat = 10) {
         id = "introduction"
-        revision = [introduction.title, introduction.desc, introduction.metadata, introduction.isExpanded]
+        revision = [introduction.title, introduction.bvid, introduction.desc, introduction.metadata, introduction.isExpanded]
         content = AnyView(EmptyView())
         self.introduction = introduction
         self.bottomSpacing = bottomSpacing
@@ -608,22 +608,29 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
                                  height: max(18, ceil(ownerLineHeight)))
             let metaY = owner.frame.maxY + 1
             let metaFont = playCountLabel.font ?? .preferredFont(forTextStyle: .caption1)
-            let metaLineHeight = max(metaFont.lineHeight, CJKTextMetrics.metrics(for: metaFont).lineHeight)
+            let metaMetrics = CJKTextMetrics.metrics(for: metaFont)
+            let usesCJKBox = metaMetrics.lineHeight >= metaFont.lineHeight
+            let metaLineHeight = usesCJKBox ? metaMetrics.lineHeight : metaFont.lineHeight
+            let metaAscent = usesCJKBox ? metaMetrics.ascent : metaFont.ascender
             let metaHeight = max(17, ceil(metaLineHeight))
-            // SF Symbol 的图片自带透明留白和宽高比，直接按 `image.size` 放置。
+            // SF Symbol 的图片自带透明留白、宽高比与基线偏移，直接按 `image.size` 放置。
             // 塞进 `pointSize × pointSize` 方框会把 `play.rectangle` 压扁。
-            let baseline = metaY + (metaHeight - metaLineHeight) / 2 + metaFont.ascender
-            let opticalCenter = baseline - metaFont.capHeight / 2
-            if let playSize = playIcon.image?.size {
-                playIcon.frame = CGRect(x: x, y: opticalCenter - playSize.height / 2,
-                                        width: playSize.width, height: playSize.height)
+            let baseline = metaY + (metaHeight - metaLineHeight) / 2 + metaAscent
+            let opticalCenter = baseline - metaMetrics.opticalCenter
+            if let playImage = playIcon.image {
+                let playSize = playImage.size
+                let playY = playImage.baselineOffsetFromBottom.map { baseline - (playSize.height - $0) }
+                    ?? (opticalCenter - playSize.height / 2)
+                playIcon.frame = CGRect(x: x, y: playY, width: playSize.width, height: playSize.height)
             }
             let playX = playIcon.frame.maxX + 3
             playCountLabel.frame = CGRect(x: playX, y: metaY, width: min(playCountWidth, max(0, bounds.width - playX)), height: metaHeight)
             let clockX = playCountLabel.frame.maxX + 10
-            if let clockSize = clockIcon.image?.size {
-                clockIcon.frame = CGRect(x: clockX, y: opticalCenter - clockSize.height / 2,
-                                         width: clockSize.width, height: clockSize.height)
+            if let clockImage = clockIcon.image {
+                let clockSize = clockImage.size
+                let clockY = clockImage.baselineOffsetFromBottom.map { baseline - (clockSize.height - $0) }
+                    ?? (opticalCenter - clockSize.height / 2)
+                clockIcon.frame = CGRect(x: clockX, y: clockY, width: clockSize.width, height: clockSize.height)
             }
             let durX = clockIcon.frame.maxX + 3
             durationLabel.frame = CGRect(x: durX, y: metaY, width: min(durationWidth, max(0, bounds.width - durX)), height: metaHeight)
@@ -712,7 +719,10 @@ final class IntroductionCollectionCell: UICollectionViewCell {
         self.bottomSpacing = bottomSpacing
         let contentChanged = introductionView.configure(title: card.title,
             metadata: card.metadata,
+            bvid: card.bvid,
             description: card.desc, expanded: card.isExpanded, typeSize: typeSize)
+        introductionView.onCopyBvid = card.onCopyBvid
+        introductionView.onOpenLink = card.onOpenLink
         introductionView.onToggle = { [weak self] in
             card.isExpanded.toggle()
             guard let self else { return }
@@ -787,7 +797,7 @@ struct VideoDescriptionContent: View {
                     manualPageRequest += 1
                 }
             } else if manualContinuation {
-                Button("继续加载") { manualPageRequest += 1 }
+                Button("加载更多") { manualPageRequest += 1 }
                     .buttonStyle(.bordered)
                     .padding()
             } else {

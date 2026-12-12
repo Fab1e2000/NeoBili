@@ -127,7 +127,7 @@ struct CommentListLoadFailure: View {
 
     var body: some View {
         InlineLoadFailure(title: viewModel.didFailReload ? "评论未能更新" : "无法加载更多评论",
-                          message: message, retryTitle: "重试加载评论",
+                          message: message, retryTitle: "重试",
                           isRetryDisabled: viewModel.isLoading || viewModel.isRefreshing || viewModel.isLoadingMore) {
             Task { await viewModel.retry() }
         }

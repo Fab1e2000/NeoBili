@@ -22,21 +22,11 @@ struct SpaceProfileHeader<FollowButton: View>: View {
                         .lineLimit(1)
 
                     if let level = card?.level, level > 0 {
-                        Text("LV\(level)")
-                            .font(.app(.caption2, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(themeColor, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        ProfileIdentityBadge(text: "LV\(level)", style: .level)
                     }
 
                     if card?.isVIP == true {
-                        Text("大会员")
-                            .font(.app(.caption2, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.pink, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        ProfileIdentityBadge(text: String(localized: "大会员"), style: .vip)
                     }
 
                     Spacer(minLength: 0)

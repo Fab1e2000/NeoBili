@@ -40,7 +40,7 @@ struct GeetestView: View {
                     } description: {
                         Text("请检查网络连接后重试。")
                     } actions: {
-                        Button("重新加载") { state = .loading; attempt = UUID() }
+                        Button("重试") { state = .loading; attempt = UUID() }
                             .accessibilityIdentifier("captcha.retry")
                     }
                     .background(Color(uiColor: .systemBackground))

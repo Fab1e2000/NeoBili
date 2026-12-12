@@ -59,8 +59,10 @@ struct HomeView: View {
                 switch sheet {
                 case .dynamic(let id):
                     RecommendedDynamicSheet(id: id)
+                        .appTextSize()
                 case .space(let up):
                     RecommendedSpaceSheet(up: up)
+                        .appTextSize()
                 }
             }
             // The official blacklist and local recommendation filter have separate removal paths.
@@ -212,13 +214,13 @@ private struct HomeFeedStatusOverlay: View {
 }
 
 enum HomeCardLayout {
-    static let horizontalInset: CGFloat = 8
+    static let horizontalInset: CGFloat = AppLayout.compactPageInset
     static let columnSpacing: CGFloat = 8
     static let rowSpacing: CGFloat = 10
     static let verticalInset: CGFloat = 10
     /// 推荐封面保持 4:3。
     static let coverAspectRatio: CGFloat = 4.0 / 3.0
-    static let cardCornerRadius: CGFloat = 7
+    static let cardCornerRadius: CGFloat = AppLayout.mediumCornerRadius
     static let coverCornerRadius = cardCornerRadius
     /// 标题和 UP 主所在白色区域在默认字号下的高度。
     private static let baseDetailsHeight: CGFloat = 81

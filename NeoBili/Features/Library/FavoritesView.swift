@@ -302,10 +302,7 @@ private enum FavoriteFolderEditorMode: Identifiable {
     }
 
     var confirmTitle: String {
-        switch self {
-        case .create: String(localized: "完成")
-        case .edit: String(localized: "保存")
-        }
+        String(localized: "保存")
     }
 }
 
@@ -443,7 +440,7 @@ struct FavoriteFolderView: View {
                                 .removalFillTransition()
                         }
                         if model.hasMore, !model.isLoadingMore, model.errorMessage == nil {
-                            Button("继续加载") { Task { await model.loadNextPage(services: services, folder: folder, refreshing: refresh.isRefreshing) } }
+                            Button("加载更多") { Task { await model.loadNextPage(services: services, folder: folder, refreshing: refresh.isRefreshing) } }
                                 .padding(.vertical, 12)
                                 .disabled(model.isLoading)
                         }

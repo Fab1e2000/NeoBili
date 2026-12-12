@@ -9,6 +9,7 @@ struct OfflineCacheView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var cache: OfflineCacheStore
     private let groupID: String?
+    private let isTabRoot: Bool
     @State private var showsDownloads: Bool
     @State private var selected: Set<String> = []
     @State private var isEditing = false
@@ -17,8 +18,10 @@ struct OfflineCacheView: View {
     @State private var changingQuality: OfflineCacheEntry?
     @State private var cellularTask: OfflineCacheEntry?
 
-    init(cache: OfflineCacheStore = .shared, groupID: String? = nil, showsDownloads: Bool = false) {
-        self.cache = cache; self.groupID = groupID
+    init(cache: OfflineCacheStore = .shared, groupID: String? = nil, showsDownloads: Bool = false, isTabRoot: Bool = false) {
+        self.cache = cache
+        self.groupID = groupID
+        self.isTabRoot = isTabRoot
         _showsDownloads = State(initialValue: showsDownloads)
     }
 
@@ -38,23 +41,37 @@ struct OfflineCacheView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                if groupID == nil { cachePicker }
-                if let message = cache.storageError { Text(message).font(.app(.footnote)).foregroundStyle(.red) }
-                if showsDownloads { downloads }
-                else { library }
+            VStack(alignment: .leading, spacing: 12) {
+                if groupID == nil {
+                    cachePicker
+                        .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
+                }
+                if let message = cache.storageError {
+                    Text(message)
+                        .font(.app(.footnote))
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
+                }
+                if showsDownloads {
+                    downloads
+                        .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
+                } else {
+                    library
+                }
             }
-            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
         .scrollEdgeEffectHidden(!showsDeletionBar, for: .bottom)
         .background(OfflineCacheStyle.background)
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(groupID == nil ? .large : .inline)
+        .leftEdgeTapDeadZone()
+        .modifier(OfflineCachePageChrome(title: title, isTabRoot: isTabRoot && groupID == nil))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if !showsDownloads {
+                if !showsDownloads && (!isTabRoot || groupID != nil || !completed.isEmpty || isEditing) {
                     Button(isEditing ? "完成" : "管理") { isEditing.toggle(); selected = [] }
-                        .foregroundStyle(accent).disabled(completed.isEmpty)
+                        .foregroundStyle(accent)
+                        .disabled(completed.isEmpty)
                 }
             }
         }
@@ -93,10 +110,11 @@ struct OfflineCacheView: View {
     @ViewBuilder private var library: some View {
         if completed.isEmpty {
             ContentUnavailableView("暂无缓存", systemImage: AppSymbol.cache)
+                .frame(maxWidth: .infinity, minHeight: 280)
         } else {
             let groups = groupID == nil ? grouped(completed) : []
             VStack(spacing: 12) {
-                LazyVStack(spacing: 10) {
+                LazyVStack(spacing: 0) {
                     if groupID != nil {
                         ForEach(completed) { entry in
                             cachedItem([entry], isGroup: false)
@@ -110,7 +128,9 @@ struct OfflineCacheView: View {
                     }
                 }
                 if groupID != nil && !isEditing {
-                    Button("删除整组", role: .destructive) { askToDelete(completed) }.font(.app(.footnote))
+                    Button("删除整组", role: .destructive) { askToDelete(completed) }
+                        .font(.app(.footnote))
+                        .padding(.top, 4)
                 }
             }
             .removalFill(ids: groupID != nil ? completed.map(\.id) : groups.map(\.id),
@@ -120,57 +140,77 @@ struct OfflineCacheView: View {
 
     @ViewBuilder private func cachedItem(_ entries: [OfflineCacheEntry], isGroup: Bool) -> some View {
         if let entry = entries.first {
-            Group {
-                if isGroup && !isEditing {
-                    NavigationLink { OfflineCacheView(cache: cache, groupID: entry.video.groupID) } label: {
-                        cachedLabel(entries, isGroup: true)
+            let allSelected = entries.allSatisfy { selected.contains($0.id) }
+            HStack(spacing: 0) {
+                if isEditing {
+                    Button { toggleSelection(entries) } label: {
+                        Image(systemName: allSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.app(.title2))
+                            .foregroundStyle(allSelected ? accent : .secondary)
+                            .frame(maxHeight: .infinity)
+                            .padding(.trailing, 8)
+                            .contentShape(Rectangle())
                     }
-                } else {
-                    Button {
-                        if isEditing { toggleSelection(entries) } else { open(entry) }
-                    } label: { cachedLabel(entries, isGroup: isGroup) }
+                    .buttonStyle(.plain)
+                    .accessibilityHidden(true)
+                }
+
+                Group {
+                    if isGroup && !isEditing {
+                        NavigationLink { OfflineCacheView(cache: cache, groupID: entry.video.groupID) } label: {
+                            cachedCard(entries, isGroup: true, isSelected: false)
+                        }
+                    } else {
+                        Button {
+                            if isEditing { toggleSelection(entries) } else { open(entry) }
+                        } label: {
+                            cachedCard(entries, isGroup: isGroup, isSelected: isEditing && allSelected)
+                        }
+                    }
+                }
+                .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
+                .accessibilityLabel(isGroup ? entry.video.groupTitle : entry.video.displayTitle)
+                .accessibilityValue(isEditing ? (allSelected ? "已选择" : "未选择") : "\(entries.count) 项")
+                .contextMenu {
+                    if !isEditing {
+                        Button("多选", systemImage: "checkmark.circle") {
+                            isEditing = true
+                            selected = Set(entries.map(\.id))
+                        }
+                    }
+                    if !isGroup {
+                        Button("更换画质", systemImage: "slider.horizontal.3") { changingQuality = entry }
+                    }
+                    Button(isGroup ? "删除整组" : "删除", systemImage: "trash", role: .destructive) {
+                        askToDelete(entries)
+                    }
                 }
             }
-            .buttonStyle(CardPressStyle(cornerRadius: OfflineCacheStyle.radius))
-            .accessibilityLabel(isGroup ? entry.video.groupTitle : entry.video.displayTitle)
-            .accessibilityValue(isEditing ? (entries.allSatisfy { selected.contains($0.id) } ? "已选择" : "未选择") : "\(entries.count) 项")
-            .contextMenu {
-                if !isGroup { Button("更换画质") { changingQuality = entry } }
-                Button(isGroup ? "删除整组" : "删除", role: .destructive) { askToDelete(entries) }
-            }
+            .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
+            .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
         }
     }
 
-    private func cachedLabel(_ entries: [OfflineCacheEntry], isGroup: Bool) -> some View {
+    private func cachedCard(_ entries: [OfflineCacheEntry], isGroup: Bool, isSelected: Bool) -> some View {
         let entry = entries[0]
-        let allSelected = entries.allSatisfy { selected.contains($0.id) }
-        return HStack(spacing: 12) {
-            if isEditing {
-                Image(systemName: allSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.title3).foregroundStyle(allSelected ? accent : .secondary)
-            }
-            OfflineCover(remoteURL: nil, localURL: cache.completedCovers[entry.generation],
-                         badge: isGroup ? "\(entries.count) 集" : OfflineCacheStyle.duration(entry.video.duration),
-                         width: isEditing ? 80 : 108)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(isGroup ? entry.video.groupTitle : entry.video.displayTitle)
-                    .font(.app(.subheadline, weight: .medium)).foregroundStyle(.primary).lineLimit(2)
-                Text(entry.video.author).font(.app(.caption)).foregroundStyle(.secondary).lineLimit(1)
-                Text(isGroup ? "\(entries.count) 集 · \(Self.size(entries.reduce(0) { $0 + $1.receivedBytes }))"
-                     : "\(PlaybackQuality.videoTitle(entry.quality)) · \(Self.size(entry.receivedBytes))")
-                    .font(.app(.caption)).foregroundStyle(.secondary)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: OfflineCacheStyle.radius, style: .continuous)
-            if allSelected && isEditing {
-                shape.fill(OfflineCacheStyle.background)
-                    .overlay { shape.fill(accent.opacity(0.1)) }
-            } else {
-                shape.fill(OfflineCacheStyle.card)
-            }
-        }
+        let totalSize = Self.size(entries.reduce(0) { $0 + $1.receivedBytes })
+        let leadingMeta = isGroup
+            ? String(localized: "\(entries.count) 集 · \(totalSize)")
+            : "\(PlaybackQuality.videoTitle(entry.quality)) · \(Self.size(entry.receivedBytes))"
+        let leadingSymbol = isGroup ? "rectangle.stack" : AppSymbol.cache
+        let duration = isGroup ? "" : OfflineCacheStyle.duration(entry.video.duration)
+        return VideoListCard(
+            coverURL: cache.completedCovers[entry.generation] ?? entry.video.cover,
+            title: isGroup ? entry.video.groupTitle : entry.video.displayTitle,
+            author: entry.video.author,
+            playCount: -1,
+            durationText: duration,
+            leadingMetadataText: leadingMeta,
+            leadingMetadataSymbol: leadingSymbol,
+            showsDisclosureIndicator: isGroup && !isEditing,
+            animatesEntrance: false
+        )
+        .videoPickerSelection(isSelected)
     }
 
     @ViewBuilder private var downloads: some View {
@@ -226,7 +266,7 @@ struct OfflineCacheView: View {
             }
         }
         .font(.app(.subheadline, weight: .medium))
-        .padding(.horizontal, 20).padding(.vertical, 12)
+        .padding(.horizontal, AppLayout.standardPageInset).padding(.vertical, 12)
     }
 
     private func toggleSelection(_ entries: [OfflineCacheEntry]) {
@@ -318,5 +358,20 @@ private struct OfflineDownloadCard: View {
         if !entry.allowsCellular { Button("使用蜂窝", systemImage: "antenna.radiowaves.left.and.right", action: allowCellular).foregroundStyle(accent) }
         Button("更换画质", action: changeQuality).foregroundStyle(.secondary)
         Button("取消下载", role: .destructive, action: cancel).foregroundStyle(.secondary)
+    }
+}
+
+private struct OfflineCachePageChrome: ViewModifier {
+    let title: String
+    let isTabRoot: Bool
+
+    func body(content: Content) -> some View {
+        if isTabRoot {
+            content.rootPageChrome(title: title)
+        } else {
+            content
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+        }
     }
 }

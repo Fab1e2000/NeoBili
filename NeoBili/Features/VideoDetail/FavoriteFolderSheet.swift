@@ -54,7 +54,7 @@ struct FavoriteFolderSheet: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") {
+                    Button("保存") {
                         onConfirm(
                             Array(selection.subtracting(originalSelection)),
                             Array(originalSelection.subtracting(selection)),

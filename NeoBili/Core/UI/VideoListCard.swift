@@ -22,21 +22,21 @@ struct CardPressStyle: ButtonStyle {
 }
 
 enum VideoListCardLayout {
-    static let pageHorizontalInset: CGFloat = 8
+    static let pageHorizontalInset: CGFloat = AppLayout.compactPageInset
 
     /// 上下两张卡片之间的半间距。实际卡片间距约为这个数字的两倍。
     static let cardVerticalSpacing: CGFloat = 3
 
     static let contentPadding: CGFloat = 6
 
-    static let cardCornerRadius: CGFloat = 7
+    static let cardCornerRadius: CGFloat = AppLayout.mediumCornerRadius
 
     static let imageTextSpacing: CGFloat = 10
 
     /// 封面图的宽度。高度会按 16:9 比例自动计算；数字越大，图片越大。
     static let imageWidth: CGFloat = 160
 
-    static let imageCornerRadius: CGFloat = 3
+    static let imageCornerRadius: CGFloat = AppLayout.smallCornerRadius
 
     static let textVerticalSpacing: CGFloat = 4
 
@@ -60,8 +60,15 @@ struct VideoListCard: View {
     let author: String
     /// 播放量。传负数表示该页面没有播放数据（历史、稍后再看），整段隐藏。
     let playCount: Int
-    /// 已排版的时长或封面角标文字。留空则隐藏。
+    /// 已排版的时长或状态文字。留空则隐藏。
     let durationText: String
+    /// 自定义左侧元信息（如离线缓存的画质与大小），非空时显示在时长左侧。
+    var leadingMetadataText: String = ""
+    var leadingMetadataSymbol: String? = nil
+    /// 时长/右侧元信息前的图标；合集列表等可替换为合集图标。
+    var durationSymbol: String = AppSymbol.duration
+    /// 右侧箭头（如离线缓存多集分组可进入下一级）。
+    var showsDisclosureIndicator = false
     /// 是否显示卡面底色、圆角和边线。
     var showsCardChrome = true
     var animatesEntrance = true
@@ -70,6 +77,10 @@ struct VideoListCard: View {
     var body: some View {
         VideoListCardContent(coverURL: coverURL, title: title, author: author,
                              playCount: playCount, durationText: durationText,
+                             leadingMetadataText: leadingMetadataText,
+                             leadingMetadataSymbol: leadingMetadataSymbol,
+                             durationSymbol: durationSymbol,
+                             showsDisclosureIndicator: showsDisclosureIndicator,
                              showsCardChrome: showsCardChrome, showsDurationOnCover: showsDurationOnCover)
             .equatable()
             .videoCardEntrance(enabled: animatesEntrance)
@@ -84,6 +95,10 @@ private struct VideoListCardContent: View, Equatable {
     let author: String
     let playCount: Int
     let durationText: String
+    let leadingMetadataText: String
+    let leadingMetadataSymbol: String?
+    let durationSymbol: String
+    let showsDisclosureIndicator: Bool
     let showsCardChrome: Bool
     let showsDurationOnCover: Bool
 
@@ -122,7 +137,14 @@ private struct VideoListCardContent: View, Equatable {
                     .lineLimit(1)
 
                 HStack(spacing: VideoListCardLayout.metadataSpacing) {
-                    if playCount >= 0 {
+                    if !leadingMetadataText.isEmpty {
+                        HStack(spacing: VideoListCardLayout.metadataIconTextSpacing) {
+                            if let leadingMetadataSymbol {
+                                Image(systemName: leadingMetadataSymbol)
+                            }
+                            Text(leadingMetadataText)
+                        }
+                    } else if playCount >= 0 {
                         HStack(spacing: VideoListCardLayout.metadataIconTextSpacing) {
                             Image(systemName: "play.rectangle")
                             Text(playCount.biliCountText)
@@ -131,9 +153,15 @@ private struct VideoListCardContent: View, Equatable {
 
                     if !showsDurationOnCover, !durationText.isEmpty {
                         HStack(spacing: VideoListCardLayout.metadataIconTextSpacing) {
-                            Image(systemName: AppSymbol.duration)
+                            Image(systemName: durationSymbol)
                             Text(durationText)
                         }
+                    }
+
+                    if showsDisclosureIndicator {
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.app(.caption2, weight: .semibold))
                     }
                 }
                 .font(.app(.caption2))

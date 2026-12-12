@@ -86,7 +86,7 @@ struct SearchResultsView: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("重试加载", action: viewModel.retryInitialSearch)
+                    Button("重试", action: viewModel.retryInitialSearch)
                         .buttonStyle(.bordered)
                 }
             } else if visibleResults.isEmpty {
@@ -97,7 +97,7 @@ struct SearchResultsView: View {
                         Label("没有可显示的视频", systemImage: "rectangle.slash")
                     } actions: {
                         if viewModel.hasMore {
-                            Button("继续加载") { Task { await viewModel.loadMore() } }
+                            Button("加载更多") { Task { await viewModel.loadMore() } }
                         }
                     }
 

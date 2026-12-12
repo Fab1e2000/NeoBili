@@ -27,20 +27,28 @@ struct VideoPickerRow: View {
 
     private func row(_ title: Text, symbol: String, progressText: String, accessibilityTitle: Text) -> some View {
         Button(action: onTap) {
-            HStack {
+            HStack(spacing: 8) {
                 Label { title } icon: { Image(systemName: symbol) }
+                    .font(.app(.subheadline, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text(progressText)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text(progressText)
+                        .font(.app(.footnote))
+                        .monospacedDigit()
+                    Image(systemName: "chevron.right")
+                        .font(.app(.caption2, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 48)
-            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 14)
+            .frame(minHeight: 46)
+            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous))
         }
-        .buttonStyle(CardPressStyle(cornerRadius: 12))
+        .buttonStyle(CardPressStyle(cornerRadius: AppLayout.mediumCornerRadius))
         .accessibilityLabel(accessibilityTitle)
     }
 }
@@ -86,7 +94,7 @@ struct VideoPickerSheet<Item: Identifiable, Empty: View>: View where Item.ID: Se
                         } label: { card(item) }
                             .buttonStyle(.plain)
                             .videoPickerSelection(item.id == selectedID)
-                            .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
+                            .padding(.horizontal, AppLayout.standardPageInset)
                             .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
                             .id(item.id)
                     }

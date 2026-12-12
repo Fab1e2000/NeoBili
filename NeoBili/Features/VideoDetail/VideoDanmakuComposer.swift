@@ -16,11 +16,15 @@ struct VideoDanmakuComposer: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appThemeColor) private var themeColor
+    @ScaledMetric(relativeTo: .body) private var baseSheetHeight: CGFloat = 224
     @FocusState private var isFocused: Bool
     @State private var isSending = false
     @State private var errorMessage: String?
 
     private var message: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var sheetHeight: CGFloat {
+        min(360, baseSheetHeight + (errorMessage == nil ? 0 : 44))
+    }
 
     var body: some View {
         NavigationStack {
@@ -85,7 +89,7 @@ struct VideoDanmakuComposer: View {
                 }
             }
         }
-        .presentationDetents([.height(220)])
+        .presentationDetents([.height(sheetHeight), .medium])
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .onAppear { isFocused = true }
@@ -135,6 +139,7 @@ struct FullscreenDanmakuInput: View {
     let send: (String, DanmakuMode) async throws -> Void
     let onClose: () -> Void
 
+    @Environment(\.appThemeColor) private var themeColor
     @FocusState private var isFocused: Bool
     @State private var isSending = false
     @State private var errorMessage: String?
@@ -196,6 +201,7 @@ struct FullscreenDanmakuInput: View {
                 .accessibilityLabel("弹幕位置：\(mode.title)")
 
                 TextField("发个友善的弹幕见证当下", text: $draft)
+                    .font(.app(.body))
                     .foregroundStyle(.white)
                     .submitLabel(.send)
                     .focused($isFocused)
@@ -216,7 +222,7 @@ struct FullscreenDanmakuInput: View {
                         }
                     }
                     .frame(width: 44, height: 44)
-                    .glassEffect(.regular.tint(.accentColor).interactive(), in: Circle())
+                    .glassEffect(.regular.tint(themeColor).interactive(), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(message.isEmpty || isSending)

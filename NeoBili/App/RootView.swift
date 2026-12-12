@@ -178,7 +178,7 @@ struct RootView: View {
                 .tint(.primary)
         case .offlineCache:
             NavigationStack {
-                OfflineCacheView(cache: offlineCache, showsDownloads: cacheNavigation.requestID != nil)
+                OfflineCacheView(cache: offlineCache, showsDownloads: cacheNavigation.requestID != nil, isTabRoot: true)
             }
             .id(cacheNavigation.requestID)
             .tint(.primary)
