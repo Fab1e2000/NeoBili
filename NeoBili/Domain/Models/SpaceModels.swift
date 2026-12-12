@@ -53,6 +53,7 @@ public struct SpaceVideo: Decodable, Identifiable, Hashable, Sendable, VideoDime
     public let pic: String
     public let length: String
     public let play: Int
+    public let comment: Int
     public let author: String
     public let mid: Int
     public let created: Int
@@ -61,7 +62,7 @@ public struct SpaceVideo: Decodable, Identifiable, Hashable, Sendable, VideoDime
     public var id: String { bvid }
 
     enum CodingKeys: String, CodingKey {
-        case aid, bvid, title, pic, length, play, author, mid, created, dimension
+        case aid, bvid, title, pic, length, play, comment, author, mid, created, dimension
     }
 
     public init(from decoder: Decoder) throws {
@@ -73,6 +74,7 @@ public struct SpaceVideo: Decodable, Identifiable, Hashable, Sendable, VideoDime
         length = container.flexibleString(forKey: .length) ?? ""
         // 隐藏播放量的稿件这里会返回 `--`，不是数字。
         play = container.flexibleInt(forKey: .play) ?? 0
+        comment = container.flexibleInt(forKey: .comment) ?? 0
         author = container.flexibleString(forKey: .author) ?? ""
         mid = container.flexibleInt(forKey: .mid) ?? 0
         created = container.flexibleInt(forKey: .created) ?? 0

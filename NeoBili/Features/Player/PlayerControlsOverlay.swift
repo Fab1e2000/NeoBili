@@ -1,5 +1,13 @@
 import NeoBiliDomain
 import SwiftUI
+import UIKit
+
+/// Isolate 60-120Hz scrub position updates so dragging the timeline never
+/// invalidates PlayerControlsOverlay or rebuilds Liquid Glass chrome.
+@MainActor @Observable
+private final class PlayerScrubProgressBox {
+    var time: Double = 0
+}
 
 /// 原生按钮、菜单与滑杆组成媒体控制层；手势区域与稳定的视频渲染层分别管理。
 struct PlayerControlsOverlay: View {
@@ -24,9 +32,10 @@ struct PlayerControlsOverlay: View {
     var onCache: (() -> Void)? = nil
     var onCast: (() -> Void)? = nil
     var hasEpisodes = false
+    var leadingReturnEdgeWidth: CGFloat = 0
 
     @State private var isScrubbing = false
-    @State private var scrubTime: Double = 0
+    @State private var scrubBox = PlayerScrubProgressBox()
     @State private var isGestureSeeking = false
     @State private var seekTask: Task<Void, Never>?
     @State private var hideTask: Task<Void, Never>?
@@ -40,9 +49,11 @@ struct PlayerControlsOverlay: View {
     // Defer observable reads to the timeline, storyboard warmup and seek start.
     // Reading currentTime here in the overlay body would invalidate all menus at 10Hz.
     private var progressSource: PlayerProgressSource {
-        PlayerProgressSource(previewStore: viewModel.isOffline ? nil : viewModel.storyboardStore) {
-            .init(position: isScrubbing ? scrubTime : viewModel.currentTime,
-                  duration: viewModel.duration, buffered: viewModel.bufferedTime,
+        let scrubbing = isScrubbing
+        let box = scrubBox
+        return PlayerProgressSource(previewStore: viewModel.isOffline ? nil : viewModel.storyboardStore) {
+            .init(position: scrubbing ? box.time : viewModel.currentTime,
+                  duration: viewModel.duration, buffered: 0,
                   previewVideo: viewModel.isOffline ? nil : VideoPreviewID(bvid: viewModel.bvid, cid: viewModel.cid),
                   chapters: viewModel.chapters)
         }
@@ -55,6 +66,7 @@ struct PlayerControlsOverlay: View {
                     progressSource: progressSource, isFullScreen: isFullScreen, chapters: viewModel.chapters,
                     canSeek: canControlPlayback,
                     canLongPress: canControlPlayback && viewModel.isPlaying,
+                    leadingReturnEdgeWidth: leadingReturnEdgeWidth,
                     feedbackTopInset: controlsSafeAreaInsets.top,
                     onDoubleTap: togglePlayback,
                     onLongPressChanged: { active in
@@ -98,15 +110,16 @@ struct PlayerControlsOverlay: View {
                     onToggleFullScreen: { onToggleFullScreen(); scheduleAutoHide() },
                     onSendDanmaku: onSendDanmaku,
                     onToggleCompact: compactAction,
-                    onScrub: scrub(to:), onScrubEnd: endScrub(at:), onMenuInteraction: keepControlsForMenu
-                ) { playbackMenuContent }
+                    onScrub: scrub(to:), onScrubEnd: endScrub(at:), onMenuInteraction: keepControlsForMenu,
+                    menuElements: { playbackMenuElements() }
+                )
                 .opacity(isGestureSeeking ? 0 : 1)
                 .allowsHitTesting(!isGestureSeeking)
                 .transition(.opacity)
             }
         }
-        .task(id: canControlPlayback) {
-            guard canControlPlayback, !viewModel.isOffline else { return }
+        .task(id: showsControls && canControlPlayback) {
+            guard showsControls, canControlPlayback, !viewModel.isOffline else { return }
             await viewModel.storyboardStore.load(VideoPreviewID(bvid: viewModel.bvid, cid: viewModel.cid))
             await viewModel.storyboardStore.prepare(at: viewModel.currentTime)
         }
@@ -119,34 +132,87 @@ struct PlayerControlsOverlay: View {
         }
     }
 
-    @ViewBuilder
-    private var playbackMenuContent: some View {
+    private func playbackMenuElements() -> [UIMenuElement] {
+        var elements: [UIMenuElement] = []
+
         if let onCast {
-            Button("投屏", systemImage: "tv.badge.wifi") {
+            elements.append(UIAction(
+                title: String(localized: "投屏"),
+                image: UIImage(systemName: "tv.badge.wifi")
+            ) { _ in
                 onCast()
+                scheduleAutoHide()
+            })
+        }
+
+        let speedOptions = PlaybackSpeed.options.map { option in
+            UIAction(
+                title: PlaybackSpeed.title(option),
+                state: option == viewModel.playbackRate ? .on : .off
+            ) { _ in
+                viewModel.selectPlaybackRate(option)
                 scheduleAutoHide()
             }
         }
-        PlayerSpeedMenu(rate: viewModel.playbackRate) { rate in
-            viewModel.selectPlaybackRate(rate)
-            scheduleAutoHide()
-        }
+        elements.append(UIMenu(
+            title: String(localized: "播放倍速"),
+            subtitle: PlaybackSpeed.title(viewModel.playbackRate),
+            image: UIImage(systemName: "speedometer"),
+            children: speedOptions
+        ))
 
         if !viewModel.isOffline {
-            Button(isAddingWatchLater ? "正在加入稍后再看…" : "稍后再看", systemImage: "flag", action: addToWatchLater)
-                .disabled(isAddingWatchLater || viewModel.bvid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if let onCache { Button("缓存", systemImage: "arrow.down.circle", action: onCache) }
-        } else if viewModel.offline?.subtitles.isEmpty == false {
-            OfflineSubtitleMenu(player: viewModel)
-        }
-        Menu("定时休眠", systemImage: "moon.zzz") {
-            ForEach(PlayerViewModel.sleepOptions, id: \.self) { sleepMenuButton($0) }
-            sleepMenuButton(.afterVideoEnd)
-            if viewModel.isSleepTimerActive {
-                Divider()
-                Button("取消定时", role: .destructive) { viewModel.cancelSleepTimer(); scheduleAutoHide() }
+            let isWatchLaterDisabled = isAddingWatchLater || viewModel.bvid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            elements.append(UIAction(
+                title: isAddingWatchLater ? String(localized: "正在加入稍后再看…") : String(localized: "稍后再看"),
+                image: UIImage(systemName: AppSymbol.watchLater),
+                attributes: isWatchLaterDisabled ? .disabled : []
+            ) { _ in addToWatchLater() })
+            if let onCache {
+                elements.append(UIAction(
+                    title: String(localized: "缓存"),
+                    image: UIImage(systemName: "arrow.down.circle")
+                ) { _ in onCache() })
             }
+        } else if let subtitles = viewModel.offline?.subtitles, !subtitles.isEmpty {
+            var subtitleActions: [UIMenuElement] = [
+                UIAction(
+                    title: String(localized: "关闭字幕"),
+                    state: viewModel.selectedSubtitleID == nil ? .on : .off
+                ) { _ in viewModel.selectedSubtitleID = nil }
+            ]
+            subtitleActions.append(contentsOf: subtitles.map { track in
+                UIAction(
+                    title: track.title,
+                    state: viewModel.selectedSubtitleID == track.id ? .on : .off
+                ) { _ in viewModel.selectedSubtitleID = track.id }
+            })
+            elements.append(UIMenu(
+                title: String(localized: "字幕"),
+                image: UIImage(systemName: "captions.bubble"),
+                children: subtitleActions
+            ))
         }
+
+        var sleepChildren: [UIMenuElement] = PlayerViewModel.sleepOptions.map { sleepMenuAction($0) }
+        sleepChildren.append(sleepMenuAction(.afterVideoEnd))
+        if viewModel.isSleepTimerActive {
+            let cancelAction = UIAction(
+                title: String(localized: "取消定时"),
+                attributes: .destructive
+            ) { _ in
+                viewModel.cancelSleepTimer()
+                scheduleAutoHide()
+            }
+            sleepChildren.append(UIMenu(title: "", options: .displayInline, children: [cancelAction]))
+        }
+        elements.append(UIMenu(
+            title: String(localized: "定时休眠"),
+            image: UIImage(systemName: "moon.zzz"),
+            children: sleepChildren
+        ))
+
+        return elements
     }
 
     private var playbackModeControl: PlayerPlaybackModeControl {
@@ -250,11 +316,13 @@ struct PlayerControlsOverlay: View {
         }
     }
 
-    private func sleepMenuButton(_ option: PlayerViewModel.SleepOption) -> some View {
-        Button { viewModel.setSleepTimer(option); scheduleAutoHide() } label: {
-            if viewModel.selectedSleepOption == option {
-                Label(title(for: option), systemImage: "checkmark")
-            } else { Text(title(for: option)) }
+    private func sleepMenuAction(_ option: PlayerViewModel.SleepOption) -> UIAction {
+        UIAction(
+            title: title(for: option),
+            state: viewModel.selectedSleepOption == option ? .on : .off
+        ) { _ in
+            viewModel.setSleepTimer(option)
+            scheduleAutoHide()
         }
     }
 
@@ -271,14 +339,14 @@ struct PlayerControlsOverlay: View {
         keepsControlsForMenu = false
         hideTask?.cancel()
         seekTask?.cancel()
-        isScrubbing = true
-        scrubTime = time
+        if !isScrubbing { isScrubbing = true }
+        scrubBox.time = time
     }
 
     private func endScrub(at time: Double) {
         guard canControlPlayback else { return }
-        isScrubbing = true
-        scrubTime = time
+        if !isScrubbing { isScrubbing = true }
+        scrubBox.time = time
         seekTask?.cancel()
         seekTask = Task {
             await viewModel.seek(to: time)
@@ -308,31 +376,5 @@ struct PlayerControlsOverlay: View {
             guard !Task.isCancelled else { return }
             controlsVisible = false
         }
-    }
-}
-
-/// Native menu keeps the player uncluttered and exposes the selected rate to VoiceOver.
-struct PlayerSpeedMenu: View {
-    let rate: Double
-    let onSelect: (Double) -> Void
-
-    var body: some View {
-        Menu {
-            ForEach(PlaybackSpeed.options, id: \.self) { option in
-                Button { onSelect(option) } label: {
-                    if option == rate { Label(PlaybackSpeed.title(option), systemImage: "checkmark") }
-                    else { Text(PlaybackSpeed.title(option)) }
-                }
-                .accessibilityIdentifier("player.speed.\(option)")
-            }
-        } label: {
-            HStack {
-                Label("播放倍速", systemImage: "speedometer")
-                Text(PlaybackSpeed.title(rate))
-            }
-        }
-        .accessibilityLabel("播放倍速")
-        .accessibilityValue(PlaybackSpeed.title(rate))
-        .accessibilityIdentifier("player.speed")
     }
 }

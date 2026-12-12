@@ -5,20 +5,24 @@ import SwiftUI
 struct InlineVideoPlayer: View {
     @Environment(\.applicationServices) private var services
     @Environment(\.castSession) private var castSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(ActionFeedback.self) private var feedback
     let viewModel: PlayerViewModel
     @Binding var controlsVisible: Bool
     /// 列表卡片上那张封面。播放器拿到首帧之前先显示它，代替一整块黑屏。
     let coverURL: URL?
     var posterUpgradeURL: URL? = nil
+    var isReplacement = false
     let isFullScreen: Bool
     let onToggleFullScreen: () -> Void
+    var transitioningFullscreen = false
     /// 全屏控件里的「发弹幕」。
     var onSendDanmaku: (() -> Void)? = nil
     var onToggleCompact: (() -> Void)? = nil
     var isCompact = false
     var isDanmakuSuppressed = false
     var expandedSurfaceHeight: CGFloat?
+    var collapseMotion: VideoCollapseMotion? = nil
     var controlsSafeAreaInsets = EdgeInsets()
     var onDismiss: (() -> Void)? = nil
     var videoTitle = ""
@@ -26,6 +30,7 @@ struct InlineVideoPlayer: View {
     var shareURL: URL?
     var onCache: (() -> Void)? = nil
     var hasEpisodes = false
+    var leadingReturnEdgeWidth: CGFloat = 0
 
     @AppStorage(DanmakuSettings.videoEnabledKey) private var danmakuEnabled = DanmakuSettings.defaultValue
     @State private var isCastPickerPresented = false
@@ -52,10 +57,11 @@ struct InlineVideoPlayer: View {
             GeometryReader { viewport in
                 let size = viewport.size
                 let ratio = viewModel.displayAspectRatio
-                let height = !isFullScreen && ratio != nil ? expandedSurfaceHeight ?? size.height : size.height
+                let resolvedExpandedHeight = collapseMotion?.expandedHeight ?? expandedSurfaceHeight
+                let height = !isFullScreen && ratio != nil ? resolvedExpandedHeight ?? size.height : size.height
                 let fittedHeight = ratio.flatMap { $0.isFinite && $0 > 0 ? min(height, size.width / $0) : nil }
                 let scale = fittedHeight.map { $0 > 0 ? min(1, size.height / $0) : 1 } ?? 1
-                PlayerSurface(session: viewModel.session)
+                PlayerSurface(session: viewModel.session, videoAspect: ratio ?? InlineVideoLayout.defaultAspectRatio)
                     .frame(width: size.width, height: height)
                     .scaleEffect(scale)
                     .position(x: size.width / 2, y: size.height / 2)
@@ -63,17 +69,29 @@ struct InlineVideoPlayer: View {
             .clipped()
 
             if let danmaku = viewModel.danmaku {
-                DanmakuView(controller: danmaku, isFullScreen: isFullScreen, isSuppressed: isDanmakuSuppressed)
-                    // 视频保持铺满屏幕，只有弹幕画布从灵动岛下方开始。
-                    .padding(.top, isFullScreen ? controlsSafeAreaInsets.top : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                InlineDanmakuLayer(
+                    controller: danmaku,
+                    isFullScreen: isFullScreen,
+                    isSuppressed: isDanmakuSuppressed,
+                    collapseMotion: collapseMotion,
+                    topInset: isFullScreen ? controlsSafeAreaInsets.top : 0
+                )
             }
 
-            if !viewModel.hasRenderedFirstFrame, let coverURL {
-                if coverURL.isFileURL { OfflineArtwork(url: coverURL).aspectRatio(contentMode: .fit) }
-                else { VideoPlaybackPoster(url: coverURL, upgradeURL: posterUpgradeURL).aspectRatio(contentMode: .fit) }
+            ZStack {
+                if !viewModel.hasRenderedFirstFrame, coverURL != nil || isReplacement {
+                    Group {
+                        if let coverURL, coverURL.isFileURL {
+                            OfflineArtwork(url: coverURL).aspectRatio(contentMode: .fit)
+                        } else {
+                            VideoPlaybackPoster(url: coverURL, upgradeURL: posterUpgradeURL, isReplacement: isReplacement)
+                                .aspectRatio(contentMode: .fit)
+                        }
+                    }
+                    .transition(.opacity)
+                }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: viewModel.hasRenderedFirstFrame)
 
             if viewModel.isOffline {
                 VStack { Spacer(); OfflineSubtitleOverlay(player: viewModel, controlsVisible: controlsVisible) }
@@ -113,7 +131,7 @@ struct InlineVideoPlayer: View {
                     onToggleFullScreen: onToggleFullScreen,
                     onSendDanmaku: onSendDanmaku,
                     onToggleCompact: onToggleCompact,
-                    isCompact: isCompact,
+                    isCompact: collapseMotion?.isCompact ?? isCompact,
                     controlsSafeAreaInsets: controlsSafeAreaInsets,
                     onDismiss: onDismiss,
                     videoTitle: videoTitle,
@@ -121,8 +139,11 @@ struct InlineVideoPlayer: View {
                     shareURL: shareURL,
                     onCache: onCache,
                     onCast: castSession == nil ? nil : { isCastPickerPresented = true },
-                    hasEpisodes: hasEpisodes
+                    hasEpisodes: hasEpisodes,
+                    leadingReturnEdgeWidth: leadingReturnEdgeWidth
                 )
+                .opacity(transitioningFullscreen ? 0 : 1)
+                .allowsHitTesting(!transitioningFullscreen)
                 .id(ObjectIdentifier(viewModel))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -134,6 +155,7 @@ struct InlineVideoPlayer: View {
                     mediaTitle: videoTitle.isEmpty ? viewModel.bvid : videoTitle,
                     onSelectDevice: { manualCastTarget = castSession.selectedTarget(for: castMediaID, device: $0) }
                 )
+                .appTextSize()
             }
         }
         .onAppear { syncDanmaku() }
@@ -459,5 +481,26 @@ struct InlineVideoPlayer: View {
     private func exitCasting() {
         guard let castSession else { return }
         Task { await viewModel.resumeAfterCasting(in: castSession) }
+    }
+}
+
+/// 隔离弹幕隐藏状态观察：仅在视频收进标题条的边界失效，不触发播放器主体重算。
+private struct InlineDanmakuLayer: View {
+    let controller: DanmakuController
+    let isFullScreen: Bool
+    let isSuppressed: Bool
+    let collapseMotion: VideoCollapseMotion?
+    let topInset: CGFloat
+
+    var body: some View {
+        DanmakuView(
+            controller: controller,
+            isFullScreen: isFullScreen,
+            isSuppressed: collapseMotion?.isVideoHidden ?? isSuppressed
+        )
+        // 视频保持铺满屏幕，只有弹幕画布从灵动岛下方开始。
+        .padding(.top, topInset)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

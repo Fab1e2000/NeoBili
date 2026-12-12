@@ -70,40 +70,43 @@ final class ActionFeedback {
 }
 
 /// 非模态反馈浮层，避免打断媒体详情的 fullScreenCover 和列表动画。
+/// 状态读取隔离在子视图内部，提示出现/消失不会使外层 TabView 修饰器失效。
 struct ActionFeedbackOverlay: ViewModifier {
-    @Environment(ActionFeedback.self) private var feedback
-
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .bottom) {
-                // 动画写在浮层这一层里，而不是挂在 content 外面。挂在外面时
-                // 每次提示进出都会给整棵被包住的视图树开一次动画事务，影响范围
-                // 远超一个提示条该有的样子。
-                ZStack {
-                    if let message = feedback.message {
-                        HStack(spacing: 16) {
-                            Text(message)
-                            if feedback.canUndo {
-                                Button("撤销") { feedback.undo() }
-                                    .fontWeight(.semibold)
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .accessibilityIdentifier("feedback.undo")
-                            }
-                        }
-                        .font(.app(.subheadline))
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 11)
-                        // 系统玻璃随浅色／深色外观和下方内容自动调整，深色模式下也能和背景分开。
-                        .glassEffect(.regular, in: Capsule())
-                        .padding(.horizontal, 32)
-                        .padding(.bottom, 80)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                ActionFeedbackBanner()
+            }
+    }
+}
 
+private struct ActionFeedbackBanner: View {
+    @Environment(ActionFeedback.self) private var feedback
+
+    var body: some View {
+        ZStack {
+            if let message = feedback.message {
+                HStack(spacing: 16) {
+                    Text(message)
+                    if feedback.canUndo {
+                        Button("撤销") { feedback.undo() }
+                            .fontWeight(.semibold)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityIdentifier("feedback.undo")
                     }
                 }
-                .animation(.spring(duration: 0.3), value: feedback.message)
+                .font(.app(.subheadline))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
+                // 系统玻璃随浅色／深色外观和下方内容自动调整，深色模式下也能和背景分开。
+                .glassEffect(.regular, in: Capsule())
+                .padding(.horizontal, 32)
+                .padding(.bottom, 80)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        }
+        .animation(.spring(duration: 0.3), value: feedback.message)
     }
 }
 
@@ -131,7 +134,7 @@ struct WatchLaterMenuButton: View {
         Button {
             WatchLaterAction.add(aid: aid, bvid: bvid, services: services, account: account, feedback: feedback)
         } label: {
-            Label("稍后再看", systemImage: "flag")
+            Label("稍后再看", systemImage: AppSymbol.watchLater)
         }
         .disabled(aid == nil && bvid == nil)
     }

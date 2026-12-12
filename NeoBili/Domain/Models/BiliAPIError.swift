@@ -41,9 +41,9 @@ public enum BiliAPIError: Error, LocalizedError {
         case .keyNotFound(let key, let context):
             return String(localized: "缺字段 \(path(context)).\(key.stringValue)")
         case .typeMismatch(let type, let context):
-            return String(localized: "\(path(context)) 不是 \(type)")
+            return String(localized: "\(path(context)) 不是 \(String(describing: type))")
         case .valueNotFound(let type, let context):
-            return String(localized: "\(path(context)) 是 null（需要 \(type)）")
+            return String(localized: "\(path(context)) 是 null（需要 \(String(describing: type))）")
         case .dataCorrupted(let context):
             return String(localized: "\(path(context)) 内容异常")
         @unknown default:

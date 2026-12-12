@@ -12,7 +12,8 @@ struct SpaceView: View {
     @Environment(\.videoFiltering) private var filtering
 
     var body: some View {
-        SpacePage(up: up, services: services, filtering: filtering, likeStore: stores.likes)
+        SpacePage(up: up, services: services, filtering: filtering,
+                  likeStore: stores.likes, relationStore: stores.relations)
     }
 }
 
@@ -43,8 +44,8 @@ private struct SpacePage: View {
     /// 消除此字典写入造成的状态失效；头部折叠等其它状态仍可能更新视图。
     @State private var pageOffsets = PageOffsetBox()
     @State private var headerMotion = SpaceHeaderMotion()
+    @State private var isHeaderCollapsed = false
     @State private var pickerHeight: CGFloat = 0
-    @State private var scrollingPages: Set<Tab> = []
     @State private var videoPosition = ScrollPosition(edge: .top)
     @State private var collectionPosition = ScrollPosition(edge: .top)
     @State private var dynamicPosition = ScrollPosition(edge: .top)
@@ -62,15 +63,18 @@ private struct SpacePage: View {
         }
     }
 
-    /// 滚动位置的引用盒子，见 `pageOffsets` 的说明。
+    /// 滚动位置与滚动活跃态的引用盒子：body 不读取它们，写入不会触发整页重算。
     private final class PageOffsetBox {
         var storage: [Tab: CGFloat] = [:]
+        var scrollingPages: Set<Tab> = []
     }
 
-    init(up: FollowedUp, services: ApplicationServices, filtering: VideoFilterDependencies, likeStore: VideoLikeStore) {
+    init(up: FollowedUp, services: ApplicationServices, filtering: VideoFilterDependencies,
+         likeStore: VideoLikeStore, relationStore: UserRelationStore) {
         self.up = up
         self.services = services
-        _viewModel = State(initialValue: SpaceViewModel(mid: up.mid, services: services, filtering: filtering, likeStore: likeStore))
+        _viewModel = State(initialValue: SpaceViewModel(mid: up.mid, services: services, filtering: filtering,
+                                                        likeStore: likeStore, relationStore: relationStore))
     }
 
     var body: some View {
@@ -89,6 +93,7 @@ private struct SpacePage: View {
             .scrollPosition(id: Binding<Tab?>(get: { tab }, set: { if let value = $0 { tab = value } }))
             .scrollTargetBehavior(.paging)
             .scrollIndicators(.hidden, axes: .horizontal)
+            .scrollEdgeEffectHidden(true, for: .top)
             .overlay(alignment: .top) {
                 VStack(spacing: 0) {
                     SpaceCollapsingHeader(motion: headerMotion, height: headerHeight) {
@@ -96,6 +101,10 @@ private struct SpacePage: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                                 headerHeight = height
+                                let collapsed = height > 0 && headerMotion.collapse >= height - 4
+                                if collapsed != isHeaderCollapsed {
+                                    isHeaderCollapsed = collapsed
+                                }
                             }
                     }
 
@@ -104,16 +113,17 @@ private struct SpacePage: View {
                             pickerHeight = height
                         }
                 }
+                // 顶栏区域与名片/分段控件共用同一纯色背景（浅色纯白、深色卡片灰），
+                // 向上延伸至状态栏，避免导航栏露灰或出现双层模糊与硬分割线。
+                .background(Color(uiColor: .secondarySystemGroupedBackground).ignoresSafeArea(edges: .top))
             }
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(viewModel.card?.name ?? up.uname)
+        .navigationTitle(isHeaderCollapsed ? (viewModel.card?.name ?? up.uname) : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
-        // 顶栏改成实底。半透明时内容从导航栏背后滑过去，会和吸顶的分段控件
-        // 叠成两层深浅不一的模糊，看起来像没对齐。
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarBackground(Color(uiColor: .secondarySystemGroupedBackground), for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isHeaderCollapsed)
         // 进了 UP 主页就把底部标签栏收起来，整屏都留给他的内容。
         .toolbarVisibility(.hidden, for: .tabBar)
         .environment(\.videoFiltering, viewModel.filtering)
@@ -136,7 +146,7 @@ private struct SpacePage: View {
         }
         .onAppear { OrientationController.enterPortrait() }
         .onDisappear {
-            videoRefresh.reset(discard: viewModel.discardVideosRefresh)
+            videoRefresh.reset(discard: { viewModel.videoPages.discardRefresh(cancellingLoad: false) })
             collectionRefresh.reset(discard: viewModel.collections.discardRefresh)
             dynamicRefresh.reset(discard: viewModel.dynamics.discardStagedRefresh)
         }
@@ -159,9 +169,9 @@ private struct SpacePage: View {
                 switch pageTab {
                 case .videos:
                     videoList
-                        .resolvePortraitVideos(viewModel.videos, batchID: viewModel.videosGeneration) {
+                        .resolvePortraitVideos(viewModel.videoPages.items, batchID: viewModel.videoPages.generation) {
                             await viewModel.loadReplacementPage()
-                            return viewModel.videos
+                            return viewModel.videoPages.items
                         }
                         .videoCardAnimationSource(.space)
                 case .collections:
@@ -190,11 +200,12 @@ private struct SpacePage: View {
         .modifier(SpaceScrollIndicators(motion: headerMotion, headerHeight: headerHeight, pickerHeight: pickerHeight))
         .scrollPosition(position(for: pageTab))
         .scrollBounceBehavior(.always, axes: .vertical)
+        .scrollEdgeEffectHidden(true, for: .top)
         .onScrollPhaseChange { _, phase in
             if phase == .interacting || phase == .decelerating {
-                scrollingPages.insert(pageTab)
+                pageOffsets.scrollingPages.insert(pageTab)
             } else {
-                scrollingPages.remove(pageTab)
+                pageOffsets.scrollingPages.remove(pageTab)
                 if pageTab == tab {
                     for other in Tab.allCases where other != pageTab {
                         synchronizeHeader(in: other)
@@ -207,10 +218,14 @@ private struct SpacePage: View {
         } action: { _, offset in
             pageOffsets.storage[pageTab] = max(offset, 0)
             // 只有纵向手势更新共享头部；分页切换和程序同步产生的回调不参与。
-            guard pageTab == tab, scrollingPages.contains(pageTab) else { return }
+            guard pageTab == tab, pageOffsets.scrollingPages.contains(pageTab) else { return }
             let collapse = min(max(offset, 0), headerHeight)
             guard collapse != headerMotion.collapse else { return }
             headerMotion.collapse = collapse
+            let collapsed = headerHeight > 0 && collapse >= headerHeight - 4
+            if collapsed != isHeaderCollapsed {
+                isHeaderCollapsed = collapsed
+            }
         }
         .onAppear {
             synchronizeHeader(in: pageTab)
@@ -237,7 +252,7 @@ private struct SpacePage: View {
 
     private func canRefresh(_ pageTab: Tab) -> Bool {
         switch pageTab {
-        case .videos: !viewModel.isLoadingVideos
+        case .videos: !viewModel.videoPages.isLoading
         case .collections: !viewModel.collections.list.isLoading
         case .dynamics: !viewModel.dynamics.isLoading
         }
@@ -248,10 +263,10 @@ private struct SpacePage: View {
         guard canRefresh(pageTab), !refreshController(for: pageTab).isRefreshing else { return }
         switch pageTab {
         case .videos:
-            videoRefresh.start(hasContent: !viewModel.videos.isEmpty, animatesExit: animatesExit(in: .videos), source: .space,
+            videoRefresh.start(hasContent: !viewModel.videoPages.items.isEmpty, animatesExit: animatesExit(in: .videos), source: .space,
                                fetch: { await viewModel.stageVideosRefresh() },
-                               commit: viewModel.commitVideosRefresh,
-                               discard: viewModel.discardVideosRefresh)
+                               commit: viewModel.videoPages.commitRefresh,
+                               discard: { viewModel.videoPages.discardRefresh(cancellingLoad: false) })
         case .collections:
             let model = viewModel.collections
             collectionRefresh.start(hasContent: !model.collections.isEmpty, animatesExit: false, source: .space,
@@ -315,36 +330,49 @@ private struct SpacePage: View {
         .init(sessionID: account.sessionID, isLoggedIn: account.isLoggedIn, accountID: account.accountID)
     }
 
+    private var spaceFollowPhase: FollowButtonPhase {
+        if !account.isLoggedIn { return .notFollowing }
+        if let known = viewModel.displayedIsFollowing {
+            return known ? .following : .notFollowing
+        }
+        return viewModel.isLoadingCard ? .pending : .retry
+    }
+
     @ViewBuilder
     private var followButton: some View {
         if !viewModel.isOwnAccount(followContext) {
-            if viewModel.isFollowing == nil && account.isLoggedIn {
-                if viewModel.isLoadingCard {
-                    ProgressView().controlSize(.small)
-                } else {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Button("重试") { Task { await viewModel.loadCard(followContext) } }
-                            .controlSize(.small)
-                            .accessibilityLabel("关注状态尚未加载，请重试")
-                        if let error = viewModel.followError {
-                            Text(error).font(.app(.caption2)).foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                    }
-                }
-            } else {
+            VStack(alignment: .trailing, spacing: 4) {
                 FollowCapsuleButton(
-                    title: viewModel.isFollowing == true ? String(localized: "已关注") : String(localized: "follow.action", defaultValue: "关注"),
-                    isActive: viewModel.isFollowing == true, compact: true
-                ) {
-                    Task {
-                        if let message = await viewModel.toggleFollow(followContext) {
-                            feedback.show(message)
+                    phase: spaceFollowPhase,
+                    targetName: viewModel.card?.name ?? up.uname,
+                    compact: true,
+                    isBusy: viewModel.isTogglingFollow,
+                    onFollow: {
+                        Task {
+                            if let message = await viewModel.setFollow(true, followContext) {
+                                feedback.show(message)
+                            }
                         }
+                    },
+                    onUnfollow: {
+                        Task {
+                            if let message = await viewModel.setFollow(false, followContext) {
+                                feedback.show(message)
+                            }
+                        }
+                    },
+                    onRetry: {
+                        Task { await viewModel.loadCard(followContext) }
                     }
+                )
+                .accessibilityIdentifier("space.owner.follow")
+
+                if spaceFollowPhase == .retry, let error = viewModel.followError {
+                    Text(error)
+                        .font(.app(.caption2))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
-                .controlSize(.small)
-                .disabled(viewModel.isTogglingFollow)
             }
         }
     }
@@ -353,22 +381,22 @@ private struct SpacePage: View {
 
     @ViewBuilder
     private var videoList: some View {
-        let visibleVideos = viewModel.videos.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: viewModel.filtering)
+        let visibleVideos = viewModel.videoPages.items.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: viewModel.filtering)
 
-        if let message = viewModel.videosError, !viewModel.videos.isEmpty {
+        if let message = viewModel.videoPages.errorMessage, !viewModel.videoPages.items.isEmpty {
             InlineLoadFailure(title: "投稿加载失败", message: message,
-                              isRetryDisabled: viewModel.isLoadingVideos) {
+                              isRetryDisabled: viewModel.videoPages.isLoading) {
                 Task { await viewModel.reloadVideos() }
             }
         }
 
-        if visibleVideos.isEmpty, viewModel.videos.hasPendingVideoDimensions(hidesPortraitVideos, filtering: viewModel.filtering) {
+        if visibleVideos.isEmpty, viewModel.videoPages.items.hasPendingVideoDimensions(hidesPortraitVideos, filtering: viewModel.filtering) {
             LoadingTaskAnchor().padding(.vertical, 40)
-        } else if viewModel.isLoadingVideos, viewModel.videos.isEmpty {
+        } else if viewModel.videoPages.isLoading, viewModel.videoPages.items.isEmpty {
             LoadingTaskAnchor().padding(.vertical, 40)
-        } else if let message = viewModel.videosError, viewModel.videos.isEmpty {
+        } else if let message = viewModel.videoPages.errorMessage, viewModel.videoPages.items.isEmpty {
             ContentUnavailableView {
-                Label("投稿加载失败", systemImage: "video.slash")
+                Label("投稿加载失败", systemImage: AppSymbol.loadFailure)
             } description: {
                 Text(message)
             } actions: {
@@ -377,23 +405,24 @@ private struct SpacePage: View {
             .padding(.vertical, 20)
         } else if visibleVideos.isEmpty {
             ContentUnavailableView(
-                viewModel.videos.isEmpty ? "没有投稿" : "没有可显示的视频",
+                viewModel.videoPages.items.isEmpty ? "没有投稿" : "没有可显示的视频",
                 systemImage: "video.slash"
             )
                 .padding(.vertical, 20)
         } else {
             ForEach(visibleVideos) { video in
                 Button {
-                    nowPlaying.open(
-                        VideoDetailRoute(
-                            bvid: video.bvid,
-                            cover: video.pic,
-                            title: video.title,
-                            artist: video.author, aid: video.aid, playbackEntry: .spaceVideo,
-                            dimension: video.dimension
-                        ),
-                        from: video.bvid
+                    let route = VideoDetailRoute(
+                        bvid: video.bvid,
+                        cover: video.pic,
+                        title: video.title,
+                        artist: video.author,
+                        aid: video.aid,
+                        playbackEntry: .spaceVideo,
+                        dimension: video.dimension,
+                        replyCount: video.comment
                     )
+                    nowPlaying.open(route, from: video.bvid)
                 } label: {
                     VideoListCard(
                         coverURL: URL.biliSecure(video.pic),
@@ -410,9 +439,9 @@ private struct SpacePage: View {
                 }
                 .videoEntranceIdentity(video.bvid)
                 .videoTransitionSource(video.bvid, in: videoTransition)
-                .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
+                .padding(.horizontal, SpaceHeaderLayout.horizontalInset)
                 .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
-                .task(id: viewModel.videosGeneration) {
+                .task(id: viewModel.videoPages.generation) {
                     await viewModel.loadMoreVideosIfNeeded(
                         current: video,
                         hidingKnownPortraitVideos: hidesPortraitVideos
@@ -422,7 +451,7 @@ private struct SpacePage: View {
                 .task { await preparation.prefetchWhenSettled(bvid: video.bvid) }
             }
 
-            if viewModel.isLoadingMoreVideos {
+            if viewModel.videoPages.isLoadingMore {
                 LoadingTaskAnchor().padding()
             }
         }
@@ -466,12 +495,13 @@ private struct SpacePage: View {
                         : description,
                     playCount: -1,
                     durationText: badge,
+                    durationSymbol: "rectangle.stack",
                     animatesEntrance: false,
-                    showsDurationOnCover: true
+                    showsDurationOnCover: false
                 )
             }
             .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
-            .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
+            .padding(.horizontal, SpaceHeaderLayout.horizontalInset)
             .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
             .task(id: list.generation) { await model.loadMoreIfNeeded(current: collection) }
         }
@@ -496,6 +526,7 @@ private struct SpacePage: View {
             hidesPortraitVideos: hidesPortraitVideos, filtering: viewModel.filtering,
             dynamicTransition: dynamicTransition, transitionPrefix: dynamicTransitionPrefix, emptyTitle: "还没有动态",
             placeholderLayout: .padded,
+            horizontalInset: SpaceHeaderLayout.horizontalInset,
             onRetry: { Task { await feed.refresh() } },
             onLoadReplacement: { Task { await feed.loadReplacementPage() } },
             onOpenVideo: open, onOpenAuthor: nil, onLike: like, onOpenDetail: { detailEntry = $0 })
@@ -509,7 +540,8 @@ private struct SpacePage: View {
                 cover: video.cover,
                 title: video.title,
                 artist: video.authorName, aid: video.aid, playbackEntry: .spaceDynamic,
-                dimension: video.dimension
+                dimension: video.dimension,
+                replyCount: entry.commentType == 1 ? entry.commentCount : nil
             ),
             from: video.bvid
         )
@@ -558,7 +590,7 @@ enum SpaceHeaderLayout {
         return collapse < headerHeight ? collapse : max(pageOffset, collapse)
     }
 
-    static let horizontalInset: CGFloat = 16
+    static let horizontalInset: CGFloat = 12
     static let avatarSize: CGFloat = 72
     /// 头图的宽高比。B 站的空间头图本身就是这个比例。
     static let bannerAspectRatio: CGFloat = 3.0

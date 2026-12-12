@@ -1,4 +1,6 @@
-# PiliPlus source reference
+# Source references
+
+## PiliPlus
 
 NeoBili's PiliPlus research is pinned to one upstream commit. The source itself
 is not kept in this repository; browse it upstream, or check it out locally into
@@ -15,7 +17,7 @@ git clone https://github.com/bggRGjQaUbCoE/PiliPlus references/PiliPlus && git -
 
 File paths below are relative to the upstream repository root.
 
-## Playback behavior references
+### Playback behavior references
 
 - `lib/pages/video/controller.dart`, `_setVideoHeight`: takes dimensions from
   the selected video stream, falling back to the current part's dimensions.
@@ -33,3 +35,12 @@ File paths below are relative to the upstream repository root.
 
 This snapshot is reference material. NeoBili's native Swift implementation is
 maintained in `NeoBili/`; the optional local Flutter checkout is reference material, not NeoBili's implementation contract.
+
+## cilicili
+
+[Rone89/cilicili](https://github.com/Rone89/cilicili) is a SwiftUI reference for video playback and danmaku interactions on iOS. To reproduce the local checkout at [`c82c7768`](https://github.com/Rone89/cilicili/tree/c82c7768105d0dc3c7b9691ca912fad47bf4d9a4), run these commands from the NeoBili repository root.
+
+```bash
+git clone https://github.com/Rone89/cilicili.git references/cilicili
+git -C references/cilicili checkout --detach c82c7768105d0dc3c7b9691ca912fad47bf4d9a4
+```

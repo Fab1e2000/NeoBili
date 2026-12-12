@@ -1,9 +1,11 @@
 import NeoBiliDomain
 import SwiftUI
+import UIKit
 
 struct LiveRoomView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.applicationServices) private var services
+    @Environment(\.applicationStores) private var stores
     @Environment(AccountStore.self) private var account
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.castSession) private var castSession
@@ -23,6 +25,7 @@ struct LiveRoomView: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var keepsControlsForMenu = false
     @State private var isCastPickerPresented = false
+    @State private var isShareSheetPresented = false
     @State private var manualCastTarget: CastSessionModel.HandoffTarget?
     @State private var castSelectedQuality: Int?
     @State private var danmaku = LiveDanmakuModel()
@@ -69,16 +72,15 @@ struct LiveRoomView: View {
                     .frame(width: geometry.size.width, height: playerHeight)
                     .clipped()
                     .background {
-                        PlayerReturnGestureGuard(enabled: true)
+                        VideoZoomRegionAnchor(
+                            isBlocked: isFullScreen,
+                            leadingReturnWidth: isFullScreen ? 0 : VideoZoomDismissPolicy.defaultLeadingReturnWidth
+                        )
                             .allowsHitTesting(false)
                     }
                 if !isFullScreen {
                     roomDetails(bottomInset: geometry.safeAreaInsets.bottom)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background {
-                            PlayerReturnGestureGuard(enabled: true, verticalOnly: true)
-                                .allowsHitTesting(false)
-                        }
                         .leftEdgeTapDeadZone()
                 }
             }
@@ -91,9 +93,13 @@ struct LiveRoomView: View {
         .statusBarHidden(isFullScreen)
         .background { PlayerSafeAreaReader { controlsSafeAreaInsets = $0 }.allowsHitTesting(false) }
         .onAppear {
+            following.bindRelationStore(stores.relations)
             if !keepsPlaybackOnDismiss { player.requestLoad(quality: requestedQuality) }
         }
-        .task(id: followContext) { await following.load(followContext) }
+        .task(id: followContext) {
+            following.bindRelationStore(stores.relations)
+            await following.load(followContext)
+        }
         // 真实房间号在播放地址返回后才更新；跟着它（重）连弹幕服务器。
         // 列表常驻；飘幕开关只影响画面上的那层。
         .onChange(of: danmakuContext, initial: true) { previous, current in
@@ -135,7 +141,12 @@ struct LiveRoomView: View {
                     mediaTitle: player.room.title,
                     onSelectDevice: { manualCastTarget = castSession.selectedTarget(for: castMediaID, device: $0) }
                 )
+                .appTextSize()
             }
+        }
+        .sheet(isPresented: $isShareSheetPresented) {
+            LiveRoomShareSheet(url: shareURL)
+                .appTextSize()
         }
     }
 
@@ -157,6 +168,7 @@ struct LiveRoomView: View {
             if !isCastingCurrentLive {
                 PlayerVerticalGestureLayer(
                     isFullScreen: isFullScreen, canSeek: false, canLongPress: false,
+                    leadingReturnEdgeWidth: isFullScreen ? 0 : VideoZoomDismissPolicy.defaultLeadingReturnWidth,
                     feedbackTopInset: isFullScreen ? controlsSafeAreaInsets.top : 0,
                     onDoubleTap: {
                         guard canControlPlayback else { return }
@@ -182,7 +194,7 @@ struct LiveRoomView: View {
             if player.isOffline || player.errorMessage != nil {
                 VStack(spacing: 8) {
                     Label(player.isOffline ? "主播暂未开播" : "直播连接中断",
-                          systemImage: player.isOffline ? "moon.zzz" : "wifi.exclamationmark")
+                          systemImage: player.isOffline ? "moon.zzz" : AppSymbol.networkFailure)
                         .font(.app(.headline))
                     Button("重新连接", systemImage: "arrow.clockwise", action: reconnect)
                         .modifier(PlayerClearGlassButtonStyle())
@@ -217,16 +229,32 @@ struct LiveRoomView: View {
                     onBack: { if isFullScreen { toggleFullScreen() } else { if let onReturn { onReturn() } else { dismiss() } } },
                     onTogglePlayback: togglePlayback,
                     onToggleFullScreen: toggleFullScreen,
-                    onMenuInteraction: { hideTask?.cancel(); keepsControlsForMenu = true; controlsVisible = true }
-                ) {
-                    Button("投屏", systemImage: "tv.badge.wifi") {
-                        isCastPickerPresented = true
-                        scheduleHide()
+                    onMenuInteraction: { hideTask?.cancel(); keepsControlsForMenu = true; controlsVisible = true },
+                    menuElements: {
+                        let isCastDisabled = player.isOffline || player.preferredCastCandidate() == nil
+                        return [
+                            UIAction(
+                                title: String(localized: "投屏"),
+                                image: UIImage(systemName: "tv.badge.wifi"),
+                                attributes: isCastDisabled ? .disabled : []
+                            ) { _ in
+                                isCastPickerPresented = true
+                                scheduleHide()
+                            },
+                            UIAction(
+                                title: String(localized: "重新连接"),
+                                image: UIImage(systemName: "arrow.clockwise")
+                            ) { _ in reconnect() },
+                            UIAction(
+                                title: String(localized: "分享直播间"),
+                                image: AppCustomIcon.uiImage(.shareOutline)
+                            ) { _ in
+                                isShareSheetPresented = true
+                                scheduleHide()
+                            }
+                        ]
                     }
-                    .disabled(player.isOffline || player.preferredCastCandidate() == nil)
-                    Button("重新连接", systemImage: "arrow.clockwise", action: reconnect)
-                    ShareLink(item: shareURL) { Label("分享直播间", systemImage: "square.and.arrow.up") }
-                }
+                )
                 .transition(.opacity)
             }
         }
@@ -253,13 +281,21 @@ struct LiveRoomView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 14) {
-                        LiveRoomOwnerRow(room: player.room, card: following.card, isFollowing: following.isFollowing,
-                                         isLoading: following.isLoading, isToggling: following.isToggling,
-                                         isOwnAccount: followContext.isOwnAccount, onToggleFollow: toggleFollow)
+                        LiveRoomOwnerRow(
+                            room: player.room,
+                            card: following.card,
+                            isFollowing: following.displayedIsFollowing,
+                            isLoading: following.isLoading,
+                            isToggling: following.isToggling,
+                            isOwnAccount: followContext.isOwnAccount,
+                            onFollow: { setLiveFollow(true) },
+                            onUnfollow: { setLiveFollow(false) },
+                            onRetry: retryLiveFollow
+                        )
                         LiveRoomIntroductionCard(room: player.room, isOffline: player.isOffline,
                                                  isExpanded: $isIntroductionExpanded)
                         if let error = player.errorMessage {
-                            Label(error, systemImage: "wifi.exclamationmark")
+                            Label(error, systemImage: AppSymbol.networkFailure)
                                 .font(.app(.callout))
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -281,24 +317,29 @@ struct LiveRoomView: View {
             .scrollEdgeEffectHidden(true, for: .bottom)
         }
         .background(Color(uiColor: .systemBackground))
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: AppLayout.largeCornerRadius, topTrailingRadius: AppLayout.largeCornerRadius, style: .continuous))
         .background {
-            UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12)
+            UnevenRoundedRectangle(topLeadingRadius: AppLayout.largeCornerRadius, topTrailingRadius: AppLayout.largeCornerRadius, style: .continuous)
                 .fill(Color(uiColor: .systemBackground))
                 .ignoresSafeArea(edges: .bottom)
         }
     }
 
-    private func toggleFollow() {
+    private func setLiveFollow(_ targetFollow: Bool) {
         let context = followContext
         Task {
             guard context.isLoggedIn else { feedback.show(String(localized: "请先登录")); return }
-            if following.isFollowing == nil {
-                await following.load(context, force: true)
-                if let message = following.errorMessage { feedback.show(message) }
-            } else if let message = await following.toggleFollow(context) {
+            if let message = await following.setFollow(targetFollow, context) {
                 feedback.show(message)
             }
+        }
+    }
+
+    private func retryLiveFollow() {
+        let context = followContext
+        Task {
+            await following.load(context, force: true)
+            if let message = following.errorMessage { feedback.show(message) }
         }
     }
 
@@ -369,20 +410,8 @@ struct LiveRoomView: View {
                 guard let candidate = playback.candidates.first(where: { $0.isHLS }) ?? playback.candidates.first else {
                     throw CastError.mediaUnavailable(String(localized: "该清晰度暂不可用"))
                 }
-                var headers = candidate.headers
-                if headers["Referer"] == nil {
-                    headers["Referer"] = "https://live.bilibili.com/\(roomID)"
-                }
-                if headers["User-Agent"] == nil {
-                    headers["User-Agent"] = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-                }
-                let mimeType = candidate.isHLS ? "application/vnd.apple.mpegurl" : "video/x-flv"
-                let request = CastMediaRequest(
-                    id: mediaID,
-                    title: title,
-                    subtitle: subtitle,
-                    kind: .live,
-                    source: .remoteHTTP(url: candidate.url, headers: headers, mimeType: mimeType)
+                let request = candidate.castRequest(
+                    mediaID: mediaID, title: title, subtitle: subtitle, roomID: roomID
                 )
                 let updated = await castSession.hotUpdateMedia(request)
                 if updated {
@@ -408,20 +437,8 @@ struct LiveRoomView: View {
             feedback.show(String(localized: "当前直播地址暂不可投屏"))
             return
         }
-        var headers = candidate.headers
-        if headers["Referer"] == nil {
-            headers["Referer"] = "https://live.bilibili.com/\(player.danmakuRoomID)"
-        }
-        if headers["User-Agent"] == nil {
-            headers["User-Agent"] = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-        }
-        let mimeType = candidate.isHLS ? "application/vnd.apple.mpegurl" : "video/x-flv"
-        let request = CastMediaRequest(
-            id: castMediaID,
-            title: player.room.title,
-            subtitle: player.room.username,
-            kind: .live,
-            source: .remoteHTTP(url: candidate.url, headers: headers, mimeType: mimeType)
+        let request = candidate.castRequest(
+            mediaID: castMediaID, title: player.room.title, subtitle: player.room.username, roomID: player.danmakuRoomID
         )
         let started = await castSession.startHandoff(to: target, media: request)
         guard !Task.isCancelled else { return }
@@ -453,4 +470,12 @@ private struct PlayerClearGlassButtonStyle: ViewModifier {
             content.buttonStyle(.glass)
         }
     }
+}
+
+private struct LiveRoomShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

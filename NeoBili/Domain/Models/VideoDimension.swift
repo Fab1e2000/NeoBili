@@ -2,7 +2,7 @@ import Foundation
 
 /// 服务端明确给出的视频画面尺寸。`rotate` 是编码画面的旋转元数据；90/270 度时
 /// 要交换宽高后再判断用户最终看到的画幅。
-public struct VideoDimension: Decodable, Hashable, Sendable {
+public struct VideoDimension: Codable, Hashable, Sendable {
     public let width: Int
     public let height: Int
     public let rotate: Int

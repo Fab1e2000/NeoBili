@@ -73,13 +73,6 @@ enum AppFont {
         return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: base, compatibleWith: traits)
     }
 
-    /// 已知字号、需要随动态字体缩放的字体。
-    static func scaled(ofSize size: CGFloat, weight: UIFont.Weight = .regular, relativeTo textStyle: UIFont.TextStyle = .body,
-                       traits: UITraitCollection? = nil, style: AppFontStyle = .launched) -> UIFont {
-        UIFontMetrics(forTextStyle: textStyle).scaledFont(for: uiFont(ofSize: size, weight: weight, style: style),
-                                                          compatibleWith: traits)
-    }
-
     /// 导航栏标题和标签栏文字由 UIKit 绘制，启动时按风格设置一次外观。
     @MainActor static func applyChromeAppearance(style: AppFontStyle = .launched) {
         guard style == .songti else { return }
@@ -128,7 +121,7 @@ extension Font {
     }
 }
 
-private extension Font.TextStyle {
+extension Font.TextStyle {
     var uiTextStyle: UIFont.TextStyle {
         switch self {
         case .largeTitle: .largeTitle

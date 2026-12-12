@@ -4,43 +4,22 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// 预览在按钮出现后后台准备；点击时只提交文件地址和已就绪的小图。
-struct ImageShareButton: View {
-    let file: URL
-    var onPresentationChanged: (Bool) -> Void = { _ in }
-    @State private var preview: UIImage?
-    @State private var previewFile: URL?
-    @State private var request: ImageShareRequest?
-
-    var body: some View {
-        Button {
-            request = ImageShareRequest(file: file, preview: previewFile == file ? preview : nil)
-            onPresentationChanged(true)
-        } label: {
-            Label("分享图片", systemImage: "square.and.arrow.up")
-        }
-        .accessibilityIdentifier("imageViewer.share")
-        .sheet(item: $request, onDismiss: { onPresentationChanged(false) }) { request in
-            ImageShareSheet(source: ImageShareSource(file: request.file, preview: request.preview))
-        }
-        .task(id: file) {
-            preview = nil
-            previewFile = nil
-            do {
-                let frames = try await ViewerImageFrames(file: file)
-                let image = try await frames.thumbnail()
-                try Task.checkCancellation()
-                preview = UIImage(cgImage: image)
-                previewFile = file
-            } catch { /* 分享仍可立即打开，实际文件不依赖预览解码。 */ }
-        }
-    }
-}
-
-private struct ImageShareRequest: Identifiable {
+/// 准备分享请求时才后台生成 256px 缩略图，避免每次左右翻页都额外解码一次。
+struct ImageShareRequest: Identifiable {
     let id = UUID()
     let file: URL
     let preview: UIImage?
+
+    static func prepare(for file: URL) async -> ImageShareRequest {
+        let preview: UIImage?
+        if let frames = try? await ViewerImageFrames(file: file),
+           let image = try? await frames.thumbnail() {
+            preview = UIImage(cgImage: image)
+        } else {
+            preview = nil
+        }
+        return ImageShareRequest(file: file, preview: preview)
+    }
 }
 
 struct ImageShareSheet: UIViewControllerRepresentable {

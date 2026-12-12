@@ -55,7 +55,7 @@ private struct SheetMiniPlayerHost: ViewModifier {
         content.safeAreaInset(edge: .bottom, spacing: 0) {
             if showsBar {
                 MiniPlayerBar(transitionNamespace: transitionNamespace)
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22))
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .padding(.horizontal, 12)
                     .padding(.bottom, 8)
             }

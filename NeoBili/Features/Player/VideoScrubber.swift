@@ -6,7 +6,13 @@ enum PlaybackTime {
     static func text(_ seconds: Double, minimumMinuteDigits: Int = 1) -> String {
         guard seconds.isFinite, seconds >= 0, seconds < Double(Int.max) else { return "0:00" }
         let total = Int(seconds)
-        return String(format: "%0*lld:%02lld", Int32(minimumMinuteDigits), total / 60, total % 60)
+        let minutes = total / 60
+        let secs = total % 60
+        var minText = String(minutes)
+        if minimumMinuteDigits > minText.count {
+            minText = String(repeating: "0", count: minimumMinuteDigits - minText.count) + minText
+        }
+        return secs < 10 ? "\(minText):0\(secs)" : "\(minText):\(secs)"
     }
 }
 
@@ -52,18 +58,13 @@ struct VideoScrubber: View {
         .frame(height: 48)
         .overlay {
             if !chapters.isEmpty, duration.isFinite, duration > 0 {
-                Canvas { context, size in
-                    let inset: CGFloat = isEditing ? 9 : 3
-                    let trackWidth = max(0, size.width - inset * 2)
-                    for chapter in chapters where chapter.from > 0 && chapter.from < duration {
-                        let offset = trackWidth * (chapter.from / duration)
-                        let x = layoutDirection == .rightToLeft ? size.width - inset - offset : inset + offset
-                        let marker = CGRect(x: x - 0.75, y: size.height / 2 - 2.5, width: 1.5, height: 5)
-                        context.fill(Path(roundedRect: marker, cornerRadius: 0.75), with: .color(.black.opacity(0.56)))
-                    }
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+                ScrubberChapterMarkers(
+                    chapters: chapters,
+                    duration: duration,
+                    isEditing: isEditing,
+                    layoutDirection: layoutDirection
+                )
+                .equatable()
             }
         }
         .anchorPreference(key: VideoScrubPreviewPreference.self, value: .bounds) { anchor in
@@ -74,5 +75,27 @@ struct VideoScrubber: View {
         .accessibilityLabel("播放进度")
         .accessibilityIdentifier("player.scrubber")
         .accessibilityValue(String(localized: "\(PlaybackTime.text(isEditing ? draft : position))，共 \(PlaybackTime.text(duration))"))
+    }
+}
+
+private struct ScrubberChapterMarkers: View, Equatable {
+    let chapters: [VideoChapter]
+    let duration: Double
+    let isEditing: Bool
+    let layoutDirection: LayoutDirection
+
+    var body: some View {
+        Canvas { context, size in
+            let inset: CGFloat = isEditing ? 9 : 3
+            let trackWidth = max(0, size.width - inset * 2)
+            for chapter in chapters where chapter.from > 0 && chapter.from < duration {
+                let offset = trackWidth * (chapter.from / duration)
+                let x = layoutDirection == .rightToLeft ? size.width - inset - offset : inset + offset
+                let marker = CGRect(x: x - 0.75, y: size.height / 2 - 2.5, width: 1.5, height: 5)
+                context.fill(Path(roundedRect: marker, cornerRadius: 0.75), with: .color(.black.opacity(0.56)))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

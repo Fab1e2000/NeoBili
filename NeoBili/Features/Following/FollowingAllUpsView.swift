@@ -63,7 +63,7 @@ struct FollowingAllUpsView: View {
     private var initialState: some View {
         if let message = model.errorMessage {
             ContentUnavailableView {
-                Label("关注列表加载失败", systemImage: "person.2")
+                Label("关注列表加载失败", systemImage: AppSymbol.loadFailure)
             } description: {
                 Text(message)
             } actions: {

@@ -21,11 +21,12 @@ struct DynamicVoteCard: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+            .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardPressStyle(cornerRadius: AppLayout.mediumCornerRadius))
         .sheet(item: $selectedVote) { vote in
             DynamicVoteSheet(vote: vote, dynamicID: dynamicID)
+                .appTextSize()
         }
     }
 }
@@ -56,6 +57,7 @@ private struct DynamicVoteSheet: View {
                             .font(.app(.caption)).foregroundStyle(.secondary)
                         ForEach(info.options) { option in
                             Button {
+                                AppHaptics.selection()
                                 if selection.contains(option.id) { selection.remove(option.id) }
                                 else if info.choiceCount == 1 { selection = [option.id] }
                                 else if selection.count < info.choiceCount { selection.insert(option.id) }
@@ -63,7 +65,7 @@ private struct DynamicVoteSheet: View {
                                 HStack(spacing: 10) {
                                     if !option.imageURL.isEmpty {
                                         CoverThumbnail(url: URL.biliSecure(option.imageURL), aspectRatio: 1)
-                                            .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 6))
+                                            .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                     }
                                     Text(option.text).frame(maxWidth: .infinity, alignment: .leading)
                                     if locked { Text("\(option.count.biliCountText) 票").font(.app(.caption)).foregroundStyle(.secondary) }
@@ -71,32 +73,47 @@ private struct DynamicVoteSheet: View {
                                         .foregroundStyle(selection.contains(option.id) ? themeColor : Color.secondary)
                                 }
                                 .padding(12)
-                                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+                                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(CardPressStyle(cornerRadius: 10))
                             .disabled(locked || isSubmitting)
                         }
                         if !locked {
-                            Button(isSubmitting ? "正在投票…" : "投票") { Task { await submit() } }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(selection.isEmpty || isSubmitting)
+                            Button { Task { await submit() } } label: {
+                                Text(isSubmitting ? "正在投票…" : "投票")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.glassProminent)
+                            .tint(themeColor)
+                            .controlSize(.large)
+                            .disabled(selection.isEmpty || isSubmitting)
                         }
                     }
                     if isLoading { LoadingTaskAnchor() }
                     if let message {
                         Text(message).font(.app(.footnote)).foregroundStyle(.secondary)
                         if response == nil {
-                            Button("重试") { Task { await load() } }.disabled(isLoading)
+                            Button("重试") { Task { await load() } }
+                                .buttonStyle(.glass)
+                                .disabled(isLoading)
                         }
                     }
                 }
                 .padding(16)
             }
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("投票")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly)
+                }
+            }
             .task { await load() }
         }
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
     }
 
     private func load() async {
@@ -118,6 +135,7 @@ private struct DynamicVoteSheet: View {
         do {
             try await services.community.submitDynamicVote(id: vote.id, options: selection.sorted(), voterMID: mid, dynamicID: dynamicID)
             submitted = true
+            AppHaptics.success()
             await load()
         } catch { message = error.localizedDescription }
     }

@@ -21,15 +21,24 @@ final class VideoDetailViewModel {
     private(set) var canLoadMoreRelated = false
     private let likeStore: VideoLikeStore
     private let sessionID: UUID
+    private let relationStore: UserRelationStore
+    private let relationSessionID: UUID
     private let appAccountSessionID: UUID
     private let session: SessionService
     private let services: ApplicationServices
     private let fetchDetail: @MainActor (String) async throws -> VideoDetail
     private let fetchRelation: @MainActor (Int, String) async throws -> VideoRelation
+    private let fetchTags: @MainActor (Int) async throws -> [VideoTag]
     private let sendLike: @MainActor (Int, Bool) async throws -> Void
+    private let presentationGraceDuration: Duration
     @ObservationIgnored private var aidExtrasStarted: Int?
     @ObservationIgnored private var relationTask: Task<Void, Never>?
+    @ObservationIgnored private var tagsSettled = false
+    @ObservationIgnored private var relationSettled = false
+    @ObservationIgnored private var presentationGraceTask: Task<Void, Never>?
     private(set) var detail: VideoDetail?
+    /// 详情就绪，且并发的标签与互动状态已就绪（或超过短宽限时间），可供页面一次性淡入。
+    private(set) var isPresentationReady = false
     private(set) var isLoading = false
     private(set) var errorMessage: String?
 
@@ -39,15 +48,13 @@ final class VideoDetailViewModel {
     private(set) var isLoadingRelated = false
     private(set) var relatedErrorMessage: String?
     var isWaitingForFirstRelated: Bool { !relatedLoaded && relatedErrorMessage == nil }
-#if NEOBILI_REGRESSION
-    var relatedFilterRecomputationCount: Int { relatedFilter.recomputationCount }
-#endif
 
     /// 稿件标签。加载失败只是少一行 chip，不影响页面其它部分。
     private(set) var tags: [VideoTag] = []
     /// 当前账号与这个稿件的关系。未登录、或者接口失败时为 nil，
     /// 此时五个操作按钮全部显示成未激活。
     private(set) var relation: VideoRelation?
+    private(set) var relationLoadFailed = false
     /// UP 主的粉丝数和投稿数。
     private(set) var ownerCard: MemberCard?
 
@@ -82,14 +89,29 @@ final class VideoDetailViewModel {
         return likeStore.isLiked(aid: detail.aid, serverValue: relation?.isLiked ?? false)
     }
 
+    var isTogglingFollow: Bool {
+        busyActions.contains(.follow)
+    }
+
+    /// 界面展示用的关注状态：`nil` 表示关注关系尚未确认，避免未就绪时误闪主题色“关注”。
+    var displayedFollowState: Bool? {
+        let mid = detail?.owner.mid ?? 0
+        guard relation != nil else { return relationStore.knownValue(for: mid) }
+        return relationStore.resolvedIsFollowing(mid: mid, serverValue: relation?.isFollowing)
+    }
+
     init(bvid: String, aid: Int = 0, playbackEntry: PlaybackEntry = .other, likeStore: VideoLikeStore = .shared,
+         relationStore: UserRelationStore = .shared,
          session: SessionService? = nil, services: ApplicationServices = .live,
+         cachedDetail: VideoDetail? = nil,
          fetchDetail: @escaping @MainActor (String) async throws -> VideoDetail = {
              try await VideoPreparationCache.shared.detail(for: $0)
          },
          fetchRelation: (@MainActor (Int, String) async throws -> VideoRelation)? = nil,
+         fetchTags: (@MainActor (Int) async throws -> [VideoTag])? = nil,
          relatedPageLoader: (@MainActor (Data?) async throws -> AppRelatedPage)? = nil,
-         sendLike: (@MainActor (Int, Bool) async throws -> Void)? = nil) {
+         sendLike: (@MainActor (Int, Bool) async throws -> Void)? = nil,
+         presentationGraceDuration: Duration = .milliseconds(200)) {
         let session = session ?? services.session
         self.bvid = bvid
         self.entryAid = aid
@@ -97,16 +119,21 @@ final class VideoDetailViewModel {
         self.relatedPageLoader = relatedPageLoader
         self.likeStore = likeStore
         self.sessionID = likeStore.sessionID
+        self.relationStore = relationStore
+        self.relationSessionID = relationStore.sessionID
         self.session = session
         self.services = services
         self.appAccountSessionID = session.currentID()
         self.fetchDetail = fetchDetail
         self.fetchRelation = fetchRelation ?? { try await services.video.videoRelation(aid: $0, bvid: $1) }
+        self.fetchTags = fetchTags ?? { try await services.video.videoTags(aid: $0) }
+        self.presentationGraceDuration = presentationGraceDuration
         let accountSession = session.currentID()
         self.sendLike = sendLike ?? { aid, liked in
             try await services.video.likeVideo(aid: aid, like: liked, entry: playbackEntry,
                 expectedSessionID: accountSession)
         }
+        if let cachedDetail { applyDetail(cachedDetail) }
     }
 
     func sendDanmaku(_ text: String, cid: Int, progress: TimeInterval, mode: Int) async throws {
@@ -123,19 +150,54 @@ final class VideoDetailViewModel {
             // 搜索卡片如果已经预取过详情，这里会直接读取缓存，不再重复请求。
             let loaded = try await fetchDetail(bvid)
             guard acceptsLoadResult else { return }
-            if entryAid > 0, loaded.aid != entryAid {
-                relationTask?.cancel()
-                relationTask = nil
-                relation = nil
-                tags = []
-            }
-            detail = loaded
-            likeCount = loaded.stat.like
-            coinCount = loaded.stat.coin
-            favoriteCount = loaded.stat.favorite
+            applyDetail(loaded)
         } catch {
             if !error.isCancellation, acceptsLoadResult { errorMessage = error.loadFailureDescription }
         }
+    }
+
+    private func applyDetail(_ loaded: VideoDetail) {
+        if entryAid > 0, loaded.aid != entryAid {
+            relationTask?.cancel()
+            relationTask = nil
+            aidExtrasStarted = nil
+            relation = nil
+            relationLoadFailed = false
+            tags = []
+            tagsSettled = false
+            relationSettled = false
+        }
+        detail = loaded
+        likeCount = loaded.stat.like
+        coinCount = loaded.stat.coin
+        favoriteCount = loaded.stat.favorite
+        if loaded.owner.mid > 0, let relation {
+            relationStore.recordServerValue(mid: loaded.owner.mid, isFollowing: relation.isFollowing,
+                                            sessionID: relationSessionID)
+        }
+        schedulePresentationReadiness()
+    }
+
+    private func schedulePresentationReadiness() {
+        guard detail != nil else { return }
+        if completePresentationIfReady() { return }
+        guard !isPresentationReady, presentationGraceTask == nil else { return }
+        let duration = presentationGraceDuration
+        presentationGraceTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard let self, !Task.isCancelled else { return }
+            self.isPresentationReady = true
+            self.presentationGraceTask = nil
+        }
+    }
+
+    @discardableResult
+    private func completePresentationIfReady() -> Bool {
+        guard detail != nil, tagsSettled, relationSettled else { return isPresentationReady }
+        presentationGraceTask?.cancel()
+        presentationGraceTask = nil
+        if !isPresentationReady { isPresentationReady = true }
+        return true
     }
 
     func loadRelated() async { await fetchRelatedPage(loadMore: false) }
@@ -200,7 +262,9 @@ final class VideoDetailViewModel {
     }
 
     private var acceptsLoadResult: Bool {
-        !Task.isCancelled && likeStore.sessionID == sessionID && session.currentID() == appAccountSessionID
+        !Task.isCancelled && likeStore.sessionID == sessionID
+            && relationStore.sessionID == relationSessionID
+            && session.currentID() == appAccountSessionID
     }
 
     /// 已知 av 号的入口直接请求标签和互动状态，无需等待详情。
@@ -221,9 +285,13 @@ final class VideoDetailViewModel {
         guard acceptsLoadResult, aid == (detail?.aid ?? entryAid), aidExtrasStarted != aid else { return }
         aidExtrasStarted = aid
         async let relation: Void = loadRelationIfNeeded()
-        if let loaded = try? await services.video.videoTags(aid: aid),
+        if let loaded = try? await fetchTags(aid),
            acceptsLoadResult, aid == (detail?.aid ?? entryAid) {
             tags = loaded
+        }
+        if acceptsLoadResult, aid == (detail?.aid ?? entryAid) {
+            tagsSettled = true
+            completePresentationIfReady()
         }
         await relation
         if Task.isCancelled, aidExtrasStarted == aid { aidExtrasStarted = nil }
@@ -232,23 +300,41 @@ final class VideoDetailViewModel {
     /// 操作前和初次进入页面共用同一请求，避免迟到的快照覆盖已完成的互动。
     private func loadRelationIfNeeded() async {
         let aid = detail?.aid ?? entryAid
-        guard aid > 0, relation == nil, acceptsLoadResult else { return }
+        guard aid > 0, relation == nil, acceptsLoadResult else {
+            if relation != nil { relationSettled = true; completePresentationIfReady() }
+            return
+        }
         if let relationTask { await relationTask.value; return }
+        relationLoadFailed = false
         let task = Task { [weak self] in
             guard let self, acceptsLoadResult else { return }
             do {
                 let loaded = try await fetchRelation(aid, bvid)
                 guard acceptsLoadResult, aid == (detail?.aid ?? entryAid) else { return }
                 relation = loaded
+                relationLoadFailed = false
+                relationSettled = true
+                if let mid = detail?.owner.mid, mid > 0 {
+                    relationStore.recordServerValue(mid: mid, isFollowing: loaded.isFollowing,
+                                                    sessionID: relationSessionID)
+                }
+                completePresentationIfReady()
             } catch {
                 if !error.isCancellation, acceptsLoadResult, aid == (detail?.aid ?? entryAid) {
+                    relationLoadFailed = true
+                    relationSettled = true
                     actionMessage = String(localized: "互动状态加载失败，请重试")
+                    completePresentationIfReady()
                 }
             }
         }
         relationTask = task
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         if relationTask == task { relationTask = nil }
+    }
+
+    func retryRelation() async {
+        await loadRelationIfNeeded()
     }
 
     // 写入成功后保留本地互动状态，避免服务端延迟回读覆盖它；重新进入详情时再读取快照。
@@ -442,34 +528,72 @@ final class VideoDetailViewModel {
         }
     }
 
-    func toggleFollow(isLoggedIn: Bool) async {
-        guard let detail, await checkReady(.follow, isLoggedIn: isLoggedIn) else { return }
+    func setFollow(_ targetFollow: Bool, isLoggedIn: Bool, currentAccountID: Int? = nil) async {
+        if isLoggedIn, let detail, detail.owner.mid > 0, currentAccountID == detail.owner.mid {
+            actionMessage = String(localized: "不能关注自己")
+            return
+        }
+        guard let detail, detail.owner.mid > 0, await checkReady(.follow, isLoggedIn: isLoggedIn) else { return }
         defer { busyActions.remove(.follow) }
 
-        let wasFollowing = relation?.isFollowing ?? false
-        apply(attention: !wasFollowing)
+        let mid = detail.owner.mid
+        if let currentAccountID, currentAccountID == mid {
+            actionMessage = String(localized: "不能关注自己")
+            return
+        }
+        let wasFollowing = displayedFollowState ?? relation?.isFollowing ?? false
+        guard wasFollowing != targetFollow else { return }
+
+        let previousOverride = relationStore.overrideValue(for: mid)
+        let hadRelation = relation != nil
+        if hadRelation { apply(attention: targetFollow) }
+        relationStore.setOverride(mid: mid, isFollowing: targetFollow, sessionID: relationSessionID)
 
         do {
-            try await services.video.modifyRelation(mid: detail.owner.mid, follow: !wasFollowing)
+            try await services.video.modifyRelation(mid: mid, follow: targetFollow)
+            guard likeStore.sessionID == sessionID,
+                  relationStore.sessionID == relationSessionID,
+                  session.currentID() == appAccountSessionID else { return }
+            if !targetFollow {
+                actionMessage = String(localized: "已取消关注")
+            }
         } catch {
-            guard likeStore.sessionID == sessionID, session.currentID() == appAccountSessionID else { return }
-            apply(attention: wasFollowing)
-            actionMessage = error.localizedDescription
+            guard likeStore.sessionID == sessionID,
+                  relationStore.sessionID == relationSessionID,
+                  session.currentID() == appAccountSessionID else { return }
+            if hadRelation { apply(attention: wasFollowing) }
+            relationStore.setOverride(mid: mid, isFollowing: previousOverride, sessionID: relationSessionID)
+            if !error.isCancellation {
+                actionMessage = error.localizedDescription
+            }
         }
+    }
+
+    func toggleFollow(isLoggedIn: Bool, currentAccountID: Int? = nil) async {
+        let current = displayedFollowState ?? relation?.isFollowing ?? false
+        await setFollow(!current, isLoggedIn: isLoggedIn, currentAccountID: currentAccountID)
     }
 
     // MARK: - 内部
 
     /// 未登录、详情还没到、或者上一次请求还没回来时都不该继续。
     private func checkReady(_ action: Action, isLoggedIn: Bool) async -> Bool {
-        guard isLoggedIn, likeStore.sessionID == sessionID, session.currentID() == appAccountSessionID else {
+        guard isLoggedIn, likeStore.sessionID == sessionID,
+              relationStore.sessionID == relationSessionID,
+              session.currentID() == appAccountSessionID else {
             actionMessage = String(localized: "请先登录")
             return false
         }
         guard busyActions.isEmpty else { return false }
         busyActions.insert(action)
         await loadRelationIfNeeded()
-        guard relation != nil, likeStore.sessionID == sessionID, session.currentID() == appAccountSessionID, !Task.isCancelled else {
+        let hasKnownFollow = action == .follow
+            && (detail?.owner.mid).flatMap { relationStore.knownValue(for: $0) } != nil
+        guard (relation != nil || hasKnownFollow),
+              likeStore.sessionID == sessionID,
+              relationStore.sessionID == relationSessionID,
+              session.currentID() == appAccountSessionID,
+              !Task.isCancelled else {
             busyActions.remove(action)
             return false
         }

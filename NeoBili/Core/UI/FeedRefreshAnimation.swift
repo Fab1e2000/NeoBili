@@ -44,7 +44,7 @@ struct FeedFadeInRow<Content: View>: View {
         Group {
             if let videoID {
                 // 起点来自整个列表的判断结果，卡片被懒加载回收也不会重置。
-                let scope = entranceClocks.first { $0.ids.contains(videoID) }
+                let scope = entranceClocks.first { $0.clock.contains(videoID) } ?? entranceClocks.last
                 let start = scope?.start(for: videoID)
                 TimedVideoEntrance(start: start, enabled: animatable) {
                     content
@@ -112,9 +112,10 @@ struct VideoEntranceScope: Equatable {
         clock.generation == generation ? clock.start(for: id) : nil
     }
 
-    /// 列表每次重算都会生成新的 scope；内容相同就视为没变，卡片不必跟着重算。
+    /// 忽略翻页/删条目导致的 ids 集合变化，避免把所有已显示的卡片连带重算；
+    /// 卡片通过 clock 自身的非观测 ID 集合和单卡 slot 读取起点。
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.clock === rhs.clock && lhs.generation == rhs.generation && lhs.ids == rhs.ids
+        lhs.clock === rhs.clock && lhs.generation == rhs.generation
     }
 }
 

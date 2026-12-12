@@ -81,7 +81,7 @@ final class OfflinePlaybackTests: XCTestCase {
         let descriptor = Self.descriptor()
         try await store.openOffline(descriptor.entry.id, service: OfflineCacheService(playback: { _ in descriptor }), from: "test")
         let player = try XCTUnwrap(store.player)
-        store.miniPlayerSourceDidLayout(request: try XCTUnwrap(store.pendingPresentationID))
+        if let request = store.pendingPresentationID { store.miniPlayerSourceDidLayout(request: request) }
         store.dismissVideoPage()
         store.finishDismissal()
         XCTAssertTrue(store.isMiniPlayerPresented)

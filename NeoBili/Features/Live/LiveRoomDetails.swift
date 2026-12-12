@@ -1,4 +1,5 @@
 import NeoBiliDomain
+import Synchronization
 import SwiftUI
 
 /// 与视频详情共用独立容器的主播信息。
@@ -9,17 +10,18 @@ struct LiveRoomOwnerRow: View {
     let isLoading: Bool
     let isToggling: Bool
     let isOwnAccount: Bool
-    let onToggleFollow: () -> Void
+    let onFollow: () -> Void
+    let onUnfollow: () -> Void
+    let onRetry: () -> Void
 
     private var name: String {
         if let card, !card.name.isEmpty { return card.name }
         return room.username
     }
-    private var followTitle: String {
-        if isOwnAccount { return String(localized: "自己") }
-        if room.uid <= 0 { return String(localized: "加载中") }
-        if isFollowing == nil { return isLoading ? String(localized: "加载中") : String(localized: "重试") }
-        return isFollowing == true ? String(localized: "已关注") : String(localized: "follow.action", defaultValue: "关注")
+    private var followPhase: FollowButtonPhase {
+        if room.uid <= 0 { return .pending }
+        if let isFollowing { return isFollowing ? .following : .notFollowing }
+        return isLoading ? .pending : .retry
     }
 
     var body: some View {
@@ -27,7 +29,7 @@ struct LiveRoomOwnerRow: View {
             HStack(spacing: 10) {
                 BiliImage(url: card?.secureAvatarURL ?? room.faceURL)
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 40, height: 40)
                     .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name.isEmpty ? String(localized: "主播") : name)
@@ -42,21 +44,28 @@ struct LiveRoomOwnerRow: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
 
-            followButton
+            if !isOwnAccount {
+                followButton
+            }
 
         }
-        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("live.owner")
     }
 
     private var followButton: some View {
-        FollowCapsuleButton(title: followTitle, isActive: isFollowing == true || isOwnAccount, action: onToggleFollow)
-            .disabled(room.uid <= 0 || isOwnAccount || isToggling || isFollowing == nil && isLoading)
-            .accessibilityLabel(isFollowing == true ? "取消关注 \(name)" : "\(followTitle) \(name)")
-            .accessibilityIdentifier("live.owner.follow")
+        FollowCapsuleButton(
+            phase: followPhase,
+            targetName: name,
+            isBusy: isToggling,
+            onFollow: onFollow,
+            onUnfollow: onUnfollow,
+            onRetry: onRetry
+        )
+        .disabled(room.uid <= 0)
+        .accessibilityIdentifier("live.owner.follow")
     }
 }
 
@@ -66,7 +75,7 @@ struct LiveRoomIntroductionCard: View {
     let isOffline: Bool
     @Binding var isExpanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .callout) private var titleLineHeight: CGFloat = 22
+    @ScaledMetric(relativeTo: .title3) private var titleLineHeight: CGFloat = 25
 
     private var announcement: String? { LiveRoomText.readable(room.announcement) }
     private var description: String? { LiveRoomText.readable(room.description) }
@@ -91,10 +100,11 @@ struct LiveRoomIntroductionCard: View {
     }
 
     private var card: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(room.title)
-                .font(.app(.callout, weight: .semibold))
+                .font(.app(.title3, weight: .semibold))
                 .foregroundStyle(.primary)
+                .lineLimit(isExpanded ? nil : 2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -103,7 +113,7 @@ struct LiveRoomIntroductionCard: View {
                 .overlay(alignment: .topTrailing) {
                     if hasDetails {
                         Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.app(.footnote, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .frame(height: titleLineHeight)
                             .accessibilityHidden(true)
@@ -115,14 +125,15 @@ struct LiveRoomIntroductionCard: View {
                 room.online > 0 ? String(localized: "\(room.online.biliCountText)人气") : nil,
                 room.areaName.isEmpty ? nil : room.areaName,
                 String(localized: "房间 \(room.roomID)")
-            ].compactMap { $0 }.joined(separator: "  "))
-            .font(.app(.caption))
+            ].compactMap { $0 }.joined(separator: " · "))
+            .font(.app(.footnote))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("live.introduction.metadata")
 
             if isExpanded, hasDetails {
                 Divider()
+                    .padding(.vertical, 4)
                 VStack(alignment: .leading, spacing: 12) {
                     if let announcement {
                         detailsSection(String(localized: "直播公告"), text: announcement)
@@ -135,8 +146,7 @@ struct LiveRoomIntroductionCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
     }
 
     private func toggleDetails() {
@@ -147,10 +157,13 @@ struct LiveRoomIntroductionCard: View {
     }
 
     private func detailsSection(_ title: String, text: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.app(.subheadline, weight: .medium))
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.app(.subheadline, weight: .semibold))
+                .foregroundStyle(.primary)
             Text(text)
-                .font(.app(.callout))
+                .font(.app(.subheadline))
+                .lineSpacing(4)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -160,17 +173,35 @@ struct LiveRoomIntroductionCard: View {
 }
 
 enum LiveRoomText {
+    private static let cache = Mutex<[String: String?]>([:])
+    private static let brRegex = try! NSRegularExpression(pattern: #"<br\s*/?>"#, options: .caseInsensitive)
+    private static let tagRegex = try! NSRegularExpression(pattern: #"<[^>]+>"#)
+
     static func readable(_ html: String?) -> String? {
-        guard let html else { return nil }
-        let text = String(html.prefix(8_000))
-            .replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)
-            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
+        guard let html, !html.isEmpty else { return nil }
+        return cache.withLock { storage in
+            if let existing = storage[html] { return existing }
+            let prefix = String(html.prefix(8_000))
+            let result: String?
+            if !prefix.contains("<") && !prefix.contains("&") {
+                let trimmed = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+                result = trimmed.isEmpty ? nil : trimmed
+            } else {
+                let mutable = NSMutableString(string: prefix)
+                brRegex.replaceMatches(in: mutable, range: NSRange(location: 0, length: mutable.length), withTemplate: "\n")
+                tagRegex.replaceMatches(in: mutable, range: NSRange(location: 0, length: mutable.length), withTemplate: "")
+                let text = (mutable as String)
+                    .replacingOccurrences(of: "&nbsp;", with: " ")
+                    .replacingOccurrences(of: "&amp;", with: "&")
+                    .replacingOccurrences(of: "&lt;", with: "<")
+                    .replacingOccurrences(of: "&gt;", with: ">")
+                    .replacingOccurrences(of: "&quot;", with: "\"")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                result = text.isEmpty ? nil : text
+            }
+            if storage.count >= 32 { storage.removeAll(keepingCapacity: true) }
+            storage[html] = result
+            return result
+        }
     }
 }

@@ -9,6 +9,13 @@ struct PlaybackNavigationHistory {
         var snapshot = route
         snapshot.dimension = route.dimension(for: activeCid, detail: detail)
         snapshot.cid = activeCid ?? route.cid
+        if let detail {
+            if snapshot.aid == nil, detail.aid > 0 { snapshot.aid = detail.aid }
+            if snapshot.cover == nil, !detail.pic.isEmpty { snapshot.cover = detail.pic }
+            if snapshot.title == nil, !detail.title.isEmpty { snapshot.title = detail.title }
+            if snapshot.artist == nil, !detail.owner.name.isEmpty { snapshot.artist = detail.owner.name }
+            if detail.stat.reply > 0 { snapshot.replyCount = detail.stat.reply }
+        }
         routes.append(snapshot)
     }
 

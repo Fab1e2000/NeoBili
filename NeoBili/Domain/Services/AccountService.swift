@@ -1,7 +1,7 @@
 import Foundation
 
 public struct AccountService: Sendable {
-    public var myProfileOperation: @Sendable () async throws -> AccountProfilePayload = { throw ServiceError.unconfigured("Account.myProfile") }
+    public var myProfileOperation: @Sendable () async throws -> AccountProfilePayload
 
     public func myProfile() async throws -> AccountProfilePayload {
         try await myProfileOperation()

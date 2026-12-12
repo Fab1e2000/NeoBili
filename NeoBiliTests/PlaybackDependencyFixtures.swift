@@ -14,6 +14,7 @@ extension PlaybackDependencies {
                 playbackLoader: { _, _ in throw URLError(.notConnectedToInternet) },
                 scrollPrefetchEnabled: { false }, sessionProvider: { sessionID }),
             progress: PlaybackProgressStore(defaults: defaults), likes: VideoLikeStore(),
+            relations: UserRelationStore(),
             systemMedia: SilentSystemMedia())
     }
 }

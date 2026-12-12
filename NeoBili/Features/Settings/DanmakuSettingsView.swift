@@ -7,24 +7,47 @@ struct DanmakuSettingsView: View {
     @AppStorage(DanmakuSettings.blockTopKey) private var blockTop = DanmakuSettings.defaultBlockTop
     @AppStorage(DanmakuSettings.blockBottomKey) private var blockBottom = DanmakuSettings.defaultBlockBottom
     @AppStorage(DanmakuSettings.coloredEnabledKey) private var colored = true
+    @ScaledMetric(relativeTo: .largeTitle) private var previewIconSize: CGFloat = 48
 
     var body: some View {
         Form {
             Section("实时预览") {
                 ZStack {
                     LinearGradient(colors: [Color(red: 0.13, green: 0.22, blue: 0.35), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image(systemName: "play.rectangle").font(.system(size: 48)).foregroundStyle(.white.opacity(0.2))
+                    Image(systemName: AppSymbol.videoPlaceholder)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: min(previewIconSize, 64), height: min(previewIconSize, 64))
+                        .foregroundStyle(.white.opacity(0.2))
                     DanmakuSettingsPreview(fontScale: fontScale, opacity: opacity, blockTop: blockTop, blockBottom: blockBottom, colored: colored)
                 }
                 .frame(height: 190)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .clipShape(RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous))
                 .accessibilityLabel("弹幕实时预览，包含滚动、顶部和底部弹幕")
             }
             Section("显示") {
-                LabeledContent("字体尺寸", value: "\(Int(fontScale * 100))%")
-                Slider(value: $fontScale, in: 0.7...1.8, step: 0.05).accessibilityLabel("弹幕字体尺寸")
-                LabeledContent("不透明度", value: "\(Int(opacity * 100))%")
-                Slider(value: $opacity, in: 0.1...1, step: 0.05).accessibilityLabel("弹幕不透明度")
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("字体尺寸") {
+                        Text("\(Int((fontScale * 100).rounded()))%")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $fontScale, in: 0.7...1.8, step: 0.05)
+                        .accessibilityLabel("弹幕字体尺寸")
+                }
+                .padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("不透明度") {
+                        Text("\(Int((opacity * 100).rounded()))%")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $opacity, in: 0.1...1, step: 0.05)
+                        .accessibilityLabel("弹幕不透明度")
+                }
+                .padding(.vertical, 2)
+
                 Toggle("彩色弹幕", isOn: $colored)
             }
             Section {
@@ -66,7 +89,7 @@ private struct DanmakuSettingsPreview: UIViewRepresentable {
         guard context.coordinator.appearance != appearance else { return }
         context.coordinator.appearance = appearance
         engine.coloredEnabled = colored
-        engine.applyAppearance(fontSize: 15 * fontScale, opacity: opacity, blockTop: blockTop, blockBottom: blockBottom)
+        engine.applyAppearance(fontSize: 18 * fontScale, opacity: opacity, blockTop: blockTop, blockBottom: blockBottom)
         context.coordinator.restart()
         engine.update(currentTime: 0)
     }

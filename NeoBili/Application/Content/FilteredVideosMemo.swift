@@ -17,15 +17,17 @@ final class FilteredVideosMemo<Element: VideoDimensionProviding> {
     private(set) var recomputationCount = 0
 #endif
 
-    /// 读取过滤设置和元数据版本会登记观察；调用方每次内容变化时递增 `revision`。
+    /// 仅在过滤开关打开时才登记元数据版本观察；关闭过滤时不受全局后台补查干扰。
     func videos(_ videos: [Element], revision: Int, hidesPortraitVideos: Bool,
                 filtering: VideoFilterDependencies) -> [Element] {
+        let minimumSeconds = filtering.duration.minimumSeconds
+        let filtersVideos = hidesPortraitVideos || minimumSeconds > 0
         let key = Key(revision: revision,
                       hidesPortraitVideos: hidesPortraitVideos,
-                      minimumSeconds: filtering.duration.minimumSeconds,
-                      metadataRevision: filtering.metadata.metadataRevision)
+                      minimumSeconds: minimumSeconds,
+                      metadataRevision: filtersVideos ? filtering.metadata.metadataRevision : 0)
         if let cache, cache.key == key { return cache.videos }
-        let filtered = videos.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: filtering)
+        let filtered = filtersVideos ? videos.hidingKnownPortraitVideos(hidesPortraitVideos, filtering: filtering) : videos
 #if NEOBILI_REGRESSION
         recomputationCount += 1
 #endif

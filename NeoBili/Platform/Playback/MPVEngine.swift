@@ -91,7 +91,6 @@ final class MPVEngine: @unchecked Sendable {
 
         mpv_observe_property(mpv, 0, "time-pos", MPV_FORMAT_DOUBLE)
         mpv_observe_property(mpv, 0, "duration", MPV_FORMAT_DOUBLE)
-        mpv_observe_property(mpv, 0, "demuxer-cache-time", MPV_FORMAT_DOUBLE)
         mpv_observe_property(mpv, 0, "pause", MPV_FORMAT_FLAG)
         mpv_observe_property(mpv, 0, "paused-for-cache", MPV_FORMAT_FLAG)
         mpv_observe_property(mpv, 0, "video-out-params/aspect", MPV_FORMAT_DOUBLE)
@@ -261,10 +260,16 @@ final class MPVEngine: @unchecked Sendable {
                 mpv_get_property($0, "time-pos", MPV_FORMAT_DOUBLE, &position) >= 0
             } ?? false
             let resumedPosition = hasPosition && position.isFinite ? max(position, 0) : nil
+            // The initial pause notification can belong to the previous source revision.
+            var paused: Int32 = 0
+            let playing = mpv.flatMap { handle -> Bool? in
+                guard mpv_get_property(handle, "pause", MPV_FORMAT_FLAG, &paused) >= 0 else { return nil }
+                return paused == 0
+            }
             lastCacheDispatch = 0
             if let resumedPosition { publishPosition(resumedPosition, force: true) }
             dispatchToMain { [weak self] in
-                self?.reportFirstFrameIfNeeded()
+                self?.reportFirstFrameIfNeeded(playing: playing)
                 if let resumedPosition { self?.onEvent?(.seekCompleted(resumedPosition)) }
             }
         case MPV_EVENT_VIDEO_RECONFIG:
@@ -368,9 +373,10 @@ final class MPVEngine: @unchecked Sendable {
         onEvent?(.buffered(max(value - lastKnownPosition, 0)))
     }
 
-    @MainActor private func reportFirstFrameIfNeeded() {
+    @MainActor private func reportFirstFrameIfNeeded(playing: Bool?) {
         guard !hasReportedFirstFrame else { return }
         hasReportedFirstFrame = true
+        if let playing { onEvent?(.playing(playing)) }
         onEvent?(.firstFrame)
     }
 }

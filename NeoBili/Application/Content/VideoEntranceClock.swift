@@ -24,6 +24,9 @@ final class VideoEntranceClock {
     var isPreparing = false
     private(set) var generation = 0
     @ObservationIgnored private var slots: [String: VideoEntranceSlot] = [:]
+    @ObservationIgnored private var knownIDs: Set<String> = []
+
+    func contains(_ id: String) -> Bool { knownIDs.contains(id) }
     func start(for id: String) -> TimeInterval? {
         if let slot = slots[id] { return slot.start }
         // 卡片可能比起点先出现：先建好空格子让它观察，入列时只通知它自己。
@@ -34,6 +37,7 @@ final class VideoEntranceClock {
     }
 
     func prepare(ids: Set<String>, generation: Int, reset: Bool) {
+        knownIDs = ids
         if self.generation != generation { self.generation = generation }
         if reset { publish([:]) }
         else if !admitted.keys.allSatisfy(ids.contains) { publish(admitted.filter { ids.contains($0.key) }) }
@@ -42,6 +46,7 @@ final class VideoEntranceClock {
 
     func admit(_ ids: [String], animated: Bool = true) {
         let active = Set(ids)
+        knownIDs = active
         // A completed monotonic origin keeps skipped entries settled even if
         // their lazy views are recycled and animations are enabled afterward.
         let now = animated ? ProcessInfo.processInfo.systemUptime : 0

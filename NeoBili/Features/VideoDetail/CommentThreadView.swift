@@ -17,14 +17,13 @@ extension View {
     /// `@Environment(\.openCommentThread)` 把它推出来。
     ///
     /// 回复单独呈现；它自己的导航栈用于打开评论者主页。
-    func commentThreadHost(viewModel: CommentsViewModel, showsLoadingSkeleton: Bool = false) -> some View {
-        modifier(CommentThreadHost(viewModel: viewModel, showsLoadingSkeleton: showsLoadingSkeleton))
+    func commentThreadHost(viewModel: CommentsViewModel) -> some View {
+        modifier(CommentThreadHost(viewModel: viewModel))
     }
 }
 
 private struct CommentThreadHost: ViewModifier {
     let viewModel: CommentsViewModel
-    let showsLoadingSkeleton: Bool
     @State private var root: Comment?
     @State private var openAction = EnvironmentAction<Comment> { _ in }
 
@@ -35,8 +34,9 @@ private struct CommentThreadHost: ViewModifier {
                 openAction.setHandler { [root = $root] in root.wrappedValue = $0 }
             }
             .sheet(item: $root) { comment in
-                CommentThreadView(root: comment, viewModel: viewModel, showsLoadingSkeleton: showsLoadingSkeleton)
+                CommentThreadView(root: comment, viewModel: viewModel)
                     .environment(\.commentBottomInset, 0)
+                    .appTextSize()
             }
     }
 }
@@ -45,17 +45,15 @@ private struct CommentThreadHost: ViewModifier {
 struct CommentThreadView: View {
     let root: Comment
     let viewModel: CommentsViewModel
-    let showsLoadingSkeleton: Bool
 
     @State private var projection = CommentThreadRows()
     @Environment(\.dismiss) private var dismiss
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(root: Comment, viewModel: CommentsViewModel, showsLoadingSkeleton: Bool = false) {
+    init(root: Comment, viewModel: CommentsViewModel) {
         self.root = root
         self.viewModel = viewModel
-        self.showsLoadingSkeleton = showsLoadingSkeleton
     }
 
     var body: some View {
@@ -67,7 +65,7 @@ struct CommentThreadView: View {
                 CommentCollectionView(viewModel: viewModel, rows: rows, rowsRevision: projection.revision, scrollRevision: 0,
                                       threadChange: projection.change,
                                       animatesRemoval: !reduceMotion, thread: root,
-                                      showsReplySkeleton: showsLoadingSkeleton, composerBottomInset: viewport.safeAreaInsets.bottom)
+                                      composerBottomInset: viewport.safeAreaInsets.bottom)
                     .ignoresSafeArea(edges: .bottom)
             }
             .commentMenuHost(viewModel: viewModel, nativeList: true)
@@ -77,23 +75,21 @@ struct CommentThreadView: View {
             .navigationTitle("回复")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly)
                 }
             }
             .imageViewerHost()
             .commentLinkHost(beforeOpeningVideo: { dismiss() })
         }
         .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemBackground))
         .task { await viewModel.loadRepliesIfNeeded(for: root) }
         .onChange(of: viewModel.deletedIDs.contains(root.id), initial: true) { _, deleted in
             if deleted { dismiss() }
         }
-        .onChange(of: viewModel.actionMessage) { _, message in
-            guard let message else { return }
-            feedback.show(message)
-            viewModel.actionMessage = nil
-        }
+        .commentActionFeedback(viewModel, using: feedback)
         .actionFeedbackOverlay()
     }
 }
@@ -136,9 +132,6 @@ final class CommentThreadRows {
     private var indices: [Int: Int] = [:]
     private(set) var revision = 0
     private(set) var change: CommentsViewModel.RowChange?
-#if NEOBILI_REGRESSION
-    private(set) var projectionCount = 0
-#endif
 
     func rows(root: Comment, model: CommentsViewModel) -> [CommentRowModel] {
         let current = model.currentRoot(root)
@@ -149,9 +142,6 @@ final class CommentThreadRows {
         if current != result.first?.comment { changed.insert(root.id) }
 
         func project(_ comment: Comment, parent: Comment?) -> CommentRowModel {
-#if NEOBILI_REGRESSION
-            projectionCount += 1
-#endif
             return model.rowModel(for: comment, root: parent, showsReplies: false)
         }
 

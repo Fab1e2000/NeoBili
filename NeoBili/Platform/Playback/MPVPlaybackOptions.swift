@@ -49,18 +49,40 @@ struct VideoPlaybackConfiguration: Sendable, Equatable {
 /// expects. Kept as a pure function so the mapping is testable without touching
 /// the real mpv handle or the Metal render surface.
 enum MPVPlaybackOptions {
+    private static let cacheDirectories: (shader: String, icc: String)? = {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let shaderURL = caches.appendingPathComponent("mpv-shaders", isDirectory: true)
+        let iccURL = caches.appendingPathComponent("mpv-icc", isDirectory: true)
+        try? FileManager.default.createDirectory(at: shaderURL, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: iccURL, withIntermediateDirectories: true)
+        return (shaderURL.path, iccURL.path)
+    }()
+
     static func make(
         configuration: VideoPlaybackConfiguration,
         isSimulator: Bool,
         httpHeaderFields: String
     ) -> [(String, String)] {
-        let options = [
+        var options = [
             // 模拟器没有对应的 VideoToolbox 硬解通道，vo=gpu-next 在模拟器上
             // 也拿不到真正的 Metal/Vulkan 设备，交给 mpv 的软解兜底。
             ("hwdec", isSimulator ? "no" : (configuration.hardwareDecoding ? "videotoolbox" : "no")),
+            ("hwdec-codecs", "all"),
             ("vo", "gpu-next"),
             ("gpu-api", "vulkan"),
             ("gpu-context", "moltenvk"),
+            // 移动端高密屏关闭桌面级多通卷积缩放与抖动着色器，显著降低长时间播放的 GPU 负载与发热，
+            // 避免触发系统降频或与下方列表的 120Hz 滚动争抢合成器资源。
+            ("scale", "bilinear"),
+            ("cscale", "bilinear"),
+            ("dscale", "bilinear"),
+            ("correct-downscaling", "no"),
+            ("linear-downscaling", "no"),
+            ("sigmoid-upscaling", "no"),
+            ("dither-depth", "no"),
+            ("deband", "no"),
             ("cache", "yes"),
             ("cache-secs", String(format: "%.1f", configuration.initialBufferSeconds)),
             // 磁盘缓存对着直播/一次性播放的点播视频没有意义，白白多一次写文件。
@@ -74,6 +96,10 @@ enum MPVPlaybackOptions {
             ("http-header-fields", httpHeaderFields),
             ("user-agent", BiliHeaders.userAgent)
         ]
+        if let dirs = cacheDirectories {
+            options.append(("gpu-shader-cache-dir", dirs.shader))
+            options.append(("icc-cache-dir", dirs.icc))
+        }
         // iOS AudioUnit 后端默认添加 mixWithOthers；与应用的非混音会话保持一致，
         // 避免打开音轨时覆盖 PlaybackAudioSession 的配置。
         return options + (configuration.silentPreview

@@ -1,6 +1,7 @@
 import NeoBiliDomain
 import Foundation
 import Observation
+import Synchronization
 
 /// 全列表共用的画幅判断。详情沿用播放预取的请求合并，过滤本身不请求播放地址。
 @MainActor @Observable
@@ -14,21 +15,28 @@ final class PortraitVideoStore {
     }
 
     struct Metadata {
+        var cid: Int? = nil
         let dimension: VideoDimension?
         let durationSeconds: Int?
     }
 
     private struct Entry: Codable, Sendable {
         let portrait: Bool?
+        var dimension: VideoDimension? = nil
+        var cid: Int? = nil
         var durationSeconds: Int? = nil
         var durationChecked: Bool? = nil
         let expiresAt: Date
     }
 
     private static let storageKey = "neobili.portraitVideoCache.v1"
-    private var entries: [String: Entry]
-    /// 每解析出一条新结果就加一；列表过滤缓存据此判断是否需要重算。
+    /// Views observe `metadataRevision` instead of the raw dictionary, preventing
+    /// per-entry mutations from invalidating every list on every background lookup.
+    @ObservationIgnored private var entries: [String: Entry]
+    /// 批量合并后的元数据版本；列表过滤缓存据此判断是否需要重算。
     private(set) var metadataRevision = 0
+    @ObservationIgnored private var hasUnpublishedMetadata = false
+    @ObservationIgnored private var revisionFlushTask: Task<Void, Never>?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let loader: @MainActor (String) async throws -> Metadata
@@ -61,15 +69,10 @@ final class PortraitVideoStore {
         }
     }
     /// 取消标志由 cancellation handler 同步设置，排队出列时不会错过取消信号。
-    private final class CancellationFlag: @unchecked Sendable {
-        private let lock = NSLock()
-        private var cancelled = false
-        func cancel() { lock.lock(); cancelled = true; lock.unlock() }
-        var isCancelled: Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return cancelled
-        }
+    private final class CancellationFlag: Sendable {
+        private let cancelled = Atomic(false)
+        func cancel() { cancelled.store(true, ordering: .sequentiallyConsistent) }
+        var isCancelled: Bool { cancelled.load(ordering: .sequentiallyConsistent) }
     }
 
     private struct Subscriber {
@@ -85,10 +88,6 @@ final class PortraitVideoStore {
     @ObservationIgnored private var requests: [String: SharedRequest] = [:]
     @ObservationIgnored private var queue: [String] = []
     @ObservationIgnored private var activeRequests = 0
-
-    /// 供测试检查排队与共享等待者。
-    var queuedRequestCount: Int { requests.values.filter { $0.task == nil }.count }
-    func subscriberCount(for bvid: String) -> Int { requests[bvid]?.subscribers.count ?? 0 }
 
     convenience init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init,
                      maximumConcurrentRequests: Int = defaultMaximumConcurrentRequests,
@@ -120,6 +119,12 @@ final class PortraitVideoStore {
         guard let entry = entries[bvid], entry.expiresAt > now(),
               let duration = entry.durationSeconds, duration > 0 else { return nil }
         return duration
+    }
+
+    func dimension(bvid: String, cid: Int?) -> VideoDimension? {
+        guard let entry = entries[bvid], entry.expiresAt > now(),
+              cid == nil || cid == entry.cid else { return nil }
+        return entry.dimension
     }
 
     func isPortrait(bvid: String) -> Bool? {
@@ -164,6 +169,7 @@ final class PortraitVideoStore {
             }
         }
         activeResolutions -= 1
+        flushMetadataRevisionNow()
         // A page of results is persisted together, after classification has
         // already reached visible lists. Await durability without blocking UI.
         await persistChanges()
@@ -234,26 +240,49 @@ final class PortraitVideoStore {
         }
     }
 
+    private func scheduleMetadataRevisionPublish() {
+        hasUnpublishedMetadata = true
+        guard revisionFlushTask == nil else { return }
+        revisionFlushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            self?.flushMetadataRevisionNow()
+        }
+    }
+
+    private func flushMetadataRevisionNow() {
+        revisionFlushTask?.cancel()
+        revisionFlushTask = nil
+        guard hasUnpublishedMetadata else { return }
+        hasUnpublishedMetadata = false
+        metadataRevision += 1
+    }
+
     private func fetch(_ bvid: String) async {
         let metadata = try? await loader(bvid)
         let portrait = metadata?.dimension.flatMap { $0.isValid ? $0.isPortrait : nil }
         // 已知结果保留七天；失败或详情也无尺寸时冷却五分钟，不能永久当作横屏。
         entries[bvid] = Entry(portrait: portrait,
+                              dimension: portrait == nil ? nil : metadata?.dimension, cid: metadata?.cid,
                               durationSeconds: metadata?.durationSeconds,
                               durationChecked: true,
                               expiresAt: now().addingTimeInterval(portrait == nil ? 300 : 7 * 86_400))
         revision += 1
-        metadataRevision += 1
+        scheduleMetadataRevisionPublish()
+        // Batch-evict down to 1,800 when exceeding 2,000 instead of O(N) min per insert.
         if entries.count > 2_000 {
-            if let oldest = entries.min(by: { $0.value.expiresAt < $1.value.expiresAt })?.key {
-                entries[oldest] = nil
-            }
+            let overflow = entries.count - 1_800
+            let expiredKeys = entries.sorted { $0.value.expiresAt < $1.value.expiresAt }.prefix(overflow).map(\.key)
+            for key in expiredKeys { entries[key] = nil }
         }
     }
 
     private func persistChanges() async {
+        flushMetadataRevisionNow()
         if revision != scheduledRevision {
-            entries = entries.filter { $0.value.expiresAt > now() }
+            let cutoff = now()
+            if entries.values.contains(where: { $0.expiresAt <= cutoff }) {
+                entries = entries.filter { $0.value.expiresAt > cutoff }
+            }
             let snapshot = entries
             let version = revision
             let persistence = persistence

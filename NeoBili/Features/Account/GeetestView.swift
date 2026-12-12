@@ -36,11 +36,11 @@ struct GeetestView: View {
                     EmptyView()
                 case .failed:
                     ContentUnavailableView {
-                        Label("安全验证加载失败", systemImage: "exclamationmark.bubble")
+                        Label("安全验证加载失败", systemImage: AppSymbol.loadFailure)
                     } description: {
                         Text("请检查网络连接后重试。")
                     } actions: {
-                        Button("重新加载") { state = .loading; attempt = UUID() }
+                        Button("重试") { state = .loading; attempt = UUID() }
                             .accessibilityIdentifier("captcha.retry")
                     }
                     .background(Color(uiColor: .systemBackground))

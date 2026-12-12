@@ -177,6 +177,7 @@ scripts/           # Build, validation and deployment commands
 - [youshen2/MeloX](https://github.com/youshen2/MeloX)：SwiftUI 原生、液态玻璃风格的第三方网易云音乐客户端，本 README 的结构参考
 - [guozhigq/pilipala](https://github.com/guozhigq/pilipala)：PiliPlus 的前身，Flutter 编写的第三方哔哩哔哩客户端
 - [bggRGjQaUbCoE/PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus)：接口与播放行为的实现参考，锁定的参考版本见 [references/README.md](references/README.md)
+- [Rone89/cilicili](https://github.com/Rone89/cilicili)：用 SwiftUI 编写的第三方哔哩哔哩 iOS 客户端，供视频播放与弹幕交互设计参考。见[参考版本与本地获取方式](references/README.md#cilicili)。
 - [mpvkit/MPVKit](https://github.com/mpvkit/MPVKit)：基于 libmpv 的播放内核（使用 LGPL 构建）
 
 以上项目的代码与资源仍分别受其原始许可证约束。

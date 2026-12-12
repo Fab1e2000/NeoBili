@@ -17,9 +17,9 @@ struct VideoDescriptionComponent {
         self.content = AnyView(content())
         self.bottomSpacing = bottomSpacing
     }
-    @MainActor init(introduction: VideoIntroductionCard, bottomSpacing: CGFloat = 12) {
+    @MainActor init(introduction: VideoIntroductionCard, bottomSpacing: CGFloat = 10) {
         id = "introduction"
-        revision = [introduction.title, introduction.desc, introduction.metadata, introduction.isExpanded]
+        revision = [introduction.title, introduction.bvid, introduction.desc, introduction.metadata, introduction.isExpanded]
         content = AnyView(EmptyView())
         self.introduction = introduction
         self.bottomSpacing = bottomSpacing
@@ -37,9 +37,9 @@ struct VideoDescriptionCollection: UIViewRepresentable {
     var manualPageRequest = 0
     var onReachEnd: @MainActor (Bool) async -> Void = { _ in }
     let consume: (CGFloat) -> CGFloat
-    let end: () -> Void
     let canConsume: (CGFloat) -> Bool
-    let canContinue: () -> Bool
+    @Environment(AccountStore.self) private var account: AccountStore?
+    @Environment(ActionFeedback.self) private var feedback: ActionFeedback?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -65,10 +65,11 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         view.showsHorizontalScrollIndicator = false
         view.automaticallyAdjustsScrollIndicatorInsets = false
         view.selfSizingInvalidation = .enabledIncludingConstraints
+        view.topEdgeEffect.isHidden = true
         view.bottomEdgeEffect.isHidden = true
         view.register(IntroductionCollectionCell.self, forCellWithReuseIdentifier: "introduction")
         view.register(DescriptionComponentCell.self, forCellWithReuseIdentifier: "header")
-        view.register(PersistentFeedHostingCell.self, forCellWithReuseIdentifier: "video")
+        view.register(RelatedVideoCollectionCell.self, forCellWithReuseIdentifier: "video")
         view.dataSource = context.coordinator
         view.delegate = context.coordinator
         view.prefetchDataSource = context.coordinator
@@ -78,17 +79,15 @@ struct VideoDescriptionCollection: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UICollectionView, context: Context) {
-#if NEOBILI_REGRESSION
-        VideoPageListUpdateProbe.onUpdate?(.description)
-#endif
         let c = context.coordinator
         let imagePipelineChanged = c.environment.imagePipeline.cache !== context.environment.imagePipeline.cache
         c.environment = context.environment
+        c.account = account
+        c.feedback = feedback
         view.verticalScrollIndicatorInsets.bottom = context.environment.commentBottomInset
         c.onSelect = onSelect
         c.onReachEnd = onReachEnd
         c.collapse.consume = consume
-        c.collapse.end = end
         c.collapse.canConsume = canConsume
         let stateChanged = c.scrollState !== scrollState
         if stateChanged { c.cancelPagination() }
@@ -110,9 +109,9 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             c.preparations.values.forEach { $0.cancel() }
             c.preparations.removeAll()
         }
-        let footersChanged = c.footers.map(\.id) != footers.map(\.id) || c.footers.map(\.revision) != footers.map(\.revision) || environmentChanged
+        let footersChanged = environmentChanged || !Self.componentsMatch(c.footers, footers, checkRevision: true)
         let previous = c.components
-        let structureChanged = previous.map(\.id) != components.map(\.id)
+        let section0Diff = Self.section0Changes(from: previous, to: components)
         let publish = {
             c.typeSize = context.environment.dynamicTypeSize
             c.theme = context.environment.appThemeColor
@@ -123,8 +122,15 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             if typeSizeChanged { view.collectionViewLayout.invalidateLayout() }
         }
         if !c.initialized || stateChanged {
+            let isSwitchingVideo = c.initialized && stateChanged
             c.initialized = true
             let savedOffset = scrollState.offset
+            if isSwitchingVideo, !context.environment.accessibilityReduceMotion {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = VideoPageAnimation.contentDuration
+                view.layer.add(fade, forKey: "videoContentTransition")
+            }
             publish()
             view.reloadData()
             view.layoutIfNeeded()
@@ -133,26 +139,60 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             var reloaded = IndexSet()
             if changes.reload { reloaded.insert(1) }
             if footersChanged { reloaded.insert(2) }
-            if structureChanged { reloaded.insert(0) }
-            if !reloaded.isEmpty || !changes.updated.isEmpty || !changes.inserted.isEmpty {
-                UIView.performWithoutAnimation {
+            if section0Diff.reload { reloaded.insert(0) }
+            if !reloaded.isEmpty || !section0Diff.inserted.isEmpty || !section0Diff.deleted.isEmpty
+                || !changes.updated.isEmpty || !changes.inserted.isEmpty {
+                let isPureSection0Insertion = reloaded.isEmpty
+                    && section0Diff.deleted.isEmpty
+                    && !section0Diff.inserted.isEmpty
+                    && changes.inserted.isEmpty
+                    && changes.updated.isEmpty
+
+                if isPureSection0Insertion, !context.environment.accessibilityReduceMotion {
+                    // 标签、合集或分P 在详情返回后补入时，用局部插入动画自然推开下方列表，避免生硬顶跳。
                     view.performBatchUpdates {
-                        // UIKit may lay out old items before entering the batch.
-                        // Publish the new data together with all section changes.
                         publish()
-                        if !reloaded.isEmpty { view.reloadSections(reloaded) }
-                        if !changes.inserted.isEmpty { view.insertItems(at: changes.inserted) }
-                        if !changes.updated.isEmpty { view.reconfigureItems(at: changes.updated) }
+                        view.insertItems(at: section0Diff.inserted)
+                    }
+                } else {
+                    let isFirstRelatedArrival = c.videos.isEmpty && !videos.isEmpty
+                    UIView.performWithoutAnimation {
+                        view.performBatchUpdates {
+                            // UIKit may lay out old items before entering the batch.
+                            // Publish the new data together with all section changes.
+                            publish()
+                            if !reloaded.isEmpty { view.reloadSections(reloaded) }
+                            if !section0Diff.deleted.isEmpty { view.deleteItems(at: section0Diff.deleted) }
+                            if !section0Diff.inserted.isEmpty { view.insertItems(at: section0Diff.inserted) }
+                            if !changes.inserted.isEmpty { view.insertItems(at: changes.inserted) }
+                            if !changes.updated.isEmpty { view.reconfigureItems(at: changes.updated) }
+                        }
+                    }
+                    if isFirstRelatedArrival, !context.environment.accessibilityReduceMotion {
+                        view.layoutIfNeeded()
+                        let relatedCells = view.indexPathsForVisibleItems
+                            .filter { $0.section == 1 }
+                            .compactMap { view.cellForItem(at: $0) }
+                        if !relatedCells.isEmpty {
+                            for cell in relatedCells { cell.alpha = 0 }
+                            UIView.animate(withDuration: VideoPageAnimation.contentDuration, delay: 0,
+                                           options: [.curveEaseInOut, .allowUserInteraction]) {
+                                for cell in relatedCells { cell.alpha = 1 }
+                            }
+                        }
                     }
                 }
             } else {
                 publish()
             }
-            if !structureChanged {
-                // Only the changed component is rebound. UIKit owns the single
+            if !section0Diff.reload {
+                // Only the changed existing components are rebound. UIKit owns the single
                 // self-sizing transaction that moves every following cell.
+                let previousByID = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0.revision) })
                 var nativeSizeChanged = false
-                for index in components.indices where environmentChanged || previous[index].revision != components[index].revision {
+                for index in components.indices {
+                    guard let oldRevision = previousByID[components[index].id],
+                          environmentChanged || oldRevision != components[index].revision else { continue }
                     if let cell = view.cellForItem(at: IndexPath(item: index, section: 0)) {
                         let previousHeight = (cell as? IntroductionCollectionCell)?.measuredHeight
                         let update = { c.configure(cell, at: index) }
@@ -190,6 +230,60 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         coordinator.preparations.values.forEach { $0.cancel() }
     }
 
+    private struct Section0Changes {
+        var reload = false
+        var inserted: [IndexPath] = []
+        var deleted: [IndexPath] = []
+    }
+
+    /// Targeted section-0 diff: async tag arrival inserts only the tag cell instead of tearing
+    /// down and rebuilding every UIHostingConfiguration cell in section 0.
+    private static func section0Changes(from previous: [VideoDescriptionComponent],
+                                        to next: [VideoDescriptionComponent]) -> Section0Changes {
+        if componentsMatch(previous, next, checkRevision: false) { return Section0Changes() }
+        // Check pure insertion (previous IDs appear in order as a subsequence of next IDs).
+        if previous.count < next.count {
+            var p = 0
+            var inserted: [IndexPath] = []
+            for n in next.indices {
+                if p < previous.count && previous[p].id == next[n].id {
+                    p += 1
+                } else {
+                    inserted.append(IndexPath(item: n, section: 0))
+                }
+            }
+            if p == previous.count {
+                return Section0Changes(reload: false, inserted: inserted, deleted: [])
+            }
+        }
+        // Check pure deletion (next IDs appear in order as a subsequence of previous IDs).
+        if previous.count > next.count {
+            var n = 0
+            var deleted: [IndexPath] = []
+            for p in previous.indices {
+                if n < next.count && previous[p].id == next[n].id {
+                    n += 1
+                } else {
+                    deleted.append(IndexPath(item: p, section: 0))
+                }
+            }
+            if n == next.count {
+                return Section0Changes(reload: false, inserted: [], deleted: deleted)
+            }
+        }
+        return Section0Changes(reload: true)
+    }
+
+    private static func componentsMatch(_ lhs: [VideoDescriptionComponent], _ rhs: [VideoDescriptionComponent],
+                                        checkRevision: Bool) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for index in lhs.indices {
+            if lhs[index].id != rhs[index].id { return false }
+            if checkRevision && lhs[index].revision != rhs[index].revision { return false }
+        }
+        return true
+    }
+
     private struct RelatedRowChanges {
         var reload: Bool
         var inserted: [IndexPath] = []
@@ -217,13 +311,12 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         var theme: Color?
         var colorScheme: ColorScheme?
         var environment = EnvironmentValues()
+        var account: AccountStore?
+        var feedback: ActionFeedback?
         var typeSize: DynamicTypeSize?
         var scrollState: VideoDescriptionScrollState?
         var initialized = false
         var selected = true
-#if NEOBILI_REGRESSION
-        var onConfigureRelated: ((String) -> Void)?
-#endif
         var onSelect: ((VideoSummary) -> Void)?
         var manualPageRequest = 0
         var onReachEnd: (@MainActor (Bool) async -> Void)?
@@ -248,33 +341,55 @@ struct VideoDescriptionCollection: UIViewRepresentable {
                 return cell
             }
             let video = videos[path.item]
-#if NEOBILI_REGRESSION
-            onConfigureRelated?(video.bvid)
-#endif
-            let cell = view.dequeueReusableCell(withReuseIdentifier: "video", for: path) as! PersistentFeedHostingCell
-            let needsElevatedPreview = environment.colorScheme == .dark
-            let pipelineID = ObjectIdentifier(environment.imagePipeline.cache)
-            let content = GeometryReader { [weak self] geometry in
-                let button = Button { [weak self] in self?.onSelect?(video) } label: {
-                    NativeRelatedVideoCard(video: video)
-                        .id(pipelineID)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                }
-                .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
-                let menu = WatchLaterMenuButton(aid: video.aid, bvid: video.bvid)
-                if needsElevatedPreview {
-                    button.contextMenu { menu } preview: {
-                        NativeRelatedVideoCard(video: video, isMenuPreview: true)
-                            .id(pipelineID)
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                    }
-                } else {
-                    button.contextMenu { menu }
-                }
-            }
-            .environment(\.self, environment)
-            cell.setContent(AnyView(content))
+            let cell = view.dequeueReusableCell(withReuseIdentifier: "video", for: path) as! RelatedVideoCollectionCell
+            cell.configure(video: video, typeSize: environment.dynamicTypeSize, scale: environment.displayScale,
+                           pipeline: environment.imagePipeline)
             return cell
+        }
+
+        func collectionView(_ view: UICollectionView, shouldSelectItemAt path: IndexPath) -> Bool {
+            path.section == 1 && videos.indices.contains(path.item)
+        }
+
+        func collectionView(_ view: UICollectionView, shouldHighlightItemAt path: IndexPath) -> Bool {
+            path.section == 1 && videos.indices.contains(path.item)
+        }
+
+        func collectionView(_ view: UICollectionView, didSelectItemAt path: IndexPath) {
+            guard path.section == 1, videos.indices.contains(path.item) else { return }
+            view.deselectItem(at: path, animated: false)
+            onSelect?(videos[path.item])
+        }
+
+        func collectionView(_ view: UICollectionView, contextMenuConfigurationForItemsAt paths: [IndexPath],
+                            point: CGPoint) -> UIContextMenuConfiguration? {
+            guard let path = paths.first, path.section == 1, videos.indices.contains(path.item) else { return nil }
+            let video = videos[path.item]
+            let needsElevatedPreview = environment.colorScheme == .dark
+            let cellSize = view.cellForItem(at: path)?.bounds.size ?? CGSize(width: max(1, view.bounds.width - 32),
+                                                                             height: NativeRelatedVideoCard.cardHeight(typeSize: environment.dynamicTypeSize))
+            let typeSize = environment.dynamicTypeSize
+            let scale = environment.displayScale
+            let pipeline = environment.imagePipeline
+            let previewProvider: UIContextMenuContentPreviewProvider? = needsElevatedPreview ? {
+                let controller = UIViewController()
+                let card = NativeRelatedVideoCard.CardView(frame: CGRect(origin: .zero, size: cellSize), pipeline: pipeline)
+                card.traitOverrides.userInterfaceLevel = .elevated
+                card.configure(video, typeSize: typeSize, scale: scale)
+                card.frame = CGRect(origin: .zero, size: cellSize)
+                card.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                controller.view = card
+                controller.preferredContentSize = cellSize
+                return controller
+            } : nil
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: previewProvider) { [weak self] _ in
+                let action = UIAction(title: String(localized: "稍后再看"), image: UIImage(systemName: AppSymbol.watchLater)) { [weak self] _ in
+                    guard let self, let account = self.account, let feedback = self.feedback else { return }
+                    WatchLaterAction.add(aid: video.aid, bvid: video.bvid, services: self.environment.applicationServices,
+                                         account: account, feedback: feedback)
+                }
+                return UIMenu(children: [action])
+            }
         }
         func configure(_ cell: UICollectionViewCell, at index: Int) {
             configure(cell, component: components[index])
@@ -390,17 +505,29 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
 
     static func cardHeight(typeSize: DynamicTypeSize) -> CGFloat {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        let titleHeight = ceil(AppFont.preferred(.subheadline, traits: traits).lineHeight * 2)
-        let ownerHeight = ceil(AppFont.preferred(.caption1, traits: traits).lineHeight)
-        let metadataHeight = ceil(AppFont.preferred(.caption1, traits: traits).lineHeight)
+        let titleFont = AppFont.uiFont(ofSize: AppFont.preferred(.subheadline, traits: traits).pointSize, weight: .medium)
+        let titleHeight = ceil(titleLineHeight(for: titleFont) * 2)
+        let ownerFont = AppFont.preferred(.caption1, traits: traits)
+        let ownerHeight = ceil(max(ownerFont.lineHeight, CJKTextMetrics.metrics(for: ownerFont).lineHeight))
+        let metadataHeight = ownerHeight
         return max(coverSize.height, max(minimumOwnerY, titleHeight + 4) + max(18, ownerHeight) + 1 + max(17, metadataHeight))
+    }
+
+    /// 15pt 苹方两行标题需要 42pt；之前按 SF Pro 的 `lineHeight` 只留了 36pt。
+    private static func titleLineHeight(for font: UIFont) -> CGFloat {
+        max(font.lineHeight, CJKTextMetrics.metrics(for: font).lineHeight)
     }
 
     final class CardView: UIView {
         private let cover: NativeHomeVideoCard.CardImageView
         private let title = UILabel()
         private let owner = UILabel()
-        private let metadata = UILabel()
+        private let playIcon = UIImageView()
+        private let playCountLabel = UILabel()
+        private let clockIcon = UIImageView()
+        private let durationLabel = UILabel()
+        private var playCountWidth: CGFloat = 0
+        private var durationWidth: CGFloat = 0
         private var video: VideoSummary?
         private var typeSize: DynamicTypeSize?
         private var scale: CGFloat = 0
@@ -412,19 +539,23 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
             cover = NativeHomeVideoCard.CardImageView(pipeline: pipeline)
             super.init(frame: frame)
             isUserInteractionEnabled = false
+            isOpaque = true
             // 长按时系统会单独抬起卡面，标题与封面共用卡片自身的底色。
             backgroundColor = .systemBackground
             layer.cornerRadius = VideoListCardLayout.cardCornerRadius
             layer.cornerCurve = .continuous
             clipsToBounds = true
-            for view in [cover, title, owner, metadata] { addSubview(view) }
+            for view in [cover, title, owner, playIcon, playCountLabel, clockIcon, durationLabel] { addSubview(view) }
             // 与首页卡片封面同一圆角规格。
             cover.layer.cornerRadius = HomeCardLayout.coverCornerRadius
             cover.layer.cornerCurve = .continuous
             title.numberOfLines = 2
             title.textColor = .label
             owner.textColor = NativeRelatedVideoCard.secondaryTextColor
-            metadata.textColor = NativeRelatedVideoCard.secondaryTextColor
+            playCountLabel.textColor = NativeRelatedVideoCard.secondaryTextColor
+            durationLabel.textColor = NativeRelatedVideoCard.secondaryTextColor
+            playIcon.contentMode = .scaleAspectFit
+            clockIcon.contentMode = .scaleAspectFit
             isAccessibilityElement = true
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -433,26 +564,36 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
             if self.typeSize != typeSize {
                 let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
                 let font = AppFont.preferred(.subheadline, traits: traits)
+                let metaFont = AppFont.preferred(.caption1, traits: traits)
                 title.font = AppFont.uiFont(ofSize: font.pointSize, weight: .medium)
-                owner.font = AppFont.preferred(.caption1, traits: traits)
-                metadata.font = AppFont.preferred(.caption1, traits: traits)
+                owner.font = metaFont
+                playCountLabel.font = metaFont
+                durationLabel.font = metaFont
+                playIcon.image = Self.cachedSymbol("play.rectangle", font: metaFont)
+                clockIcon.image = Self.cachedSymbol(AppSymbol.duration, font: metaFont)
             }
             self.video = video; self.typeSize = typeSize; self.scale = scale
-            title.text = video.title
+            // 两行标题按真实 CJK 行盒排版，和 `cardHeight` 的预留一致，汉字不会被裁切。
+            let titleFont = title.font ?? AppFont.uiFont(ofSize: 15, weight: .medium)
+            let paragraph = NSMutableParagraphStyle()
+            let lineHeight = NativeRelatedVideoCard.titleLineHeight(for: titleFont)
+            paragraph.minimumLineHeight = lineHeight
+            paragraph.maximumLineHeight = lineHeight
+            paragraph.lineBreakMode = .byTruncatingTail
+            title.attributedText = NSAttributedString(string: video.title, attributes: [
+                .font: titleFont,
+                .foregroundColor: UIColor.label,
+                .paragraphStyle: paragraph
+            ])
             owner.text = video.owner.name
-            let text = NSMutableAttributedString()
-            for (symbol, value) in [("play.rectangle", video.stat.view.biliCountText), ("clock", video.formattedDuration)] {
-                let attachment = NSTextAttachment()
-                attachment.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: metadata.font.pointSize))?
-                    .withTintColor(NativeRelatedVideoCard.secondaryTextColor, renderingMode: .alwaysOriginal)
-                let size = metadata.font.pointSize
-                attachment.bounds = CGRect(x: 0, y: -1, width: size, height: size)
-                text.append(NSAttributedString(attachment: attachment))
-                text.append(NSAttributedString(string: " \(value)   "))
-            }
-            metadata.attributedText = text
+            let viewText = video.stat.view.biliCountText
+            let durationText = video.formattedDuration
+            playCountLabel.text = viewText
+            durationLabel.text = durationText
+            playCountWidth = ceil(playCountLabel.intrinsicContentSize.width)
+            durationWidth = ceil(durationLabel.intrinsicContentSize.width)
             cover.load(video.secureCoverURL, size: NativeRelatedVideoCard.coverSize, scale: scale)
-            accessibilityLabel = String(localized: "\(video.title)，\(video.owner.name)，\(video.stat.view.biliCountText)次播放，\(video.formattedDuration)")
+            accessibilityLabel = String(localized: "\(video.title)，\(video.owner.name)，\(viewText)次播放，\(durationText)")
             setNeedsLayout()
         }
         override func layoutSubviews() {
@@ -460,12 +601,105 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
             cover.frame = CGRect(origin: .zero, size: NativeRelatedVideoCard.coverSize)
             let x = cover.frame.maxX + NativeRelatedVideoCard.coverTextSpacing
             let width = max(0, bounds.width - x)
-            title.frame = CGRect(x: x, y: 0, width: width, height: ceil(title.font.lineHeight * 2))
+            let titleLineHeight = NativeRelatedVideoCard.titleLineHeight(for: title.font)
+            title.frame = CGRect(x: x, y: 0, width: width, height: ceil(titleLineHeight * 2))
+            let ownerLineHeight = max(owner.font.lineHeight, CJKTextMetrics.metrics(for: owner.font).lineHeight)
             owner.frame = CGRect(x: x, y: max(NativeRelatedVideoCard.minimumOwnerY, title.frame.maxY + 4), width: width,
-                                 height: max(18, ceil(owner.font.lineHeight)))
-            metadata.frame = CGRect(x: x, y: owner.frame.maxY + 1, width: width,
-                                    height: max(17, ceil(metadata.font.lineHeight)))
+                                 height: max(18, ceil(ownerLineHeight)))
+            let metaY = owner.frame.maxY + 1
+            let metaFont = playCountLabel.font ?? AppFont.preferred(.caption1)
+            let metaMetrics = CJKTextMetrics.metrics(for: metaFont)
+            let usesCJKBox = metaMetrics.lineHeight >= metaFont.lineHeight
+            let metaLineHeight = usesCJKBox ? metaMetrics.lineHeight : metaFont.lineHeight
+            let metaAscent = usesCJKBox ? metaMetrics.ascent : metaFont.ascender
+            let metaHeight = max(17, ceil(metaLineHeight))
+            // SF Symbol 的图片自带透明留白、宽高比与基线偏移，直接按 `image.size` 放置。
+            // 塞进 `pointSize × pointSize` 方框会把 `play.rectangle` 压扁。
+            let baseline = metaY + (metaHeight - metaLineHeight) / 2 + metaAscent
+            let opticalCenter = baseline - metaMetrics.opticalCenter
+            if let playImage = playIcon.image {
+                let playSize = playImage.size
+                let playY = playImage.baselineOffsetFromBottom.map { baseline - (playSize.height - $0) }
+                    ?? (opticalCenter - playSize.height / 2)
+                playIcon.frame = CGRect(x: x, y: playY, width: playSize.width, height: playSize.height)
+            }
+            let playX = playIcon.frame.maxX + 3
+            playCountLabel.frame = CGRect(x: playX, y: metaY, width: min(playCountWidth, max(0, bounds.width - playX)), height: metaHeight)
+            let clockX = playCountLabel.frame.maxX + 10
+            if let clockImage = clockIcon.image {
+                let clockSize = clockImage.size
+                let clockY = clockImage.baselineOffsetFromBottom.map { baseline - (clockSize.height - $0) }
+                    ?? (opticalCenter - clockSize.height / 2)
+                clockIcon.frame = CGRect(x: clockX, y: clockY, width: clockSize.width, height: clockSize.height)
+            }
+            let durX = clockIcon.frame.maxX + 3
+            durationLabel.frame = CGRect(x: durX, y: metaY, width: min(durationWidth, max(0, bounds.width - durX)), height: metaHeight)
         }
+
+        private static var symbolCache: [String: UIImage] = [:]
+        private static func cachedSymbol(_ name: String, font: UIFont) -> UIImage? {
+            let key = "\(name)|\(font.fontName)|\(font.pointSize)"
+            if let cached = symbolCache[key] { return cached }
+            guard let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(font: font))?
+                .withTintColor(NativeRelatedVideoCard.secondaryTextColor, renderingMode: .alwaysOriginal) else { return nil }
+            symbolCache[key] = image
+            return image
+        }
+    }
+}
+
+/// 纯原生相关视频复用单元：直接承载 CardView 与按下高亮，彻底省去
+/// UIHostingController / GeometryReader / UIViewRepresentable 双重桥接开销。
+final class RelatedVideoCollectionCell: UICollectionViewCell {
+    private var cardView: NativeRelatedVideoCard.CardView?
+    private weak var imageCache: BiliImageCache?
+    private let highlightView: UIView = {
+        let view = UIView()
+        view.backgroundColor = .tertiarySystemFill
+        view.layer.cornerRadius = VideoListCardLayout.cardCornerRadius
+        view.layer.cornerCurve = .continuous
+        view.isUserInteractionEnabled = false
+        view.isHidden = true
+        return view
+    }()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        contentView.addSubview(highlightView)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        alpha = 1
+    }
+
+    override var isHighlighted: Bool {
+        didSet { highlightView.isHidden = !isHighlighted }
+    }
+
+    func configure(video: VideoSummary, typeSize: DynamicTypeSize, scale: CGFloat, pipeline: BiliImagePipeline) {
+        if cardView == nil || imageCache !== pipeline.cache {
+            cardView?.removeFromSuperview()
+            let card = NativeRelatedVideoCard.CardView(frame: contentView.bounds, pipeline: pipeline)
+            contentView.insertSubview(card, belowSubview: highlightView)
+            cardView = card
+            imageCache = pipeline.cache
+        }
+        cardView?.configure(video, typeSize: typeSize, scale: scale)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        cardView?.frame = contentView.bounds
+        highlightView.frame = contentView.bounds
+    }
+
+    override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        attributes
     }
 }
 
@@ -485,7 +719,10 @@ final class IntroductionCollectionCell: UICollectionViewCell {
         self.bottomSpacing = bottomSpacing
         let contentChanged = introductionView.configure(title: card.title,
             metadata: card.metadata,
+            bvid: card.bvid,
             description: card.desc, expanded: card.isExpanded, typeSize: typeSize)
+        introductionView.onCopyBvid = card.onCopyBvid
+        introductionView.onOpenLink = card.onOpenLink
         introductionView.onToggle = { [weak self] in
             card.isExpanded.toggle()
             guard let self else { return }
@@ -536,9 +773,7 @@ struct VideoDescriptionContent: View {
     let components: [VideoDescriptionComponent]
     var showsRelated = true
     let consume: (CGFloat) -> CGFloat
-    let end: () -> Void
     let canConsume: (CGFloat) -> Bool
-    let canContinue: () -> Bool
     @State private var manualPageRequest = 0
     @Environment(\.videoFiltering) private var filtering
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
@@ -548,22 +783,21 @@ struct VideoDescriptionContent: View {
         let filtered = viewModel?.filteredRelated(hidesPortraitVideos: hidesPortraitVideos, filtering: filtering)
         let videos = filtered?.videos ?? []
         let relatedError = viewModel?.relatedErrorMessage
-        let showsSkeleton = all.isEmpty && viewModel?.isWaitingForFirstRelated == true
         let loading = viewModel?.isLoadingRelated == true || filtered?.hasPendingMetadata == true
         let manualContinuation = viewModel?.needsManualRelatedContinuation == true
         let loadsEmptyPage = showsRelated && videos.isEmpty && !loading && !manualContinuation
             && relatedError == nil && viewModel?.canLoadMoreRelated == true
+        let isAwaitingRelated = viewModel?.isWaitingForFirstRelated == true || loading || loadsEmptyPage
+        let showsStatus = showsRelated && (relatedError != nil || manualContinuation || (videos.isEmpty && !isAwaitingRelated))
         // 相关视频不加分区标题，直接接在操作栏（或合集、分P 入口）下面，间距由上方组件自带。
-        let status = (showsRelated && (videos.isEmpty || relatedError != nil || manualContinuation) ? [VideoDescriptionComponent("status", revision: [showsSkeleton, loading, all.isEmpty, relatedError, manualContinuation]) {
-            if showsSkeleton { RelatedVideosSkeleton() }
-            else if loading { ProgressView().padding(24) }
-            else if let relatedError {
+        let status = (showsStatus ? [VideoDescriptionComponent("status", revision: [all.isEmpty, relatedError, manualContinuation]) {
+            if let relatedError {
                 InlineLoadFailure(title: all.isEmpty ? "相关视频加载失败" : "无法加载更多相关视频",
                                   message: relatedError, retryIdentifier: "related.retry") {
                     manualPageRequest += 1
                 }
             } else if manualContinuation {
-                Button("继续加载") { manualPageRequest += 1 }
+                Button("加载更多") { manualPageRequest += 1 }
                     .buttonStyle(.bordered)
                     .padding()
             } else {
@@ -579,7 +813,7 @@ struct VideoDescriptionContent: View {
                                        if manual { await viewModel?.retryRelated(hasVisibleRows: hasVisibleRows) }
                                        else { await viewModel?.loadMoreRelated(hasVisibleRows: hasVisibleRows) }
                                    },
-                                   consume: consume, end: end, canConsume: canConsume, canContinue: canContinue)
+                                   consume: consume, canConsume: canConsume)
             // 列表延伸到顶部栏下方；固定顶部预留与可见裁切窗口由页面滚动协调器同步。
             .ignoresSafeArea(.container, edges: .top)
             .resolvePortraitVideos(all)

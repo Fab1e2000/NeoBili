@@ -8,11 +8,13 @@ struct SpaceCollectionDetailView: View {
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @State private var model: SpaceCollectionDetailModel
     @State private var refresh = ListRefreshController()
+    private let hostMID: Int
     private let authorName: String
     @State private var position = ScrollPosition(edge: .top)
 
     init(collection: SpaceCollectionSummary, hostMID: Int, authorName: String, services: ApplicationServices,
          filtering: VideoFilterDependencies) {
+        self.hostMID = hostMID
         self.authorName = authorName
         _model = State(initialValue: SpaceCollectionDetailModel(collection: collection, hostMID: hostMID,
                                                                services: services, filtering: filtering))

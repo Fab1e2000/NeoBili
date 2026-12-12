@@ -28,10 +28,12 @@ __pycache__/
 # Private captures, local reference checkout and account-bearing screenshots
 /audits/
 /references/PiliPlus/
+/references/cilicili/
 /screenshot_home.png
 /design/website-screenshots/
 
 # Separate website and unused icon experiments; retain the production asset
 /website/
 /design/app-icon-2026/*.png
+/design/app-icon-2026/archive/
 !/design/app-icon-2026/Cards-production.png

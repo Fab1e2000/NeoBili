@@ -1,20 +1,20 @@
 import Foundation
 
 public struct CommunityService: Sendable {
-    public var dynamicVoteInfoOperation: @Sendable (Int) async throws -> DynamicVoteResponse = { _ in throw ServiceError.unconfigured("Community.dynamicVoteInfo") }
-    public var submitDynamicVoteOperation: @Sendable (Int, [Int], Int, String) async throws -> Void = { _, _, _, _ in throw ServiceError.unconfigured("Community.submitDynamicVote") }
-    public var followedUpsOperation: @Sendable () async throws -> [FollowedUp] = { throw ServiceError.unconfigured("Community.followedUps") }
-    public var followingsOperation: @Sendable (Int, Int) async throws -> FollowingsPage = { _, _ in throw ServiceError.unconfigured("Community.followings") }
-    public var followedDynamicsOperation: @Sendable (Int, String?, Int?) async throws -> DynamicFeedPage = { _, _, _ in throw ServiceError.unconfigured("Community.followedDynamics") }
-    public var dynamicDetailOperation: @Sendable (String) async throws -> DynamicItem = { _ in throw ServiceError.unconfigured("Community.dynamicDetail") }
-    public var spaceDynamicsOperation: @Sendable (Int, String?) async throws -> DynamicFeedPage = { _, _ in throw ServiceError.unconfigured("Community.spaceDynamics") }
-    public var likeDynamicOperation: @Sendable (String, Bool) async throws -> Void = { _, _ in throw ServiceError.unconfigured("Community.likeDynamic") }
-    public var spaceCardOperation: @Sendable (Int) async throws -> SpaceCard = { _ in throw ServiceError.unconfigured("Community.spaceCard") }
-    public var spaceProfileOperation: @Sendable (Int) async throws -> SpaceCard = { _ in throw ServiceError.unconfigured("Community.spaceProfile") }
-    public var spaceVideosOperation: @Sendable (Int, Int) async throws -> SpaceVideoPage = { _, _ in throw ServiceError.unconfigured("Community.spaceVideos") }
-    public var spaceCollectionsOperation: @Sendable (Int, Int) async throws -> SpaceCollectionListPage = { _, _ in throw ServiceError.unconfigured("Community.spaceCollections") }
-    public var spaceSeasonArchivesOperation: @Sendable (Int, Int, Int, Bool) async throws -> SpaceCollectionArchivePage = { _, _, _, _ in throw ServiceError.unconfigured("Community.spaceSeasonArchives") }
-    public var spaceSeriesArchivesOperation: @Sendable (Int, Int, Int, Bool) async throws -> SpaceCollectionArchivePage = { _, _, _, _ in throw ServiceError.unconfigured("Community.spaceSeriesArchives") }
+    public var dynamicVoteInfoOperation: @Sendable (Int) async throws -> DynamicVoteResponse
+    public var submitDynamicVoteOperation: @Sendable (Int, [Int], Int, String) async throws -> Void
+    public var followedUpsOperation: @Sendable () async throws -> [FollowedUp]
+    public var followingsOperation: @Sendable (Int, Int) async throws -> FollowingsPage
+    public var followedDynamicsOperation: @Sendable (Int, String?, Int?) async throws -> DynamicFeedPage
+    public var dynamicDetailOperation: @Sendable (String) async throws -> DynamicItem
+    public var spaceDynamicsOperation: @Sendable (Int, String?) async throws -> DynamicFeedPage
+    public var likeDynamicOperation: @Sendable (String, Bool) async throws -> Void
+    public var spaceCardOperation: @Sendable (Int) async throws -> SpaceCard
+    public var spaceProfileOperation: @Sendable (Int) async throws -> SpaceCard
+    public var spaceVideosOperation: @Sendable (Int, Int) async throws -> SpaceVideoPage
+    public var spaceCollectionsOperation: @Sendable (Int, Int) async throws -> SpaceCollectionListPage
+    public var spaceSeasonArchivesOperation: @Sendable (Int, Int, Int, Bool) async throws -> SpaceCollectionArchivePage
+    public var spaceSeriesArchivesOperation: @Sendable (Int, Int, Int, Bool) async throws -> SpaceCollectionArchivePage
 
     public func dynamicVoteInfo(id: Int) async throws -> DynamicVoteResponse {
         try await dynamicVoteInfoOperation(id)

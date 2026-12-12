@@ -14,7 +14,7 @@ struct FollowingUpStrip: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 2) {
+            LazyHStack(alignment: .top, spacing: 2) {
                 ForEach(items) { item in
                     cell(item)
                 }
@@ -24,6 +24,8 @@ struct FollowingUpStrip: View {
             .padding(.top, 4)
             .padding(.bottom, 8)
         }
+        // LazyHStack 在交叉轴上会贪婪占满父级提案高度；固定纵向理想尺寸，避免把顶部 safeAreaBar 撑满整屏。
+        .fixedSize(horizontal: false, vertical: true)
         .scrollIndicators(.hidden)
     }
 
@@ -70,8 +72,8 @@ struct FollowingUpStrip: View {
     private var allFollowingsCell: some View {
         Button(action: onOpenAll) {
             label(title: String(localized: "全部关注"), selected: false) {
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: 20))
+                Image(systemName: AppSymbol.followingFill)
+                    .font(.app(.title3))
                     .foregroundStyle(.secondary)
                     .frame(width: 52, height: 52)
                     .background(Color(uiColor: .tertiarySystemFill), in: Circle())

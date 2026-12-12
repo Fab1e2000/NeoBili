@@ -37,6 +37,24 @@ struct AccountCredentialPersistence: Sendable {
 
     func restoreLogin(telemetryEpoch: String?) -> Restored {
         var restored = Restored(telemetryEpoch: telemetryEpoch)
+        // Prefer the atomic SMS renewal bundle first to skip 5 legacy Keychain IPCs on cold start.
+        if let text = credentials.read(Self.renewalKey), let bytes = text.data(using: .utf8),
+           let bundle = try? JSONDecoder().decode(LoginBundle.self, from: bytes),
+           bundle.scope == scope {
+            if telemetryEpoch != bundle.epoch {
+                credentials.write(bundle.epoch, Self.telemetryEpochKey)
+                restored.telemetryEpoch = credentials.read(Self.telemetryEpochKey)
+            } else {
+                restored.telemetryEpoch = telemetryEpoch
+            }
+            restored.renewableLogin = bundle.value
+            restored.sessdata = bundle.value.cookies.sessdata
+            restored.csrf = bundle.value.cookies.biliJct
+            restored.accountID = bundle.value.cookies.dedeUserID
+            restored.accessKey = bundle.value.accessKey
+            restored.needsMigration = false
+            return restored
+        }
         restored.sessdata = credentials.read(Self.sessdataKeychainKey)
         restored.csrf = credentials.read(Self.biliJctKeychainKey)
         restored.accountID = credentials.read(Self.dedeUserIDKeychainKey)
@@ -45,18 +63,6 @@ struct AccountCredentialPersistence: Sendable {
             restored.accessKey = credentials.read(Self.accessKeyKeychainKey)
         } else {
             restored.needsMigration = credentials.read(Self.accessKeyKeychainKey)?.isEmpty == false
-        }
-        if let text = credentials.read(Self.renewalKey), let bytes = text.data(using: .utf8),
-           let bundle = try? JSONDecoder().decode(LoginBundle.self, from: bytes),
-           bundle.scope == scope {
-            credentials.write(bundle.epoch, Self.telemetryEpochKey)
-            restored.telemetryEpoch = credentials.read(Self.telemetryEpochKey)
-            restored.renewableLogin = bundle.value
-            restored.sessdata = bundle.value.cookies.sessdata
-            restored.csrf = bundle.value.cookies.biliJct
-            restored.accountID = bundle.value.cookies.dedeUserID
-            restored.accessKey = bundle.value.accessKey
-            restored.needsMigration = false
         }
         return restored
     }

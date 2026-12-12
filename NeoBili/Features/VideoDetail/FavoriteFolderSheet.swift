@@ -16,6 +16,7 @@ struct FavoriteFolderSheet: View {
     let onConfirm: ([Int], [Int], Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeColor) private var themeColor
 
     @State private var folders: [FavFolder] = []
     /// 打开弹窗那一刻已经收藏的收藏夹，用来算出最终的增删差集。
@@ -31,7 +32,7 @@ struct FavoriteFolderSheet: View {
                     LoadingTaskAnchor().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let errorMessage {
                     ContentUnavailableView {
-                        Label("收藏夹加载失败", systemImage: "star.slash")
+                        Label("收藏夹加载失败", systemImage: AppSymbol.loadFailure)
                     } description: {
                         Text(errorMessage)
                     } actions: {
@@ -45,6 +46,7 @@ struct FavoriteFolderSheet: View {
             }
             // 左缘触控死区：防止边缘误触误选收藏夹。
             .leftEdgeTapDeadZone()
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("收藏到")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -52,7 +54,7 @@ struct FavoriteFolderSheet: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") {
+                    Button("保存") {
                         onConfirm(
                             Array(selection.subtracting(originalSelection)),
                             Array(originalSelection.subtracting(selection)),
@@ -66,12 +68,16 @@ struct FavoriteFolderSheet: View {
             .task { await loadFolders() }
         }
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
     }
 
     private var folderList: some View {
         List(folders) { folder in
+            let isSelected = selection.contains(folder.id)
             Button {
-                if selection.contains(folder.id) {
+                AppHaptics.selection()
+                if isSelected {
                     selection.remove(folder.id)
                 } else {
                     selection.insert(folder.id)
@@ -88,16 +94,16 @@ struct FavoriteFolderSheet: View {
 
                     Spacer()
 
-                    if selection.contains(folder.id) {
-                        Image(systemName: "checkmark")
-                            .foregroundStyle(.primary)
-                    }
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.app(.title3))
+                        .foregroundStyle(isSelected ? themeColor : Color(uiColor: .tertiaryLabel))
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
     }
 
     private func loadFolders() async {

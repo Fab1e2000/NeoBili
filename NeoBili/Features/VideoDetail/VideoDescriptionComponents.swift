@@ -9,33 +9,46 @@ struct VideoDescriptionComponents<ActionBar: View> {
     let descriptionExpanded: Binding<Bool>
     let currentEpisodeIndex: (UgcSeason) -> Int?
     let currentPartIndex: (VideoDetail) -> Int?
-    let onToggleFollow: () -> Void
+    let followPhase: FollowButtonPhase
+    let showsFollowButton: Bool
+    let isFollowBusy: Bool
+    let onFollow: () -> Void
+    let onUnfollow: () -> Void
+    let onRetryFollow: () -> Void
     let onOpenSpace: () -> Void
     let onOpenTag: (VideoTag) -> Void
     let onShowSeason: () -> Void
     let onShowParts: () -> Void
+    var onCopyBvid: ((String) -> Void)? = nil
+    var onOpenLink: ((URL) -> Void)? = nil
     let actionBar: (VideoDetail) -> ActionBar
 
     /// Each component owns one stable cell. Expanding the introduction never
     /// resizes or rebinds the owner row above it.
     func make(_ detail: VideoDetail) -> [VideoDescriptionComponent] {
         var result: [VideoDescriptionComponent] = []
-        result.append(VideoDescriptionComponent("owner", revision: [AnyHashable(detail.owner), AnyHashable(viewModel?.ownerCard), viewModel?.relation?.isFollowing ?? false],
+        result.append(VideoDescriptionComponent("owner", revision: [AnyHashable(detail.owner), AnyHashable(viewModel?.ownerCard), followPhase, showsFollowButton, isFollowBusy],
                                                 bottomSpacing: 10) {
             VideoOwnerRow(owner: detail.owner, avatarURL: detail.secureAvatarURL,
                           card: viewModel?.ownerCard,
-                          isFollowing: viewModel?.relation?.isFollowing ?? false,
-                          onToggleFollow: onToggleFollow,
+                          followPhase: followPhase,
+                          showsFollowButton: showsFollowButton,
+                          isFollowBusy: isFollowBusy,
+                          onFollow: onFollow,
+                          onUnfollow: onUnfollow,
+                          onRetryFollow: onRetryFollow,
                           onOpenSpace: onOpenSpace)
                 .padding(.horizontal, contentInset)
                 .padding(.top, 12)
 
         })
         result.append(VideoDescriptionComponent(introduction:
-            VideoIntroductionCard(title: detail.title, stat: detail.stat, pubdate: detail.pubdate, desc: detail.desc,
-                                  isExpanded: descriptionExpanded)))
+            VideoIntroductionCard(title: detail.title, stat: detail.stat, pubdate: detail.pubdate,
+                                  bvid: detail.bvid, desc: detail.desc,
+                                  isExpanded: descriptionExpanded,
+                                  onCopyBvid: onCopyBvid, onOpenLink: onOpenLink)))
         if let tags = viewModel?.tags, !tags.isEmpty {
-            result.append(VideoDescriptionComponent("tags", revision: [AnyHashable(tags)], bottomSpacing: 16) {
+            result.append(VideoDescriptionComponent("tags", revision: [AnyHashable(tags)], bottomSpacing: 14) {
                 VideoTagsRow(tags: tags, horizontalInset: contentInset) { tag in
                     onOpenTag(tag)
                 }
@@ -55,7 +68,7 @@ struct VideoDescriptionComponents<ActionBar: View> {
                 let currentIndex = currentEpisodeIndex(season)
                 result.append(VideoDescriptionComponent("season", revision: [title, total, AnyHashable(currentIndex)],
                                                         bottomSpacing: 14) {
-                    UgcSeasonRow(title: title, total: total, currentIndex: currentIndex, onTap: onShowSeason)
+                    VideoPickerRow(content: .season(title), total: total, currentIndex: currentIndex, onTap: onShowSeason)
                         .padding(.horizontal, contentInset)
                 })
             }
@@ -68,7 +81,7 @@ struct VideoDescriptionComponents<ActionBar: View> {
             let total = detail.pages.count
             result.append(VideoDescriptionComponent("parts", revision: [currentName, total, AnyHashable(currentIndex)],
                                                     bottomSpacing: 14) {
-                VideoPartsRow(currentPartName: currentName, total: total, currentIndex: currentIndex, onTap: onShowParts)
+                VideoPickerRow(content: .part(currentName), total: total, currentIndex: currentIndex, onTap: onShowParts)
                     .padding(.horizontal, contentInset)
             })
         }
@@ -91,7 +104,8 @@ enum OfflineDescriptionComponents {
         let video = descriptor.entry.video
         var components = [VideoDescriptionComponent("owner", revision: [video.author]) {
             VideoOwnerRow(owner: VideoOwner(mid: 0, name: video.author, face: ""), avatarURL: nil,
-                          card: nil, isFollowing: false, onToggleFollow: {}, onOpenSpace: {}, isOffline: true)
+                          card: nil, followPhase: .pending, showsFollowButton: false,
+                          onOpenSpace: {}, isOffline: true)
                 .padding(.horizontal, contentInset).padding(.top, 12).padding(.bottom, 10)
         }, VideoDescriptionComponent(introduction: VideoIntroductionCard(
             title: video.title,
@@ -102,11 +116,11 @@ enum OfflineDescriptionComponents {
             components.append(VideoDescriptionComponent("parts", revision: [video.id, entries.count]) {
                 Group {
                     if video.groupID.hasPrefix("season:") {
-                        UgcSeasonRow(title: video.groupTitle, total: entries.count, currentIndex: index) {
+                        VideoPickerRow(content: .season(video.groupTitle), total: entries.count, currentIndex: index) {
                             onShowParts()
                         }
                     } else {
-                        VideoPartsRow(currentPartName: video.displayTitle, total: entries.count, currentIndex: index) {
+                        VideoPickerRow(content: .part(video.displayTitle), total: entries.count, currentIndex: index) {
                             onShowParts()
                         }
                     }

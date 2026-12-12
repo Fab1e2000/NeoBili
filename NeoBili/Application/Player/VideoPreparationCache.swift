@@ -1,5 +1,6 @@
 import NeoBiliDomain
 import Foundation
+import Synchronization
 
 /// 提前保存视频详情和播放地址，点进卡片时就不必重复等待相同请求。
 /// 这里只缓存接口返回的小段文字数据，不会提前下载整段视频。
@@ -28,9 +29,30 @@ actor VideoPreparationCache {
         let task: Task<VideoDetail, Error>
     }
 
-    private struct CachedValue<Value: Sendable>: Sendable {
-        let value: Value
-        let savedAt: Date
+    /// 点击时也能同步读已完成的请求；锁内只访问小型内存表。
+    private final class CompletedValues<Key: Hashable & Sendable, Value: Sendable>: Sendable {
+        private let lifetime: TimeInterval = 5 * 60
+        private let maximumEntries = 8
+        private let entries = Mutex<[Key: (value: Value, savedAt: Date)]>([:])
+
+        subscript(key: Key) -> Value? {
+            get {
+                entries.withLock { values in
+                    guard let entry = values[key], Date().timeIntervalSince(entry.savedAt) <= lifetime else { return nil }
+                    return entry.value
+                }
+            }
+            set {
+                entries.withLock { values in
+                    values[key] = newValue.map { ($0, Date()) }
+                    if values.count > maximumEntries, let oldest = values.min(by: { $0.value.savedAt < $1.value.savedAt }) {
+                        values[oldest.key] = nil
+                    }
+                }
+            }
+        }
+
+        func removeAll() { entries.withLock { $0.removeAll() } }
     }
 
     private struct PrefetchWaiter {
@@ -43,16 +65,14 @@ actor VideoPreparationCache {
     private let scrollPrefetchEnabled: @Sendable () -> Bool
     private let sessionProvider: @Sendable () -> UUID
 
-    private let lifetime: TimeInterval = 5 * 60
-    private let maximumEntries = 8
     /// 同时最多预取几个视频。数字越大越占用带宽，会拖慢用户真正点开的那个。
     private let maximumConcurrentPrefetches = 2
     /// 等待队列的上限。超过这个数量说明用户在快速滑动，多余的卡片直接放弃预取。
     private let maximumQueuedPrefetches = 4
 
     private var activeSessionID: UUID?
-    private var details: [DetailKey: CachedValue<VideoDetail>] = [:]
-    private var playbackURLs: [PlaybackKey: CachedValue<PlayURLData>] = [:]
+    private let details = CompletedValues<DetailKey, VideoDetail>()
+    private let playbackURLs = CompletedValues<PlaybackKey, PlayURLData>()
     private var detailTasks: [DetailKey: DetailFlight] = [:]
     private var playbackTasks: [PlaybackKey: PlaybackFlight] = [:]
     private var activePrefetchCount = 0
@@ -75,13 +95,33 @@ actor VideoPreparationCache {
         self.sessionProvider = sessionProvider
     }
 
+    nonisolated func cachedDetail(for bvid: String) -> VideoDetail? {
+        details[DetailKey(sessionID: sessionProvider(), bvid: bvid)]
+    }
+
+    nonisolated func cachedDimension(for route: VideoDetailRoute) -> VideoDimension? {
+        let sessionID = sessionProvider()
+        let detail = details[DetailKey(sessionID: sessionID, bvid: route.bvid)]
+        if let dimension = route.dimension(for: route.cid, detail: detail), dimension.isValid {
+            return dimension
+        }
+        guard let cid = route.cid ?? detail?.cid,
+              let tracks = playbackURLs[PlaybackKey(sessionID: sessionID, bvid: route.bvid, cid: cid)]?.dash?.video
+        else { return nil }
+        for track in tracks {
+            if let width = track.width, let height = track.height, width > 0, height > 0 {
+                return VideoDimension(width: width, height: height)
+            }
+        }
+        return nil
+    }
+
     /// 用户真正点开视频时走这里，不受预取名额限制；如果同一个请求正在预取，直接复用它。
     func detail(for bvid: String) async throws -> VideoDetail {
         try Task.checkCancellation()
         let key = DetailKey(sessionID: synchronizeSession(), bvid: bvid)
-        removeExpiredValues()
         if let cached = details[key] {
-            return cached.value
+            return cached
         }
         let flight = detailTasks[key] ?? DetailFlight(id: UUID(), task: Task { try await detailLoader(bvid) })
         detailTasks[key] = flight
@@ -90,9 +130,8 @@ actor VideoPreparationCache {
             guard sessionProvider() == key.sessionID, !flight.task.isCancelled else { throw CancellationError() }
             if detailTasks[key]?.id == flight.id {
                 detailTasks[key] = nil
-                details[key] = CachedValue(value: detail, savedAt: Date())
+                details[key] = detail
             }
-            trimIfNeeded()
             try Task.checkCancellation()
             return detail
         } catch {
@@ -106,10 +145,9 @@ actor VideoPreparationCache {
         try Task.checkCancellation()
         let sessionID = synchronizeSession()
         guard expectedSessionID == nil || expectedSessionID == sessionID else { throw CancellationError() }
-        removeExpiredValues()
         let key = PlaybackKey(sessionID: sessionID, bvid: bvid, cid: cid)
         if let cached = playbackURLs[key] {
-            return cached.value
+            return cached
         }
         var flight: PlaybackFlight
         if let existing = playbackTasks[key], !existing.task.isCancelled {
@@ -125,9 +163,8 @@ actor VideoPreparationCache {
             guard sessionProvider() == sessionID, !flight.task.isCancelled else { throw CancellationError() }
             if playbackTasks[key]?.id == flight.id {
                 playbackTasks[key] = nil
-                playbackURLs[key] = CachedValue(value: payload, savedAt: Date())
+                playbackURLs[key] = payload
             }
-            trimIfNeeded()
             try Task.checkCancellation()
             return payload
         } catch {
@@ -176,10 +213,9 @@ actor VideoPreparationCache {
         guard !Task.isCancelled else { return }
         let sessionID = synchronizeSession()
         guard expectedSessionID == nil || expectedSessionID == sessionID else { return }
-        removeExpiredValues()
         let cid = entryCID.flatMap { $0 > 0 ? $0 : nil }
         if let cid, playbackURLs[PlaybackKey(sessionID: sessionID, bvid: bvid, cid: cid)] != nil { return }
-        if cid == nil, let detail = details[DetailKey(sessionID: sessionID, bvid: bvid)]?.value,
+        if cid == nil, let detail = details[DetailKey(sessionID: sessionID, bvid: bvid)],
            playbackURLs[PlaybackKey(sessionID: sessionID, bvid: bvid, cid: detail.cid)] != nil { return }
 
         guard await acquirePrefetchSlot() else { return }
@@ -259,22 +295,5 @@ actor VideoPreparationCache {
         prefetchWaiters.removeAll()
         for waiter in waiters { waiter.continuation.resume(returning: false) }
         return sessionID
-    }
-
-    private func removeExpiredValues() {
-        let cutoff = Date().addingTimeInterval(-lifetime)
-        details = details.filter { $0.value.savedAt >= cutoff }
-        playbackURLs = playbackURLs.filter { $0.value.savedAt >= cutoff }
-    }
-
-    private func trimIfNeeded() {
-        if details.count > maximumEntries,
-           let oldest = details.min(by: { $0.value.savedAt < $1.value.savedAt })?.key {
-            details[oldest] = nil
-        }
-        if playbackURLs.count > maximumEntries,
-           let oldest = playbackURLs.min(by: { $0.value.savedAt < $1.value.savedAt })?.key {
-            playbackURLs[oldest] = nil
-        }
     }
 }

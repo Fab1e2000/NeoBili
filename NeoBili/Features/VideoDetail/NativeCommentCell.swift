@@ -39,9 +39,6 @@ final class NativeCommentCell: UICollectionViewCell {
     private var emoteStore: CommentEmoteStore?
     private weak var imageCache: BiliImageCache?
 
-#if NEOBILI_REGRESSION
-    var scheduledEmoteLoad: Task<Void, Never>? { emoteTask }
-#endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -96,8 +93,8 @@ final class NativeCommentCell: UICollectionViewCell {
         commentID = row.comment.id
         emoteStore = store
         let comment = row.comment
-        let style: UIUserInterfaceStyle = layout.environment.scheme == .dark ? .dark : .light
-        let theme = UIColor(layout.environment.theme).resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+        let traits = layout.environment.scheme == .dark ? Self.darkTraits : Self.lightTraits
+        let theme = UIColor(layout.environment.theme).resolvedColor(with: traits)
         let authorLabel = String(localized: "查看\(comment.member.uname)的主页")
         let openAuthor: (() -> Void)? = comment.authorID == nil ? nil : { actions.author(comment.member) }
         accessibilityIdentifier = "comment.row.\(comment.id)"
@@ -108,7 +105,7 @@ final class NativeCommentCell: UICollectionViewCell {
         avatar.isHidden = false
         avatar.accessibilityLabel = authorLabel
         avatar.setAction(openAuthor)
-        name.apply(layout.name, color: .label.withAlphaComponent(CommentLayout.emphasisOpacity),
+        name.apply(layout.name, color: Self.emphasisLabelColor,
                    accessibility: openAuthor == nil ? nil : authorLabel, action: openAuthor)
         badge.apply(layout.badge, color: theme)
         badge.layer.borderWidth = 0.7
@@ -119,8 +116,8 @@ final class NativeCommentCell: UICollectionViewCell {
         message.configure(layout.message, theme: theme, surface: .systemBackground, store: store,
                           scale: layout.environment.scale,
                           commands: { actions.menu?.commands(target) ?? [] }, open: actions.link)
-        expansion.apply(layout.expansion, color: .label,
-                        accessibility: row.isExpanded ? String(localized: "收起评论正文") : String(localized: "展开评论正文"),
+        expansion.apply(layout.expansion, color: theme,
+                        accessibility: row.isExpanded ? Self.collapseMessageLabel : Self.expandMessageLabel,
                         action: { actions.expand(comment) })
         let menuFrame = layout.expansion.map { layout.message.frame.union($0.frame) } ?? layout.message.frame
         mark(index: 0, target: target, frame: menuFrame, surface: .systemBackground, text: message, registry: actions.menu?.markers,
@@ -128,16 +125,38 @@ final class NativeCommentCell: UICollectionViewCell {
 
         var elements: [UIView] = openAuthor == nil ? [name] : [avatar, name]
         elements += [badge, pin, message, expansion]
+        let currentCommentID = comment.id
+        let viewerImages = comment.pictures.map {
+            ViewerImage(url: $0.secureURL, pixelWidth: $0.imgWidth, pixelHeight: $0.imgHeight)
+        }
         for (index, picture) in layout.pictures.enumerated() {
             let button = reuse(&pictureViews, index: index) { CommentImageButton() }
             if !retainsImages { button.imageView.image = nil }
             button.layer.cornerCurve = .continuous
-            button.layer.cornerRadius = 4
+            button.layer.cornerRadius = AppLayout.smallCornerRadius
             button.isHidden = false
             button.frame = picture.frame
             button.accessibilityLabel = String(localized: "第 \(index + 1) 张图片，共 \(comment.pictures.count) 张")
-            button.setAction {
-                actions.picture(ImageViewerPayload(urls: comment.pictures.map(\.secureURL), startIndex: index))
+            button.setAction { [weak self] in
+                var placeholders: [Int: UIImage] = [:]
+                if let self, self.commentID == currentCommentID {
+                    for (idx, view) in self.pictureViews.enumerated() where !view.isHidden {
+                        if let image = view.imageView.image {
+                            placeholders[idx] = image
+                        }
+                    }
+                }
+                actions.picture(ImageViewerPayload(
+                    images: viewerImages,
+                    startIndex: index,
+                    placeholders: placeholders,
+                    sourceViewProvider: { [weak self] targetIndex in
+                        guard let self, self.commentID == currentCommentID,
+                              self.pictureViews.indices.contains(targetIndex) else { return nil }
+                        let view = self.pictureViews[targetIndex]
+                        return !view.isHidden && view.window != nil ? view : nil
+                    }
+                ))
             }
             elements.append(button)
         }
@@ -146,14 +165,14 @@ final class NativeCommentCell: UICollectionViewCell {
             label.apply(item, color: .secondaryLabel)
             elements.append(label)
         }
-        metadata.apply(layout.metadata, color: .label.withAlphaComponent(CommentLayout.metadataOpacity))
-        like.apply(layout.like, color: row.isLiked ? .label : .label.withAlphaComponent(CommentLayout.emphasisOpacity),
-                   accessibility: row.isLiked ? String(localized: "取消点赞") : String(localized: "点赞"),
-                   centered: true, action: { actions.like(comment) })
+        metadata.apply(layout.metadata, color: Self.metadataLabelColor)
+        like.apply(layout.like, color: row.isLiked ? theme : Self.metadataLabelColor,
+                   accessibility: row.isLiked ? Self.unlikeLabel : Self.likeLabel,
+                   action: { actions.like(comment) })
         like.accessibilityValue = "\(row.likeCount)"
         if row.isLiked { like.accessibilityTraits.insert(.selected) }
-        reply.apply(layout.reply, color: .label.withAlphaComponent(CommentLayout.emphasisOpacity),
-                    accessibility: String(localized: "回复评论"), centered: true, action: { actions.reply(comment) })
+        reply.apply(layout.reply, color: Self.metadataLabelColor,
+                    accessibility: Self.replyCommentLabel, action: { actions.reply(comment) })
         elements += [metadata, like, reply]
 
         if let frame = layout.replyBlock {
@@ -176,7 +195,7 @@ final class NativeCommentCell: UICollectionViewCell {
                      text: preview, registry: actions.menu?.markers)
                 elements.append(preview)
             }
-            allReplies.apply(layout.allReplies, color: .label, action: { actions.thread(comment) })
+            allReplies.apply(layout.allReplies, color: theme, action: { actions.thread(comment) })
             elements.append(allReplies)
         }
         for preview in previews.dropFirst(layout.previews.count) { preview.reset() }
@@ -186,6 +205,16 @@ final class NativeCommentCell: UICollectionViewCell {
         showCachedImages(pipeline: pipeline)
         if displayed && !retainsLoads { startLoading(pipeline: pipeline) }
     }
+
+    private static let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
+    private static let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+    private static let emphasisLabelColor = UIColor.label.withAlphaComponent(CommentLayout.emphasisOpacity)
+    private static let metadataLabelColor = UIColor.label.withAlphaComponent(CommentLayout.metadataOpacity)
+    private static let collapseMessageLabel = String(localized: "收起评论正文")
+    private static let expandMessageLabel = String(localized: "展开评论正文")
+    private static let unlikeLabel = String(localized: "取消点赞")
+    private static let likeLabel = String(localized: "点赞")
+    private static let replyCommentLabel = String(localized: "回复评论")
 
     private func reuse<View: UIView>(_ pool: inout [View], index: Int, make: () -> View) -> View {
         if index == pool.count {
@@ -300,7 +329,7 @@ final class NativeCommentCell: UICollectionViewCell {
             var missing: [URL: Set<CommentEmoteStore.RenderSize>] = [:]
             for (url, sizes) in resources.emotes {
                 for size in sizes {
-                    if let bitmap = store.image(for: url, height: size.height, scale: size.scale, observesChanges: false) {
+                    if let bitmap = store.image(for: url, size: size, observesChanges: false) {
                         applyEmote(bitmap, for: .init(url: url, size: size))
                     } else {
                         missing[url, default: []].insert(size)
@@ -323,11 +352,20 @@ private final class CommentLabelButton: UIControl {
     private let title = UILabel()
     private var icon: UIImageView?
     private var action: (() -> Void)?
-    private var centered = false
+    private var alignment: CommentRowGeometry.Label.Alignment = .leading
     private var measuredTitleWidth: CGFloat = 0
     private var symbolSide: CGFloat = 0
     private var symbolSpacing: CGFloat = 0
     private var trailingSymbol = false
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard isUserInteractionEnabled, action != nil else {
+            return super.point(inside: point, with: event)
+        }
+        let dx = min(0, (bounds.width - 44) / 2)
+        let dy = min(0, (bounds.height - 44) / 2)
+        return bounds.insetBy(dx: dx, dy: dy).contains(point)
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -347,12 +385,12 @@ private final class CommentLabelButton: UIControl {
     }
 
     func apply(_ spec: CommentRowGeometry.Label?, color: UIColor, accessibility: String? = nil,
-               centered: Bool = false, action: (() -> Void)? = nil) {
+               action: (() -> Void)? = nil) {
         isHidden = spec == nil
         self.action = action
         guard let spec else { return }
         frame = spec.frame
-        self.centered = centered
+        alignment = spec.alignment
         measuredTitleWidth = spec.textWidth
         title.text = spec.title
         title.font = spec.font
@@ -368,10 +406,7 @@ private final class CommentLabelButton: UIControl {
                 addSubview(imageView)
                 icon = imageView
             }
-            let configuration = trailingSymbol
-                ? UIImage.SymbolConfiguration(pointSize: symbolSide, weight: .semibold)
-                : UIImage.SymbolConfiguration(font: spec.font)
-            icon?.image = UIImage(systemName: symbol, withConfiguration: configuration)
+            icon?.image = Self.cachedSymbol(symbol, trailing: trailingSymbol, symbolSide: symbolSide, font: spec.font)
             icon?.tintColor = color
         } else {
             icon?.image = nil
@@ -385,15 +420,58 @@ private final class CommentLabelButton: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let center = centered || layer.borderWidth > 0
         let textWidth = max(0, min(bounds.width - symbolSide - symbolSpacing, measuredTitleWidth))
-        let x = center ? max(0, (bounds.width - textWidth - symbolSide - symbolSpacing) / 2) : 0
-        if let icon {
-            let iconX = trailingSymbol ? x + textWidth + symbolSpacing : x
-            icon.frame = CGRect(x: iconX, y: (bounds.height - symbolSide) / 2, width: symbolSide, height: symbolSide)
+        let contentWidth = textWidth + symbolSide + symbolSpacing
+        let x: CGFloat
+        if layer.borderWidth > 0 || alignment == .center {
+            x = max(0, (bounds.width - contentWidth) / 2)
+        } else if alignment == .trailing {
+            x = max(0, bounds.width - contentWidth)
+        } else {
+            x = 0
+        }
+        if let icon, let image = icon.image {
+            // SF Symbol 自带和字体校准过的上下留白与基线偏移，按图片原生尺寸放置，
+            // 不再塞进 `pointSize × pointSize` 方框二次缩放。
+            let size = image.size
+            let font = title.font ?? AppFont.preferred(.body)
+            let metrics = CJKTextMetrics.metrics(for: font)
+            let usesCJKBox = metrics.lineHeight >= font.lineHeight
+            let lineHeight = usesCJKBox ? metrics.lineHeight : font.lineHeight
+            let ascent = usesCJKBox ? metrics.ascent : font.ascender
+            let baseline = (bounds.height - lineHeight) / 2 + ascent
+            let opticalCenter = baseline - metrics.opticalCenter
+            let iconY: CGFloat
+            if !trailingSymbol, let baselineOffset = image.baselineOffsetFromBottom {
+                iconY = baseline - (size.height - baselineOffset)
+            } else {
+                iconY = opticalCenter - size.height / 2
+            }
+            let slotX = trailingSymbol ? x + textWidth + symbolSpacing : x
+            icon.frame = CGRect(x: slotX + (symbolSide - size.width) / 2,
+                                y: iconY,
+                                width: size.width, height: size.height)
         }
         let titleX = trailingSymbol ? x : x + symbolSide + symbolSpacing
         title.frame = CGRect(x: titleX, y: 0, width: textWidth, height: bounds.height)
+    }
+
+    private static var symbolCache: [String: UIImage] = [:]
+    private static func cachedSymbol(_ symbol: String, trailing: Bool, symbolSide: CGFloat, font: UIFont) -> UIImage? {
+        let key = trailing ? "\(symbol)|t|\(symbolSide)" : "\(symbol)|f|\(font.pointSize)|\(font.fontName)"
+        if let cached = symbolCache[key] { return cached }
+        if let custom = AppCustomIcon(rawValue: symbol) {
+            let side = trailing ? symbolSide * AppCustomIcon.opticalCanvasMultiplier : font.pointSize * AppCustomIcon.opticalCanvasMultiplier
+            guard let image = AppCustomIcon.uiImage(custom, canvasSide: side) else { return nil }
+            symbolCache[key] = image
+            return image
+        }
+        let configuration = trailing
+            ? UIImage.SymbolConfiguration(pointSize: symbolSide, weight: .semibold)
+            : UIImage.SymbolConfiguration(font: font)
+        guard let image = UIImage(systemName: symbol, withConfiguration: configuration) else { return nil }
+        symbolCache[key] = image
+        return image
     }
 }
 
@@ -438,9 +516,6 @@ class NativeCommentTextView: UIView {
     private var open: ((URL) -> Void)?
     private var commands: (() -> [CommentMenuCommand])?
 
-#if NEOBILI_REGRESSION
-    var renderedEmotes: Set<CommentTextLayout.Emote> { Set(images.keys) }
-#endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -473,7 +548,7 @@ class NativeCommentTextView: UIView {
         for (url, variants) in item.text.emoteFramesByURL {
             for emote in variants.keys {
                 // A visible paragraph can still use its bitmap after cache eviction.
-                if let image = store.image(for: url, height: emote.size.height, scale: emote.size.scale, observesChanges: false),
+                if let image = store.image(for: url, size: emote.size, observesChanges: false),
                    images[emote] !== image {
                     images[emote] = image
                     needsRedraw = true

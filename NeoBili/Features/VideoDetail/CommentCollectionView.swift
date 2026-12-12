@@ -12,11 +12,9 @@ struct CommentCollectionView: UIViewRepresentable {
     var initialOffset: CGFloat = 0
     var onOffsetChanged: ((CGFloat) -> Void)? = nil
     var collapseConsume: ((CGFloat) -> CGFloat)? = nil
-    var collapseEnd: (() -> Void)? = nil
     var canCollapse: ((CGFloat) -> Bool)? = nil
     var animatesRemoval = false
     var thread: Comment? = nil
-    var showsReplySkeleton = false
     var composerBottomInset: CGFloat = 0
     @Environment(AccountStore.self) private var account: AccountStore?
 
@@ -26,12 +24,15 @@ struct CommentCollectionView: UIViewRepresentable {
         let view = CommentCollectionScrollView(frame: .zero, collectionViewLayout: CommentCollectionLayout())
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
+        view.keyboardDismissMode = .interactive
         view.selfSizingInvalidation = .disabled
         view.automaticallyAdjustsScrollIndicatorInsets = thread != nil
         if thread != nil {
             view.contentInsetAdjustmentBehavior = .never
             view.topEdgeEffect.style = .soft
             view.bottomEdgeEffect.isHidden = true
+        } else {
+            view.topEdgeEffect.isHidden = true
         }
         view.delegate = context.coordinator
         view.prefetchDataSource = context.coordinator
@@ -41,9 +42,6 @@ struct CommentCollectionView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UICollectionView, context: Context) {
-#if NEOBILI_REGRESSION
-        VideoPageListUpdateProbe.onUpdate?(.comments)
-#endif
         context.coordinator.updateComposerEdge(context.environment.commentComposerScrollEdge, for: view)
         context.coordinator.update(worker: self, environment: context.environment)
     }
@@ -73,17 +71,14 @@ struct CommentCollectionView: UIViewRepresentable {
             let error: String?
             let reloadFailed: Bool
             let isEmpty: Bool
-            let showsReplySkeleton: Bool
         }
 
         private enum ChromeHeight: Equatable {
             enum Measurement: Equatable {
-                case skeleton
                 case noReplies
                 case failure(String, isEmpty: Bool, paging: Bool)
             }
 
-            case sort
             case replyTitle
             case empty
             case paging
@@ -102,6 +97,7 @@ struct CommentCollectionView: UIViewRepresentable {
         private var requestedEnvironment: CommentGeometryEnvironment?
         private var environment = EnvironmentValues()
         private var actions: CommentRowActions
+        private var cachedNativeActions: NativeCommentActions?
         private var layoutTask: Task<Void, Never>?
         private var layoutVersion = 0
         private var requestedRevision: Int?
@@ -201,6 +197,7 @@ struct CommentCollectionView: UIViewRepresentable {
             self.worker = worker
             self.environment = environment
             if modelChanged { resetRowsForModelChange() }
+            if registryChanged { cachedNativeActions = nil }
             let registry = environment.commentMenuRegistry?.markers
             if menuCoordinator?.registry !== registry || modelChanged {
                 menuCoordinator?.detach()
@@ -265,10 +262,7 @@ struct CommentCollectionView: UIViewRepresentable {
 
         private func geometryEnvironment() -> CommentGeometryEnvironment {
             let width = collectionView?.bounds.width ?? 0
-            return CommentGeometryEnvironment(width: width > 0 ? width : 390, size: environment.dynamicTypeSize,
-                scale: max(1, environment.displayScale), bold: environment.legibilityWeight == .bold,
-                scheme: environment.colorScheme, theme: environment.appThemeColor,
-                includesTimes: environment.commentTimeJump != nil, allowsReply: environment.replyToComment != nil)
+            return environment.commentGeometry(width: width > 0 ? width : 390)
         }
 
         private func requestLayout(rebind: Bool = false) {
@@ -483,7 +477,8 @@ struct CommentCollectionView: UIViewRepresentable {
             if worker.scrollRevision != lastScrollRevision {
                 lastScrollRevision = worker.scrollRevision
                 restoredOffset = true
-                view.setContentOffset(CGPoint(x: 0, y: -view.adjustedContentInset.top), animated: false)
+                let collapseDistance = worker.thread == nil ? (environment.videoScrollContext?.distance() ?? 0) : 0
+                view.setContentOffset(CGPoint(x: 0, y: collapseDistance - view.adjustedContentInset.top), animated: false)
             } else if !restoredOffset, !rows.isEmpty {
                 restoredOffset = true
                 let offset = worker.initialOffset
@@ -509,7 +504,6 @@ struct CommentCollectionView: UIViewRepresentable {
 
         private func configureCollapse() {
             collapse.consume = worker.collapseConsume
-            collapse.end = { [weak self] in self?.worker.collapseEnd?() }
             collapse.canConsume = { [weak self] distance in self?.worker.canCollapse?(distance) ?? false }
             collapse.configure(environment.videoScrollContext, page: .comments, ownsInsets: false)
             collapse.attach()
@@ -532,8 +526,9 @@ struct CommentCollectionView: UIViewRepresentable {
             bind(cell, row: rows[index], geometry: rowGeometries[index])
         }
 
-        private func bind(_ cell: NativeCommentCell, row: CommentRowModel, geometry: CommentRowGeometry) {
-            let actions = NativeCommentActions(
+        private func nativeActions() -> NativeCommentActions {
+            if let cached = cachedNativeActions { return cached }
+            let built = NativeCommentActions(
                 author: { [weak self] in self?.environment.openCommentAuthor?($0) },
                 link: { [weak self] url in
                     if let time = CommentTimeLinks.seconds(from: url) { self?.environment.commentTimeJump?(time) }
@@ -541,14 +536,21 @@ struct CommentCollectionView: UIViewRepresentable {
                 },
                 like: { [weak self] comment in
                     guard let self else { return }
-                    self.actions.toggleLike(comment, isLoggedIn: self.worker.account?.isLoggedIn ?? false)
+                    let loggedIn = self.worker.account?.isLoggedIn ?? false
+                    if loggedIn { AppHaptics.tap() }
+                    self.actions.toggleLike(comment, isLoggedIn: loggedIn)
                 },
                 reply: { [weak self] in self?.environment.replyToComment?($0) },
                 expand: { [weak self] in self?.actions.toggleExpansion($0) },
                 thread: { [weak self] in self?.environment.openCommentThread($0) },
                 picture: { [weak self] in self?.environment.openImageViewer($0) },
                 menu: environment.commentMenuRegistry)
-            cell.configure(row: row, layout: geometry, actions: actions,
+            cachedNativeActions = built
+            return built
+        }
+
+        private func bind(_ cell: NativeCommentCell, row: CommentRowModel, geometry: CommentRowGeometry) {
+            cell.configure(row: row, layout: geometry, actions: nativeActions(),
                            store: environment.commentEmoteStore, pipeline: environment.imagePipeline)
         }
 
@@ -558,11 +560,11 @@ struct CommentCollectionView: UIViewRepresentable {
             if let root = worker.thread {
                 state = ChromeState(count: model.replyCount(for: root), waiting: model.isWaitingForFirstReplies(root),
                     loading: model.isLoadingReplies(root), error: model.replyErrors[root.id], reloadFailed: false,
-                    isEmpty: worker.rows.count <= 1, showsReplySkeleton: worker.showsReplySkeleton)
+                    isEmpty: worker.rows.count <= 1)
             } else {
-                state = ChromeState(count: model.displayCount, waiting: model.isWaitingForFirstComments,
+                state = ChromeState(count: model.displayCount, waiting: false,
                     loading: model.isLoadingMore, error: model.errorMessage, reloadFailed: model.didFailReload,
-                    isEmpty: worker.rows.isEmpty, showsReplySkeleton: false)
+                    isEmpty: worker.rows.isEmpty)
             }
             let appearanceChanged = chromeEnvironment != spec || chromeLocale != environment.locale
             guard state != chrome || appearanceChanged else { return false }
@@ -575,15 +577,14 @@ struct CommentCollectionView: UIViewRepresentable {
             let footer: ChromeHeight
             if thread {
                 header = .replyTitle
-                if state.showsReplySkeleton && state.waiting { footer = .measured(.skeleton) }
-                else if state.loading { footer = .paging }
+                if state.loading { footer = .paging }
+                else if state.waiting { footer = .empty }
                 else if let error = state.error { footer = .measured(.failure(error, isEmpty: state.isEmpty, paging: false)) }
                 else { footer = state.isEmpty ? .measured(.noReplies) : .empty }
             } else {
                 header = state.error.flatMap { state.reloadFailed && !state.isEmpty
-                    ? .measured(.failure($0, isEmpty: false, paging: false)) : nil } ?? .sort
-                if state.waiting { footer = .measured(.skeleton) }
-                else if let error = state.error, !state.reloadFailed, !state.isEmpty {
+                    ? .measured(.failure($0, isEmpty: false, paging: false)) : nil } ?? .empty
+                if let error = state.error, !state.reloadFailed, !state.isEmpty {
                     footer = .measured(.failure(error, isEmpty: false, paging: state.loading))
                 } else { footer = state.loading ? .paging : .empty }
             }
@@ -605,12 +606,10 @@ struct CommentCollectionView: UIViewRepresentable {
 
         private func chromeHeight(for id: ItemID, kind: ChromeHeight, spec: CommentGeometryEnvironment) -> CGFloat {
             switch kind {
-            case .sort:
-                // The sort button and count are single-line in the native list.
-                return spec.aligned(CommentSortHeader.height(forLineHeight: spec.font(.subheadline, weight: .semibold).lineHeight))
             case .replyTitle:
-                return Self.replyTitleTop + Self.replyTitleBottom + 1 / spec.scale
-                    + spec.aligned(spec.font(.footnote, weight: .semibold).lineHeight)
+                let titleFont = spec.font(.footnote, weight: .semibold)
+                let lineHeight = max(titleFont.lineHeight, CJKTextMetrics.metrics(for: titleFont).lineHeight)
+                return Self.replyTitleTop + Self.replyTitleBottom + 1 / spec.scale + spec.aligned(lineHeight)
             case .empty:
                 return 0
             case .paging:
@@ -658,10 +657,10 @@ struct CommentCollectionView: UIViewRepresentable {
                             .lineLimit(1)
                             .padding(.top, Self.replyTitleTop).padding(.bottom, Self.replyTitleBottom)
                     }
-                } else if chrome.showsReplySkeleton, chrome.waiting {
-                    VideoCommentSkeleton(rowCount: 2, label: "正在加载回复")
                 } else if chrome.loading {
                     LoadingTaskAnchor().frame(maxWidth: .infinity).padding(CommentLayout.paginationFooterPadding)
+                } else if chrome.waiting {
+                    EmptyView()
                 } else if let error = chrome.error {
                     let viewModel = worker.viewModel
                     InlineLoadFailure(title: chrome.isEmpty ? "回复加载失败" : "无法加载更多回复", message: error) {
@@ -671,11 +670,8 @@ struct CommentCollectionView: UIViewRepresentable {
                     ContentUnavailableView("还没有回复", systemImage: "bubble.left").padding(.vertical, 40)
                 }
             } else if id == .header {
-                VStack(spacing: 0) {
-                    CommentSortHeader(viewModel: worker.viewModel).lineLimit(1)
-                    if let message = chrome?.error, chrome?.isEmpty == false, chrome?.reloadFailed == true {
-                        CommentListLoadFailure(viewModel: worker.viewModel, message: message)
-                    }
+                if let message = chrome?.error, chrome?.isEmpty == false, chrome?.reloadFailed == true {
+                    CommentListLoadFailure(viewModel: worker.viewModel, message: message)
                 }
             } else {
                 CommentListFooter(viewModel: worker.viewModel)

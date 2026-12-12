@@ -157,8 +157,8 @@ def main():
         raise ValueError("Set secret NEOBILI_RELEASE_TOKEN in the Release workflow")
     details, info = metadata(root, env)
     tagged = bool(env.get("CI_TAG"))
-    check_release(token, details, tagged)
     if command == "check":
+        check_release(token, details, tagged)
         print(f"Release preflight passed: {details['tag_name']}")
         return
     if env.get("CI_XCODEBUILD_EXIT_CODE") != "0":

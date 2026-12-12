@@ -11,8 +11,9 @@ appearances. Editable flat master: `Cards-white-master.svg`; README preview:
 Glass effects.
 
 Production sources: `../../NeoBili/Resources/AppIcons/`. The default icon is
-`NeoBiliIcon`; the other 23 are `NeoBiliIcon-<theme-id>`, one per theme color in `AppTheme`, so
-the icon follows the user's chosen theme color.
+`NeoBiliIcon`; the other 7 are `NeoBiliIcon-<theme-id>`, one per theme color in `AppTheme` (8 icons
+in total), so the icon follows the user's chosen theme color. Earlier concept explorations and the
+retired "B" mark renditions are kept under `archive/`.
 
 Regenerate through `scripts/generate-app-icons.py` when changing the mark or palette.
 The SVG master and production preview describe the current design.

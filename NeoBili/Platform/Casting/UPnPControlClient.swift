@@ -27,102 +27,65 @@ final class UPnPControlClient: Sendable {
     }
 
     func setAVTransportURI(device: CastDevice, mediaURL: URL, title: String, mimeType: String, isLive: Bool) async throws {
-        let body = DLNAXMLCodec.setAVTransportURIEnvelope(
-            mediaURL: mediaURL,
-            title: title,
-            mimeType: mimeType,
-            isLive: isLive
-        )
-        _ = try await sendSOAP(
-            to: device.avTransportControlURL,
-            serviceType: DLNAXMLCodec.avTransportServiceType,
-            action: "SetAVTransportURI",
-            body: body
-        )
+        let metadata = DLNAXMLCodec.buildDIDLMetadata(title: title, mediaURL: mediaURL, mimeType: mimeType, isLive: isLive)
+        try await transport("SetAVTransportURI", device: device, arguments: [
+            ("CurrentURI", DLNAXMLCodec.escapeXML(mediaURL.absoluteString)),
+            ("CurrentURIMetaData", DLNAXMLCodec.escapeXML(metadata))
+        ])
     }
 
     func play(device: CastDevice) async throws {
-        _ = try await sendSOAP(
-            to: device.avTransportControlURL,
-            serviceType: DLNAXMLCodec.avTransportServiceType,
-            action: "Play",
-            body: DLNAXMLCodec.playEnvelope()
-        )
+        try await transport("Play", device: device, arguments: [("Speed", "1")])
     }
 
     func pause(device: CastDevice) async throws {
-        _ = try await sendSOAP(
-            to: device.avTransportControlURL,
-            serviceType: DLNAXMLCodec.avTransportServiceType,
-            action: "Pause",
-            body: DLNAXMLCodec.pauseEnvelope()
-        )
+        try await transport("Pause", device: device)
     }
 
     func stop(device: CastDevice) async throws {
-        _ = try await sendSOAP(
-            to: device.avTransportControlURL,
-            serviceType: DLNAXMLCodec.avTransportServiceType,
-            action: "Stop",
-            body: DLNAXMLCodec.stopEnvelope()
-        )
+        try await transport("Stop", device: device)
     }
 
     func seek(device: CastDevice, to seconds: TimeInterval) async throws {
-        _ = try await sendSOAP(
-            to: device.avTransportControlURL,
-            serviceType: DLNAXMLCodec.avTransportServiceType,
-            action: "Seek",
-            body: DLNAXMLCodec.seekEnvelope(seconds: seconds)
-        )
+        try await transport("Seek", device: device, arguments: [("Unit", "REL_TIME"), ("Target", DLNAXMLCodec.formatTime(seconds))])
     }
 
     func positionInfo(device: CastDevice) async throws -> CastPlaybackPosition {
-        let data = try await sendSOAP(
-            to: device.avTransportControlURL,
-            serviceType: DLNAXMLCodec.avTransportServiceType,
-            action: "GetPositionInfo",
-            body: DLNAXMLCodec.getPositionInfoEnvelope()
-        )
+        let data = try await transport("GetPositionInfo", device: device)
         return DLNAXMLCodec.parsePositionInfo(data)
     }
 
     func transportState(device: CastDevice) async throws -> CastTransportState {
-        let data = try await sendSOAP(
-            to: device.avTransportControlURL,
-            serviceType: DLNAXMLCodec.avTransportServiceType,
-            action: "GetTransportInfo",
-            body: DLNAXMLCodec.getTransportInfoEnvelope()
-        )
+        let data = try await transport("GetTransportInfo", device: device)
         return DLNAXMLCodec.parseTransportState(data)
     }
 
     func volume(device: CastDevice) async throws -> Int {
-        guard let controlURL = device.renderingControlURL else {
-            throw CastError.transportFailed(String(localized: "当前设备不支持音量调节"))
-        }
-        let data = try await sendSOAP(
-            to: controlURL,
-            serviceType: DLNAXMLCodec.renderingControlServiceType,
-            action: "GetVolume",
-            body: DLNAXMLCodec.getVolumeEnvelope()
-        )
+        let data = try await rendering("GetVolume", device: device)
         return DLNAXMLCodec.parseVolume(data) ?? 50
     }
 
     func setVolume(device: CastDevice, to level: Int) async throws {
-        guard let controlURL = device.renderingControlURL else {
-            throw CastError.transportFailed(String(localized: "当前设备不支持音量调节"))
-        }
-        _ = try await sendSOAP(
-            to: controlURL,
-            serviceType: DLNAXMLCodec.renderingControlServiceType,
-            action: "SetVolume",
-            body: DLNAXMLCodec.setVolumeEnvelope(level: level)
-        )
+        try await rendering("SetVolume", device: device, arguments: [("DesiredVolume", String(max(0, min(100, level))))])
     }
 
-    private func sendSOAP(to url: URL, serviceType: String, action: String, body: String) async throws -> Data {
+    @discardableResult
+    private func transport(_ action: String, device: CastDevice, arguments: [(String, String)] = []) async throws -> Data {
+        try await sendSOAP(to: device.avTransportControlURL, serviceType: DLNAXMLCodec.avTransportServiceType,
+                           action: action, arguments: arguments)
+    }
+
+    @discardableResult
+    private func rendering(_ action: String, device: CastDevice, arguments: [(String, String)] = []) async throws -> Data {
+        guard let url = device.renderingControlURL else {
+            throw CastError.transportFailed(String(localized: "当前设备不支持音量调节"))
+        }
+        return try await sendSOAP(to: url, serviceType: DLNAXMLCodec.renderingControlServiceType,
+                                  action: action, arguments: [("Channel", "Master")] + arguments)
+    }
+
+    private func sendSOAP(to url: URL, serviceType: String, action: String, arguments: [(String, String)]) async throws -> Data {
+        let body = DLNAXMLCodec.soapEnvelope(serviceType: serviceType, action: action, arguments: [("InstanceID", "0")] + arguments)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 6

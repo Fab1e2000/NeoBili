@@ -63,8 +63,8 @@ enum LivePacketCodec {
     /// 尾，系统 `Compression` 的 `.zlib` 只认裸 deflate：先剥头尾再解；
     /// 异常流退回按裸 deflate 直接解一次。
     static func inflate(body: Data) -> Data? {
-        if body.count > 6, body.prefix(1) == Data([0x78]) {
-            let stripped = body.subdata(in: 2..<(body.count - 4))
+        if body.count > 6, body.first == 0x78 {
+            let stripped = body.subdata(in: (body.startIndex + 2)..<(body.endIndex - 4))
             if let result = try? (stripped as NSData).decompressed(using: .zlib) as Data {
                 return result
             }

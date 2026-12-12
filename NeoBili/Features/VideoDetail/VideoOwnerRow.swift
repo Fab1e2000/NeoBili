@@ -7,8 +7,12 @@ struct VideoOwnerRow: View {
     let avatarURL: URL?
     /// 粉丝数。名片还没回来时这一行不显示。
     let card: MemberCard?
-    let isFollowing: Bool
-    let onToggleFollow: () -> Void
+    let followPhase: FollowButtonPhase
+    var showsFollowButton = true
+    var isFollowBusy = false
+    var onFollow: () -> Void = {}
+    var onUnfollow: () -> Void = {}
+    var onRetryFollow: (() -> Void)? = nil
     /// 头像是进 UP 主空间页的入口。
     let onOpenSpace: () -> Void
     var isOffline = false
@@ -31,20 +35,24 @@ struct VideoOwnerRow: View {
                                 .font(.app(.caption))
                                 .foregroundStyle(.primary.opacity(0.6))
                                 .lineLimit(1)
+                                .transition(.opacity)
                         }
                     }
+                    .animation(.easeInOut(duration: VideoPageAnimation.contentDuration), value: subtitle)
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isOffline)
+            .disabled(isOffline || owner.mid <= 0)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(isOffline ? owner.name : "\(owner.name)的个人空间")
             .accessibilityValue(subtitle ?? "")
             .accessibilityIdentifier("video.owner.open")
 
-            if !isOffline { followButton }
+            if !isOffline, showsFollowButton {
+                followButton
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -55,10 +63,13 @@ struct VideoOwnerRow: View {
 
     private var followButton: some View {
         FollowCapsuleButton(
-            title: isFollowing ? String(localized: "已关注") : String(localized: "follow.action", defaultValue: "关注"),
-            isActive: isFollowing, action: onToggleFollow
+            phase: followPhase,
+            targetName: owner.name,
+            isBusy: isFollowBusy,
+            onFollow: onFollow,
+            onUnfollow: onUnfollow,
+            onRetry: onRetryFollow
         )
-        .accessibilityLabel(isFollowing ? "取消关注 \(owner.name)" : "关注 \(owner.name)")
         .accessibilityIdentifier("video.owner.follow")
     }
 }

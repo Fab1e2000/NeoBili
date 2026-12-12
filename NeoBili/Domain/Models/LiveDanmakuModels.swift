@@ -73,7 +73,15 @@ public enum LiveDanmakuParsedEvent: Sendable {
 
 /// op=5 的 JSON 消息。只消费 `DANMU_MSG` 与 SC；其他 cmd 按 PiliPlus 默认忽略。
 public enum LiveDanmakuMessageParser {
+    private static let danmuNeedle = Data("DANMU_MSG".utf8)
+    private static let superChatNeedle = Data("SUPER_CHAT_MESSAGE".utf8)
+
     public static func parse(_ body: Data) -> LiveDanmakuParsedEvent? {
+        // Skip full JSONSerialization for the 85-95% of live packets that are gifts,
+        // entry effects, or rank updates.
+        guard body.range(of: danmuNeedle) != nil || body.range(of: superChatNeedle) != nil else {
+            return nil
+        }
         guard let root = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let command = root["cmd"] as? String else { return nil }
         if command.hasPrefix("DANMU_MSG") {

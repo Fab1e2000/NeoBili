@@ -53,7 +53,7 @@ struct RecommendationSettingsView: View {
     }
 
     private var appCredentialFooter: String {
-        let base = String(localized: "切换后重新打开应用生效。")
+        let base = String(localized: "切换后重新打开 NeoBili 生效。")
         guard account.isLoggedIn, !account.hasAppCredential else { return base }
         if account.needsAppReauthorization {
             return base + String(localized: "App 授权已失效，请重新授权。")

@@ -26,7 +26,7 @@ public struct CommentPage: Decodable, Sendable {
         page = try c.decode(CommentPageInfo.self, forKey: .page)
         replies = try c.decodeIfPresent([Comment].self, forKey: .replies)
         let upper = try? c.nestedContainer(keyedBy: UpperKeys.self, forKey: .upper)
-        uploaderID = upper?.commentID(forKey: .mid)
+        uploaderID = upper?.positiveInteger(forKey: .mid)
         let top = try? c.nestedContainer(keyedBy: TopKeys.self, forKey: .top)
         let listed = (try? c.decode(LenientList<Comment>.self, forKey: .topReplies).elements) ?? []
         let individual = [try? upper?.decode(Comment.self, forKey: .top),
@@ -81,15 +81,15 @@ public struct CommentMember: Decodable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey { case mid, uname, avatar }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        mid = c.commentID(forKey: .mid)
+        mid = c.positiveInteger(forKey: .mid)
         uname = try c.decode(String.self, forKey: .uname)
         avatar = try c.decode(String.self, forKey: .avatar)
     }
 }
 
 private extension KeyedDecodingContainer {
-    /// IDs are integers, never truncated floating-point values or display names.
-    func commentID(forKey key: Key) -> Int? {
+    func positiveInteger(forKey key: Key) -> Int? {
+        guard contains(key), (try? decodeNil(forKey: key)) != true else { return nil }
         let value = (try? decode(Int.self, forKey: key)) ?? (try? decode(String.self, forKey: key)).flatMap(Int.init)
         return value.flatMap { $0 > 0 ? $0 : nil }
     }
@@ -101,8 +101,8 @@ public struct CommentUPAction: Decodable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey { case like, reply }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        like = (try? c.decode(Bool.self, forKey: .like)) == true
-        reply = (try? c.decode(Bool.self, forKey: .reply)) == true
+        like = (try? c.decodeIfPresent(Bool.self, forKey: .like)) == true
+        reply = (try? c.decodeIfPresent(Bool.self, forKey: .reply)) == true
     }
 }
 
@@ -198,6 +198,26 @@ public struct CommentEmote: Decodable, Hashable, Sendable {
     public let url: String
     public let meta: Meta?
 
+    public let width: Int?
+    public let height: Int?
+
+    private enum CodingKeys: String, CodingKey { case url, meta, width, height, size }
+
+    init(url: String, meta: Meta?, width: Int? = nil, height: Int? = nil) {
+        self.url = url
+        self.meta = meta
+        self.width = width
+        self.height = height
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let nested = try? c.decode(Meta.self, forKey: .meta)
+        self.init(url: try c.decode(String.self, forKey: .url),
+                  meta: c.positiveInteger(forKey: .size).map { Meta(size: $0) } ?? nested,
+                  width: c.positiveInteger(forKey: .width), height: c.positiveInteger(forKey: .height))
+    }
+
     public struct Meta: Decodable, Hashable, Sendable {
         /// 1 是跟文字同高的行内小表情，2 是单独占一行的大表情。
         public let size: Int?
@@ -205,8 +225,7 @@ public struct CommentEmote: Decodable, Hashable, Sendable {
 
     public var secureURL: URL? { URL.biliSecure(url) }
 
-    /// 大表情画得比正文高一截，和官方一致。
-    public var heightMultiplier: CGFloat { (meta?.size ?? 1) >= 2 ? 2.4 : 1.3 }
+    public var isLarge: Bool { (meta?.size ?? 1) >= 2 }
 }
 
 public struct Comment: Decodable, Identifiable, Hashable, Sendable {
@@ -245,9 +264,9 @@ public struct Comment: Decodable, Identifiable, Hashable, Sendable {
         content = try c.decode(CommentContent.self, forKey: .content)
         action = try c.decodeIfPresent(Int.self, forKey: .action)
         replies = try c.decodeIfPresent([Comment].self, forKey: .replies)
-        replyControl = try? c.decode(CommentReplyControl.self, forKey: .replyControl)
-        upAction = try? c.decode(CommentUPAction.self, forKey: .upAction)
-        rootID = c.commentID(forKey: .rootID)
+        replyControl = c.contains(.replyControl) ? (try? c.decodeIfPresent(CommentReplyControl.self, forKey: .replyControl)) : nil
+        upAction = c.contains(.upAction) ? (try? c.decodeIfPresent(CommentUPAction.self, forKey: .upAction)) : nil
+        rootID = c.positiveInteger(forKey: .rootID)
     }
 
     public var authorID: Int? { member.mid }
@@ -260,12 +279,25 @@ public struct Comment: Decodable, Identifiable, Hashable, Sendable {
     /// 仅展示服务端提供的属地；不推测精确 IP 或当前位置。
     /// 服务端写作「IP属地：上海」，界面只需要地名，去掉固定前缀后返回「上海」。
     public var location: String? {
-        guard var value = replyControl?.location?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !value.isEmpty else { return nil }
-        if let prefix = value.range(of: #"^IP\s*属地\s*[：:]\s*"#, options: .regularExpression) {
-            value.removeSubrange(prefix)
+        guard let raw = replyControl?.location else { return nil }
+        var slice = raw[...]
+        while let first = slice.first, first.isWhitespace || first.isNewline { slice = slice.dropFirst() }
+        while let last = slice.last, last.isWhitespace || last.isNewline { slice = slice.dropLast() }
+        guard !slice.isEmpty else { return nil }
+        if slice.hasPrefix("IP") {
+            var rest = slice.dropFirst(2)
+            while let first = rest.first, first.isWhitespace || first.isNewline { rest = rest.dropFirst() }
+            if rest.hasPrefix("属地") {
+                rest = rest.dropFirst(2)
+                while let first = rest.first, first.isWhitespace || first.isNewline { rest = rest.dropFirst() }
+                if let sep = rest.first, sep == "：" || sep == ":" {
+                    rest = rest.dropFirst()
+                    while let first = rest.first, first.isWhitespace || first.isNewline { rest = rest.dropFirst() }
+                    slice = rest
+                }
+            }
         }
-        return value.isEmpty ? nil : value
+        return slice.isEmpty ? nil : String(slice)
     }
 
     public var id: Int { rpid }

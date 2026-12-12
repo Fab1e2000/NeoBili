@@ -14,27 +14,19 @@ struct SpaceProfileHeader<FollowButton: View>: View {
             banner
 
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                // 11pt 徽章与 20pt 昵称行高不同，按基线对齐会把徽章整体拉低；
+                // 带底色的胶囊按垂直中心对齐，右侧玻璃按钮也不会再顶出上缘。
+                HStack(alignment: .center, spacing: 6) {
                     Text(card?.name ?? up.uname)
                         .font(.app(.title3, weight: .semibold))
                         .lineLimit(1)
 
                     if let level = card?.level, level > 0 {
-                        Text("LV\(level)")
-                            .font(.app(.caption2, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(themeColor, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        ProfileIdentityBadge(text: "LV\(level)", style: .level)
                     }
 
                     if card?.isVIP == true {
-                        Text("大会员")
-                            .font(.app(.caption2, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.pink, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        ProfileIdentityBadge(text: String(localized: "大会员"), style: .vip)
                     }
 
                     Spacer(minLength: 0)

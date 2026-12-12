@@ -62,10 +62,14 @@ struct HomeFeedCollection: UIViewRepresentable {
         coordinator.onRefresh = onRefresh
         coordinator.onOpenLastSeen = onOpenLastSeen
         let opacity = CGFloat(contentOpacity)
-        if coordinator.contentOpacity != opacity {
+        let opacityChanged = coordinator.contentOpacity != opacity
+        if opacityChanged {
             coordinator.contentOpacity = opacity
             context.animate { coordinator.applyContentOpacityToVisibleCells() }
         }
+        let exposureStateChanged = coordinator.exposureEnabled != exposureEnabled
+            || coordinator.inlinePlaybackEnabled != inlinePlaybackEnabled
+            || opacityChanged
         coordinator.exposureEnabled = exposureEnabled
         coordinator.inlinePlaybackEnabled = inlinePlaybackEnabled
         coordinator.removalAnimationDuration = removalAnimationDuration
@@ -80,8 +84,10 @@ struct HomeFeedCollection: UIViewRepresentable {
         if view.isUserInteractionEnabled != isInteractionEnabled { view.isUserInteractionEnabled = isInteractionEnabled }
         controller.collectionView = view
         coordinator.update(environment: context.environment, hidesPortraitVideos: hidesPortraitVideos)
-        coordinator.apply(rows)
-        coordinator.scheduleExposureUpdate()
+        let rowsChanged = coordinator.apply(rows)
+        if rowsChanged || exposureStateChanged {
+            coordinator.scheduleExposureUpdate()
+        }
     }
 
     private func applyInsets(to view: UICollectionView) {
@@ -122,6 +128,7 @@ struct HomeFeedCollection: UIViewRepresentable {
         var account: AccountStore?
         var feedback: ActionFeedback?
         var namespace: Namespace.ID?
+        var zoomSources: VideoZoomSourceRegistry?
         var animationSource: VideoCardAnimationSource?
         var dynamicTypeSize: DynamicTypeSize = .large
         var services: ApplicationServices = .live
@@ -134,6 +141,7 @@ struct HomeFeedCollection: UIViewRepresentable {
             var account: ObjectIdentifier?
             var feedback: ObjectIdentifier?
             var namespace: Namespace.ID?
+            var zoomSources: ObjectIdentifier?
             var animationSource: VideoCardAnimationSource?
             var dynamicTypeSize: DynamicTypeSize
             var hidesPortraitVideos: Bool
@@ -144,6 +152,7 @@ struct HomeFeedCollection: UIViewRepresentable {
                       account: account.map(ObjectIdentifier.init),
                       feedback: feedback.map(ObjectIdentifier.init),
                       namespace: namespace,
+                      zoomSources: zoomSources.map(ObjectIdentifier.init),
                       animationSource: animationSource,
                       dynamicTypeSize: dynamicTypeSize,
                       hidesPortraitVideos: hidesPortraitVideos)
@@ -179,9 +188,6 @@ struct HomeFeedCollection: UIViewRepresentable {
         // flattening, deduplication, dictionary construction and snapshot reads.
         private var appliedRows: [HomeFeedRow]?
         private var inputIsPacked = false
-        #if NEOBILI_REGRESSION
-        private(set) var rowPreparationCount = 0
-        #endif
         private var latestIDs: [String] = []
         private var earlierIDs: [String] = []
         private var hasMarker = false
@@ -206,9 +212,6 @@ struct HomeFeedCollection: UIViewRepresentable {
         private var lastObservationSample: CFTimeInterval = 0
         private var pendingObservationSample: Task<Void, Never>?
         private static let observationInterval: CFTimeInterval = 0.1
-        #if NEOBILI_REGRESSION
-        private(set) var observationSampleCount = 0
-        #endif
 
         func attach(_ view: UICollectionView) {
             collectionView = view
@@ -251,7 +254,9 @@ struct HomeFeedCollection: UIViewRepresentable {
             // 重新测量，布局反复失效，最终被 UIKit 断言终止。
             let height: NSCollectionLayoutDimension = isMarker
                 ? .absolute(HomeCardLayout.lastSeenHeight(for: width, dynamicTypeSize: environment.dynamicTypeSize))
-                : .absolute(isLarge ? HomeCardLayout.largeCardHeight(for: width) : HomeCardLayout.cardHeight(for: width))
+                : .absolute(isLarge
+                    ? HomeCardLayout.largeCardHeight(for: width, dynamicTypeSize: environment.dynamicTypeSize)
+                    : HomeCardLayout.cardHeight(for: width, dynamicTypeSize: environment.dynamicTypeSize))
             let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: height)
             let group: NSCollectionLayoutGroup
             if isMarker || isLarge {
@@ -275,6 +280,7 @@ struct HomeFeedCollection: UIViewRepresentable {
                 account: values[AccountStore.self],
                 feedback: values[ActionFeedback.self],
                 namespace: values.videoTransitionNamespace,
+                zoomSources: values.videoZoomSources,
                 animationSource: values.videoCardAnimationSource,
                 dynamicTypeSize: values.dynamicTypeSize,
                 services: values.applicationServices,
@@ -284,8 +290,8 @@ struct HomeFeedCollection: UIViewRepresentable {
             if updated.signature != environment.signature { needsReconfigureAll = true }
             let sizeChanged = updated.dynamicTypeSize != environment.dynamicTypeSize
             environment = updated
-            if sizeChanged, hasMarker {
-                // 分隔条的高度随字号变化，字号变了要让布局重新取高度。
+            if sizeChanged {
+                // 分隔条和卡片文字区的高度都随字号变化，字号变了要让布局重新取高度。
                 collectionView?.collectionViewLayout.invalidateLayout()
             }
             let clock = values.videoEntranceClocks.first?.clock
@@ -296,17 +302,15 @@ struct HomeFeedCollection: UIViewRepresentable {
             }
         }
 
-        func apply(_ rows: [HomeFeedRow]) {
-            guard let dataSource else { return }
-            guard appliedRows != rows || needsReconfigureAll else { return }
+        @discardableResult
+        func apply(_ rows: [HomeFeedRow]) -> Bool {
+            guard let dataSource else { return false }
+            guard appliedRows != rows || needsReconfigureAll else { return false }
             defer { appliedRows = rows }
-            #if NEOBILI_REGRESSION
-            rowPreparationCount += 1
-            #endif
             if !needsReconfigureAll, inputIsPacked, let previous = appliedRows,
                let additions = appendedItems(from: previous, to: rows) {
                 appendPage(additions, to: dataSource)
-                return
+                return true
             }
             var byID: [String: HomeFeedItem] = [:]
             var packing = HomeFeedRow.Packing()
@@ -354,7 +358,7 @@ struct HomeFeedCollection: UIViewRepresentable {
             let isRemovalOnly = RemovalFill.isRemovalOnly(previous, current) && marker == hasMarker
                 && changed.isEmpty && !needsReconfigureAll
             // 没有变化时直接返回：刷新淡出、滚动开关这些状态也会触发这里。
-            guard structureChanged || !changed.isEmpty || needsReconfigureAll else { return }
+            guard structureChanged || !changed.isEmpty || needsReconfigureAll else { return false }
             // Index paths can point at different cards after refresh/removal.
             // Their old prefetch handles must not survive the snapshot change.
             cancelImagePrefetches()
@@ -393,6 +397,7 @@ struct HomeFeedCollection: UIViewRepresentable {
                 dataSource.apply(snapshot, animatingDifferences: false)
                 if layoutKindsChanged { collectionView?.collectionViewLayout.invalidateLayout() }
             }
+            return true
         }
 
         /// The last incomplete pair may change when its partner arrives. Compare
@@ -486,6 +491,7 @@ struct HomeFeedCollection: UIViewRepresentable {
                 .environment(environment.account)
                 .environment(environment.feedback)
                 .environment(\.videoTransitionNamespace, environment.namespace)
+                .environment(\.videoZoomSources, environment.zoomSources)
                 .environment(\.videoCardAnimationSource, environment.animationSource)
                 .environment(\.hidesPortraitVideos, environment.hidesPortraitVideos)
                 .environment(\.imagePipeline, environment.imagePipeline)
@@ -494,6 +500,11 @@ struct HomeFeedCollection: UIViewRepresentable {
                 .dynamicTypeSize(environment.dynamicTypeSize)
             if let cell = cell as? PersistentFeedHostingCell {
                 cell.setContent(AnyView(content))
+                if case .video(let video) = row {
+                    cell.bindZoomSource(id: video.bvid, registry: environment.zoomSources)
+                } else {
+                    cell.bindZoomSource(id: nil, registry: nil)
+                }
             } else {
                 cell.contentConfiguration = UIHostingConfiguration { content }.margins(.all, 0)
             }
@@ -538,7 +549,8 @@ struct HomeFeedCollection: UIViewRepresentable {
         /// 新批次先预排一屏，后续标题跟随 UIKit 的滚动预取。
         private var titlePrefetchLimit: Int {
             guard let bounds = collectionView?.bounds, bounds.width > 0, bounds.height > 0 else { return 0 }
-            return 2 * Int(ceil(bounds.height / HomeCardLayout.cardHeight(for: bounds.width)))
+            return 2 * Int(ceil(bounds.height / HomeCardLayout.cardHeight(
+                for: bounds.width, dynamicTypeSize: environment.dynamicTypeSize)))
         }
 
         private func prepareTitles(for rows: some Sequence<HomeFeedItem>) {
@@ -653,9 +665,6 @@ struct HomeFeedCollection: UIViewRepresentable {
             pendingObservationSample?.cancel()
             pendingObservationSample = nil
             lastObservationSample = CACurrentMediaTime()
-            #if NEOBILI_REGRESSION
-            observationSampleCount += 1
-            #endif
             let timestamp = Int(Date().timeIntervalSince1970 * 1000)
             updateInlinePreview()
             guard exposureEnabled, contentOpacity > 0.99, let collectionView,

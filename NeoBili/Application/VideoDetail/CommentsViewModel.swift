@@ -12,9 +12,6 @@ final class CommentsViewModel {
     private(set) var comments: [Comment] = []
     private(set) var rootRowModels: [CommentRowModel] = []
     private(set) var rowsRevision = 0
-#if NEOBILI_REGRESSION
-    @ObservationIgnored private(set) var rootProjectionCount = 0
-#endif
     struct RowChange {
         let baseRevision: Int
         let changedIDs: Set<Int>
@@ -129,7 +126,7 @@ final class CommentsViewModel {
         // Native geometry already prepares the visible paragraphs' emotes and links.
         // Keep the generic cache warmup for SwiftUI rows and before a list mounts.
         guard !warmups.isEmpty else {
-            try await CommentEmoteSegments.warmComments(comments)
+            try await CommentEmoteSegments.warmComments(comments, includesTimes: type == 1)
             return
         }
         let author = uploaderID ?? uploader
@@ -166,9 +163,6 @@ final class CommentsViewModel {
     func rowModel(for comment: Comment, root: Comment? = nil, showsReplies: Bool = true) -> CommentRowModel {
         let previews: [CommentRowModel.Reply]
         if showsReplies {
-#if NEOBILI_REGRESSION
-            rootProjectionCount += 1
-#endif
             previews = replies(for: comment).map {
                 CommentRowModel.Reply(comment: $0, isUploader: isUploader($0),
                                       isDeleting: deletingIDs.contains($0.id))

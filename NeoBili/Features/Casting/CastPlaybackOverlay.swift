@@ -47,9 +47,16 @@ struct CastPlaybackOverlay: View {
     var body: some View {
         GeometryReader { geometry in
             let isCompactHeight = !isFullScreen && geometry.size.height < 280
-            let horizontalInset = isFullScreen ? max(16, max(safeAreaInsets.leading, safeAreaInsets.trailing) + 8) : 12
-            let topInset = isFullScreen ? max(12, safeAreaInsets.top + 6) : 8
-            let bottomInset = isFullScreen ? max(12, safeAreaInsets.bottom + 8) : 8
+            let usesScreenEdges = isFullScreen && geometry.size.width > geometry.size.height
+            let horizontalInset = usesScreenEdges
+                ? max(16, max(safeAreaInsets.leading, safeAreaInsets.trailing) + 8)
+                : safeAreaInsets.leading + AppLayout.standardPageInset
+            let topInset = usesScreenEdges
+                ? max(12, safeAreaInsets.top)
+                : safeAreaInsets.top + 8
+            let bottomInset = usesScreenEdges
+                ? max(12, safeAreaInsets.bottom + 4)
+                : safeAreaInsets.bottom + 8
 
             ZStack {
                 LinearGradient(
@@ -93,64 +100,170 @@ struct CastPlaybackOverlay: View {
 
     @ViewBuilder
     private func topBar(compact: Bool) -> some View {
-        HStack(spacing: 6) {
-            Button(action: onBack) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                castBackButton
+
+                if let hiResControl {
+                    hiResButton(hiResControl, compact: compact)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+
+                if let videoQualityControl {
+                    qualityMenu(videoQualityControl, compact: compact, identifier: "cast.videoQuality")
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+
+                if supportsPlaybackMode {
+                    playbackModeMenu(compact: compact)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+
+                Spacer(minLength: 4)
+
+                switchDeviceButton(compact: compact)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                exitCastButton(compact: compact)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+
+            HStack(spacing: 8) {
+                castBackButton
+
+                Spacer(minLength: 4)
+
+                overflowOptionsMenu
+
+                switchDeviceButton(compact: true)
+
+                exitCastButton(compact: compact)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .frame(height: compact ? 36 : 44)
+    }
+
+    private var castBackButton: some View {
+        Button(action: onBack) {
+            PlayerGlassCircleLabel(
+                symbol: "chevron.left",
+                diameter: 32,
+                symbolSize: 16,
+                hitDiameter: 48
+            )
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, -8)
+        .padding(.vertical, -8)
+        .accessibilityLabel(isFullScreen ? "退出全屏" : "返回")
+    }
+
+    @ViewBuilder
+    private func switchDeviceButton(compact: Bool) -> some View {
+        Button(action: onSwitchDevice) {
+            if compact {
                 PlayerGlassCircleLabel(
-                    symbol: "chevron.left",
-                    diameter: compact ? 30 : 34,
-                    symbolSize: compact ? 14 : 16,
-                    hitDiameter: compact ? 36 : 44
+                    symbol: "tv.badge.wifi",
+                    diameter: 32,
+                    symbolSize: 14,
+                    hitDiameter: 44
                 )
+                .padding(.vertical, -6)
+            } else {
+                Label("切换设备", systemImage: "tv.badge.wifi")
+                    .font(.app(.caption, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .castGlassCapsule(compact: false, horizontalPadding: 11)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isFullScreen ? "退出全屏" : "返回")
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("切换投屏设备")
+    }
 
+    private func exitCastButton(compact: Bool) -> some View {
+        Button(action: onExitCast) {
+            Text("退出投屏")
+                .font(.app(.caption, weight: .semibold))
+                .foregroundStyle(.white)
+                .castGlassCapsule(compact: compact, horizontalPadding: compact ? 10 : 12, tint: .red)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var overflowOptionsMenu: some View {
+        Menu {
+            if let videoQualityControl, !videoQualityControl.options.isEmpty {
+                Menu(videoQualityControl.accessibilityLabel) {
+                    ForEach(videoQualityControl.options) { option in
+                        Button {
+                            videoQualityControl.onSelect(option.id)
+                        } label: {
+                            if option.id == videoQualityControl.selectedID {
+                                Label(option.title, systemImage: "checkmark")
+                            } else {
+                                Text(option.title)
+                            }
+                        }
+                    }
+                }
+                .disabled(!videoQualityControl.isEnabled || castSession.isSwitchingStream || castSession.phase == .connecting)
+            }
             if let hiResControl {
-                hiResButton(hiResControl, compact: compact)
+                Button {
+                    hiResControl.onToggle()
+                } label: {
+                    if hiResControl.isActive {
+                        Label("Hi-Res 无损", systemImage: "checkmark")
+                    } else {
+                        Text("Hi-Res 无损")
+                    }
+                }
+                .disabled(!hiResControl.isEnabled || castSession.isSwitchingStream || castSession.phase == .connecting)
             }
-
-            if let videoQualityControl {
-                qualityMenu(videoQualityControl, compact: compact, identifier: "cast.videoQuality")
-            }
-
             if supportsPlaybackMode {
-                playbackModeMenu(compact: compact)
-            }
-
-            Spacer(minLength: 4)
-
-            Button {
-                onSwitchDevice()
-            } label: {
-                if compact {
-                    PlayerGlassCircleLabel(
-                        symbol: "tv.badge.wifi",
-                        diameter: 30,
-                        symbolSize: 13,
-                        hitDiameter: 34
-                    )
-                } else {
-                    Label("切换设备", systemImage: "tv.badge.wifi")
-                        .font(.app(.caption))
-                        .foregroundStyle(.white)
-                        .castGlassCapsule(compact: false, horizontalPadding: 11)
+                let autoTitle = PlaybackModeSettings.autoAdvanceTitle(hasEpisodes: hasEpisodes)
+                Menu("播放模式") {
+                    Button {
+                        modePreferences.toggleLoop()
+                    } label: {
+                        if modePreferences.loopEnabled {
+                            Label("洗脑循环", systemImage: "checkmark")
+                        } else {
+                            Text("洗脑循环")
+                        }
+                    }
+                    Divider()
+                    Button {
+                        modePreferences.setAutoAdvanceEnabled(true)
+                    } label: {
+                        if modePreferences.autoAdvanceEnabled {
+                            Label(autoTitle, systemImage: "checkmark")
+                        } else {
+                            Text(autoTitle)
+                        }
+                    }
+                    Button {
+                        modePreferences.setAutoAdvanceEnabled(false)
+                    } label: {
+                        if !modePreferences.autoAdvanceEnabled {
+                            Label("播完暂停", systemImage: "checkmark")
+                        } else {
+                            Text("播完暂停")
+                        }
+                    }
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("切换投屏设备")
-
-            Button {
-                onExitCast()
-            } label: {
-                Text("退出投屏")
-                    .font(.app(compact ? .caption2 : .caption))
-                    .foregroundStyle(.white)
-                    .castGlassCapsule(compact: compact, horizontalPadding: compact ? 9 : 11, tint: .red)
-            }
-            .buttonStyle(.plain)
-            .layoutPriority(1)
+        } label: {
+            PlayerGlassCircleLabel(
+                symbol: "ellipsis",
+                diameter: 32,
+                symbolSize: 16,
+                hitDiameter: 44
+            )
+            .padding(.vertical, -6)
         }
-        .frame(height: compact ? 34 : 44)
+        .accessibilityLabel("更多投屏选项")
     }
 
     @ViewBuilder
@@ -248,13 +361,13 @@ struct CastPlaybackOverlay: View {
         VStack(spacing: compact ? 3 : 6) {
             if !compact {
                 Image(systemName: "tv.badge.wifi")
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.app(.title, weight: .semibold))
                     .foregroundStyle(.white)
             }
             HStack(spacing: 6) {
                 if compact {
                     Image(systemName: "tv.badge.wifi")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.app(.subheadline, weight: .semibold))
                         .foregroundStyle(.white)
                 }
                 Text(castSession.activeDevice?.name ?? String(localized: "投屏设备"))
@@ -273,8 +386,8 @@ struct CastPlaybackOverlay: View {
 
     @ViewBuilder
     private func transportControls(compact: Bool) -> some View {
-        let playDiameter: CGFloat = compact ? 42 : 52
-        let volDiameter: CGFloat = compact ? 32 : 38
+        let playDiameter: CGFloat = compact ? 44 : 52
+        let volDiameter: CGFloat = compact ? 34 : 38
         HStack(spacing: compact ? 18 : 24) {
             if castSession.activeDevice?.renderingControlURL != nil {
                 Button {
@@ -283,8 +396,8 @@ struct CastPlaybackOverlay: View {
                     PlayerGlassCircleLabel(
                         symbol: "speaker.minus.fill",
                         diameter: volDiameter,
-                        symbolSize: compact ? 13 : 16,
-                        hitDiameter: volDiameter
+                        symbolSize: compact ? 14 : 16,
+                        hitDiameter: 44
                     )
                 }
                 .buttonStyle(.plain)
@@ -303,8 +416,8 @@ struct CastPlaybackOverlay: View {
                     PlayerGlassCircleLabel(
                         symbol: castSession.transportState.isPlaying ? "pause.fill" : "play.fill",
                         diameter: playDiameter,
-                        symbolSize: compact ? 19 : 24,
-                        hitDiameter: playDiameter
+                        symbolSize: compact ? 20 : 24,
+                        hitDiameter: max(44, playDiameter)
                     )
                 }
             }
@@ -319,8 +432,8 @@ struct CastPlaybackOverlay: View {
                     PlayerGlassCircleLabel(
                         symbol: "speaker.plus.fill",
                         diameter: volDiameter,
-                        symbolSize: compact ? 13 : 16,
-                        hitDiameter: volDiameter
+                        symbolSize: compact ? 14 : 16,
+                        hitDiameter: 44
                     )
                 }
                 .buttonStyle(.plain)
@@ -333,10 +446,9 @@ struct CastPlaybackOverlay: View {
     private func bottomBar(compact: Bool) -> some View {
         if supportsSeeking {
             HStack(spacing: 8) {
-                Text(formatClock(castSession.isScrubbing ? scrubPosition : castSession.currentTime))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(minWidth: 38, alignment: .leading)
+                Text(PlaybackTime.text(castSession.isScrubbing ? scrubPosition : castSession.currentTime))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
 
                 Slider(
                     value: Binding(
@@ -352,37 +464,37 @@ struct CastPlaybackOverlay: View {
                         }
                     }
                 )
-                .controlSize(compact ? .mini : .regular)
+                .controlSize(.mini)
                 .tint(.white)
 
-                Text(formatClock(castSession.duration))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.75))
-                    .frame(minWidth: 38, alignment: .trailing)
+                Text(PlaybackTime.text(castSession.duration))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
-            .frame(height: compact ? 24 : 32)
+            .font(.app(.caption, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .playerGlassSurface(in: Capsule())
         } else if castSession.activeMedia?.kind == .live {
-            Label("直播投屏中", systemImage: "dot.radiowaves.left.and.right")
-                .font(.app(.caption2))
-                .foregroundStyle(.white.opacity(0.8))
-                .frame(height: 20)
+            HStack(spacing: 6) {
+                Circle().fill(.red).frame(width: 6, height: 6)
+                Text("直播投屏中")
+                    .font(.app(.caption, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .playerGlassSurface(in: Capsule())
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private var isErrorPhase: Bool {
         if case .error = castSession.phase { return true }
         return false
-    }
-
-    private func formatClock(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.rounded(.down)))
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        if h > 0 {
-            return String(format: "%d:%02d:%02d", h, m, s)
-        }
-        return String(format: "%02d:%02d", m, s)
     }
 }
 

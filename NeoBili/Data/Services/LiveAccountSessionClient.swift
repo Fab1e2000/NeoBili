@@ -9,7 +9,7 @@ extension AccountSessionClient {
         },
         save: { await identity.saveLogin($0, accessKey: $1) },
         clear: { await identity.clearLoginCookies() },
-        profile: { try await BiliAPI.myProfile(client: client) },
+        profile: client.myProfile,
         exchangeAppCredential: {
             throw LoginModels.PassportError.rejected(String(localized: "请使用短信验证码重新授权"))
         },

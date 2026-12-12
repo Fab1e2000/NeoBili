@@ -13,18 +13,11 @@ struct WatchLaterView: View {
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let isTabRoot: Bool
-    private let onLayout: (([String: CGRect]) -> Void)?
-    @State private var model: WatchLaterModel
+    var isTabRoot = false
+    @State private var model = WatchLaterModel()
     @State private var refresh = ListRefreshController()
     @State private var menuRegistry = ResolvedMenuRegistry<Int>()
     @State private var filterMemo = FilteredVideosMemo<WatchLaterItem>()
-
-    init(model: WatchLaterModel = WatchLaterModel(), isTabRoot: Bool = false, onLayout: (([String: CGRect]) -> Void)? = nil) {
-        self.isTabRoot = isTabRoot
-        self.onLayout = onLayout
-        _model = State(initialValue: model)
-    }
 
     private var items: [WatchLaterItem] { model.items }
     private var isLoading: Bool { model.isLoading }
@@ -43,7 +36,7 @@ struct WatchLaterView: View {
                 LoadingTaskAnchor()
             } else if let errorMessage, items.isEmpty {
                 ContentUnavailableView {
-                    Label("稍后再看加载失败", systemImage: "flag.slash")
+                    Label("稍后再看加载失败", systemImage: AppSymbol.loadFailure)
                 } description: {
                     Text(errorMessage)
                 } actions: {
@@ -52,7 +45,7 @@ struct WatchLaterView: View {
             } else if !isLoading, visibleItems.isEmpty, !model.hasMore, errorMessage == nil {
                 ContentUnavailableView(
                     items.isEmpty ? "稍后再看是空的" : "没有可显示的视频",
-                    systemImage: items.isEmpty ? "flag.checkered" : "rectangle.slash"
+                    systemImage: items.isEmpty ? AppSymbol.watchLater : AppSymbol.filteredEmpty
                 )
             } else {
                 ScrollView {
@@ -94,9 +87,8 @@ struct WatchLaterView: View {
         .listEntrance(ids: visibleItems.map { "wl:\($0.id)" }, generation: model.entranceGeneration, source: .watchLater)
         .onDisappear { refresh.reset(discard: model.discardStagedRefresh) }
         .onChange(of: account.sessionID) { refresh.reset(discard: model.discardStagedRefresh) }
-        .resolvePortraitVideos(items, batchID: items.count)
+        .resolvePortraitVideos(items, batchID: model.entranceGeneration, providesEntrance: false)
         .videoCardAnimationSource(.watchLater)
-        .onPreferenceChange(WatchLaterLayoutFrames.self) { onLayout?($0) }
         .toolbar {
             if !isTabRoot {
                 // 从「我的服务」进入时右上角提供刷新；作为标签页挂载时只有下拉刷新。
@@ -154,25 +146,20 @@ struct WatchLaterView: View {
             id: item.id, registry: menuRegistry,
             isSelecting: model.isSelecting, isSelected: model.selectedIDs.contains(item.id)
         ) {
-            if model.isSelecting { model.toggle(item); return }
+            if model.isSelecting {
+                AppHaptics.selection()
+                model.toggle(item)
+                return
+            }
             guard let summary else { return }
             nowPlaying.open(
-                VideoDetailRoute(
-                    bvid: summary.bvid,
-                    cid: summary.cid > 0 ? summary.cid : nil,
-                    cover: summary.pic,
-                    title: summary.title,
-                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .watchLater,
-                    dimension: summary.dimension
-                ),
+                VideoDetailRoute(video: summary, playbackEntry: .watchLater),
                 from: "wl-\(summary.bvid)"
             )
         } label: {
             if dynamicTypeSize.isAccessibilitySize {
                 AccessibleVideoListCard(coverURL: summary?.secureCoverURL, title: item.title,
-                                        author: item.upper?.name ?? "", durationText: summary?.formattedDuration ?? "") { field in
-                    layoutProbe("\(field.rawValue)-\(item.id)")
-                }
+                                        author: item.upper?.name ?? "", durationText: summary?.formattedDuration ?? "")
             } else {
                 VideoListCard(
                     coverURL: summary?.secureCoverURL,
@@ -184,7 +171,6 @@ struct WatchLaterView: View {
                 .videoEntranceIdentity("wl:\(item.id)")
             }
         }
-        .background(layoutProbe("card-\(item.id)"))
         .videoTransitionSource("wl-\(summary?.bvid ?? "")", in: videoTransition)
         .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
         .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
@@ -195,15 +181,6 @@ struct WatchLaterView: View {
                     bvid: summary.bvid,
                     cid: summary.cid > 0 ? summary.cid : nil
                 )
-            }
-        }
-    }
-
-    /// Geometry observation is injected only by rendering tests; normal scrolling has no probes.
-    @ViewBuilder private func layoutProbe(_ key: String) -> some View {
-        if onLayout != nil {
-            GeometryReader { proxy in
-                Color.clear.preference(key: WatchLaterLayoutFrames.self, value: [key: proxy.frame(in: .global)])
             }
         }
     }
@@ -233,7 +210,7 @@ struct WatchLaterView: View {
                 model.selectedIDs = [target]
             })
         }
-        actions.append(menuRegistry.action("移出稍后再看", systemImage: "flag.slash", destructive: true, enabled: !busy, id: id) { target in
+        actions.append(menuRegistry.action("移出稍后再看", systemImage: AppSymbol.watchLaterRemove, destructive: true, enabled: !busy, id: id) { target in
             Task { await remove(ids: [target]) }
         })
         return UIMenu(children: actions)
@@ -245,12 +222,5 @@ struct WatchLaterView: View {
             await feedback.confirmRemoval(String(localized: "已移出稍后再看"))
         }
         if let error { feedback.show(error) }
-    }
-}
-
-private struct WatchLaterLayoutFrames: PreferenceKey {
-    static let defaultValue: [String: CGRect] = [:]
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }

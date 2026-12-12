@@ -3,8 +3,8 @@ import Foundation
 /// Immutable-by-convention dependency graph. Tests create local copies and replace
 /// only the operations they exercise; no process-wide override is necessary.
 public struct ApplicationServices: Sendable {
-    public var currentAppBuvid: @Sendable () async -> String = { "" }
-    public var exportDiagnostics: @Sendable () async throws -> URL = { throw ServiceError.unconfigured("exportDiagnostics") }
+    public var currentAppBuvid: @Sendable () async -> String
+    public var exportDiagnostics: @Sendable () async throws -> URL
     public var telemetry = TelemetryService()
     public var authentication = AuthenticationService()
     public var session: SessionService

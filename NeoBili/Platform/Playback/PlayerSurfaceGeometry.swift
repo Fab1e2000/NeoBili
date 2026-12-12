@@ -9,9 +9,15 @@ enum PlayerSurfaceGeometry {
         return normalized == 90 || normalized == 270 ? 1 / aspect : aspect
     }
 
-    /// 无论当前设备方向如何，都返回同一个横屏像素尺寸。
-    static func stableDrawableSize(for screenSize: CGSize) -> CGSize {
-        CGSize(
+    /// 同一画幅共用全屏所需的像素尺寸。旋转和滚动折叠只改变 UIKit 几何。
+    static func stableDrawableSize(for screenSize: CGSize, videoAspect: Double? = nil) -> CGSize {
+        let shortEdge = min(screenSize.width, screenSize.height)
+        if let ratio = videoAspect, ratio.isFinite, ratio >= 1, shortEdge / ratio >= 2 {
+            // Keep the same image aspect across rotation, including the last drawable held while paused.
+            let width = min(max(screenSize.width, screenSize.height), shortEdge * ratio)
+            return CGSize(width: ceil(width), height: ceil(width / ratio))
+        }
+        return CGSize(
             width: max(screenSize.width, screenSize.height),
             height: min(screenSize.width, screenSize.height)
         )

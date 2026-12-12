@@ -25,6 +25,7 @@ struct RootView: View {
     @AppStorage(AppTheme.storageKey) private var themeID = AppTheme.defaultID
     @State private var search = SearchViewModel()
     @State private var isSearchFocused = false
+    @State private var isMinePresented = false
     @Environment(\.scenePhase) private var scenePhase
     @Namespace private var videoTransition
 
@@ -54,11 +55,6 @@ struct RootView: View {
         _appUpdate = State(initialValue: appUpdate)
     }
 
-    private var onlinePlaybackActive: Bool {
-        nowPlaying.offline == nil && (nowPlaying.player != nil || nowPlaying.livePlayer != nil)
-            && (nowPlaying.isLoading || nowPlaying.isPlaying)
-    }
-
     var body: some View {
         TabView(selection: tabSelection) {
             // 顺序和显示与否来自设置；各页以自身为 id，调整顺序不会重建页面和丢失状态。
@@ -78,7 +74,7 @@ struct RootView: View {
         }
         .background {
             TabReselectionObserver {
-                guard !nowPlaying.isExpanded, !nowPlaying.isServiceSheetPresented else { return }
+                guard !nowPlaying.isExpanded, !isMinePresented else { return }
                 if displayedTab == .search {
                     isSearchFocused = true
                 } else {
@@ -87,15 +83,18 @@ struct RootView: View {
             }.frame(width: 0, height: 0)
         }
         .tint(AppTheme.selected(themeID).color)
-        .tabBarMinimizeBehavior(miniPlayerEnabled && !nowPlaying.holdsTabBarMinimize ? .onScrollDown : .never)
+        .modifier(RootTabBarMinimizeModifier(nowPlaying: nowPlaying, miniPlayerEnabled: miniPlayerEnabled))
         #if PERFORMANCE_DEMO
         .onChange(of: StallContext(selectedTab: displayedTab.rawValue, playerExpanded: nowPlaying.isExpanded,
                                    playing: nowPlaying.isPlaying), initial: true) { _, context in
             StallMonitor.shared.context = context
         }
         #endif
+        .background {
+            OnlinePlaybackOfflineBridge(nowPlaying: nowPlaying, offlineCache: offlineCache)
+        }
         .onChange(of: miniPlayerEnabled) { nowPlaying.applyMiniPlayerSetting() }
-        .tabMiniPlayerHost(isActive: { !nowPlaying.isServiceSheetPresented }, transitionNamespace: videoTransition)
+        .tabMiniPlayerHost(isActive: { !isMinePresented }, transitionNamespace: videoTransition)
         // 提示浮层只包住 TabView，不要包住下面那个 fullScreenCover。
         //
         // 浮层内部带一个 `.animation(value:)`，把它套在 cover 外面时，每次提示
@@ -104,9 +103,9 @@ struct RootView: View {
         .actionFeedbackOverlay()
         // 视频页由最外层持有，播放器和整页状态统一由 NowPlayingStore 管理；
         // 视频页退出后由 store 将播放器交给小窗，关闭小窗时才释放。
-        .videoPagePresenter(isActive: { !nowPlaying.isServiceSheetPresented }, namespace: videoTransition)
+        .videoPagePresenter(isActive: { !isMinePresented }, namespace: videoTransition)
         // 「我的」页面由根部统一呈现；各页头像通过环境里的 openMine 打开它。
-        .mineSheetHost()
+        .mineSheetHost(isPresented: $isMinePresented)
         #if PERFORMANCE_DEMO
         .overlay(alignment: .topTrailing) { PerformanceDemoControl(store: nowPlaying) }
         #endif
@@ -120,6 +119,7 @@ struct RootView: View {
         .environment(appUpdate)
         .environment(themeIcon)
         .environment(\.videoTransitionNamespace, videoTransition)
+        .environment(\.isMinePresented, isMinePresented)
         .environment(\.tabContentOpacity, tabContentOpacity)
         .environment(\.hidesPortraitVideos, hidesPortraitVideos)
         .appTextSize()
@@ -127,9 +127,6 @@ struct RootView: View {
         // 「我的」页在恢复完成前不会闪出登录按钮。
         .task { await account.restoreSessionIfNeeded() }
         .task { await appUpdate.checkAutomaticallyIfNeeded() }
-        .task(id: onlinePlaybackActive) { [active = onlinePlaybackActive] in
-            await offlineCache.service.setOnlinePlaybackActive(active)
-        }
         .task(id: "\(themeID)-\(scenePhase == .active)") {
             guard scenePhase == .active else { return }
             // Coalesce rapid taps before asking the system to change the icon.
@@ -183,7 +180,7 @@ struct RootView: View {
                 .tint(.primary)
         case .offlineCache:
             NavigationStack {
-                OfflineCacheView(cache: offlineCache, showsDownloads: cacheNavigation.requestID != nil)
+                OfflineCacheView(cache: offlineCache, showsDownloads: cacheNavigation.requestID != nil, isTabRoot: true)
             }
             .id(cacheNavigation.requestID)
             .tint(.primary)
@@ -263,6 +260,37 @@ struct RootView: View {
 
 #Preview {
     RootView()
+}
+
+/// Isolate playback/loading state from RootView.body so play/pause/buffer changes
+/// never rebuild the root TabView or any mounted tab.
+private struct OnlinePlaybackOfflineBridge: View {
+    let nowPlaying: NowPlayingStore
+    let offlineCache: OfflineCacheStore
+
+    private var onlinePlaybackActive: Bool {
+        nowPlaying.offline == nil && (nowPlaying.player != nil || nowPlaying.livePlayer != nil)
+            && (nowPlaying.isLoading || nowPlaying.isPlaying)
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task(id: onlinePlaybackActive) { [active = onlinePlaybackActive] in
+                await offlineCache.service.setOnlinePlaybackActive(active)
+            }
+    }
+}
+
+private struct RootTabBarMinimizeModifier: ViewModifier {
+    let nowPlaying: NowPlayingStore
+    let miniPlayerEnabled: Bool
+
+    func body(content: Content) -> some View {
+        content.tabBarMinimizeBehavior(miniPlayerEnabled && !nowPlaying.holdsTabBarMinimize ? .onScrollDown : .never)
+    }
 }
 
 /// Search typing observes the query inside its own tab, leaving the root's

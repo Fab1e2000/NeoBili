@@ -5,6 +5,51 @@ import UIKit
 /// the exact same SwiftUI content, animation modifiers, and interaction handlers.
 final class PersistentFeedHostingCell: UICollectionViewCell {
     private var host: UIHostingController<AnyView>?
+    /// 隔离系统 zoom 变换的独立承载层，绝不把 `contentView` 直接交给转场。
+    private let zoomContainer = VideoZoomSourceContainerView()
+    private weak var zoomRegistry: VideoZoomSourceRegistry?
+    private var zoomSourceID: String?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        zoomContainer.backgroundColor = .clear
+        zoomContainer.homeSuperview = contentView
+        zoomContainer.frame = contentView.bounds
+        zoomContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        contentView.addSubview(zoomContainer)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func bindZoomSource(id: String?, registry: VideoZoomSourceRegistry?) {
+        if let oldID = zoomSourceID, oldID != id || zoomRegistry !== registry {
+            zoomRegistry?.unregister(zoomContainer, for: oldID)
+        }
+        zoomSourceID = id
+        zoomRegistry = registry
+        zoomContainer.restoreGeometryIfAtHome()
+        if let id, let registry {
+            registry.register(zoomContainer, for: id)
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        zoomContainer.restoreGeometryIfAtHome()
+        if let host, host.view.superview === zoomContainer, host.view.frame != zoomContainer.bounds {
+            host.view.frame = zoomContainer.bounds
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        if let zoomSourceID {
+            zoomRegistry?.unregister(zoomContainer, for: zoomSourceID)
+            self.zoomSourceID = nil
+        }
+        zoomRegistry = nil
+        zoomContainer.restoreToHome(reattachIfNeeded: true)
+    }
 
     func setContent(_ content: AnyView) {
         if let host {
@@ -14,9 +59,9 @@ final class PersistentFeedHostingCell: UICollectionViewCell {
             host.safeAreaRegions = []
             host.sizingOptions = []
             host.view.backgroundColor = .clear
-            host.view.frame = contentView.bounds
+            host.view.frame = zoomContainer.bounds
             host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            contentView.addSubview(host.view)
+            zoomContainer.addSubview(host.view)
             self.host = host
             attachHostIfVisible()
         }
@@ -31,6 +76,7 @@ final class PersistentFeedHostingCell: UICollectionViewCell {
             }
         } else {
             attachHostIfVisible()
+            zoomContainer.restoreGeometryIfAtHome()
         }
     }
 

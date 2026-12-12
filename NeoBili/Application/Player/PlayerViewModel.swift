@@ -56,25 +56,27 @@ final class PlayerViewModel {
 
     private(set) var currentTime: Double = 0
     private(set) var duration: Double = 0
-    /// 已经缓冲到的位置，进度条用它画出比播放位置更靠前的浅色区段。
-    private(set) var bufferedTime: Double = 0
+    /// 已经缓冲到的位置（当前 UI 不绘制缓冲条，避免无意义的观测失效）。
+    @ObservationIgnored private(set) var bufferedTime: Double = 0
     private(set) var hasRenderedFirstFrame = false
     private(set) var displayAspectRatio: Double?
     private(set) var decodedVideoWidth: Int?
     private(set) var decodedVideoHeight: Int?
     private(set) var selectedVideoWidth: Int?
     private(set) var selectedVideoHeight: Int?
-    private var hasDecodedAspectRatio = false
+    private(set) var hasDecodedAspectRatio = false
 
-    private var playbackPayload: PlayURLData?
+    private var playbackPayload: PlayURLData? {
+        didSet {
+            availableVideoQualities = playbackPayload?.declaredVideoQualities ?? []
+            availableAudioQualities = Array(Set(playbackPayload?.dash?.allAudio.filter { URL(string: $0.baseUrl) != nil }.map(\.id) ?? []))
+                .sorted { PlaybackQuality.audioRank($0) > PlaybackQuality.audioRank($1) }
+        }
+    }
     private(set) var isSwitchingQuality = false
 
-    var availableVideoQualities: [Int] { playbackPayload?.declaredVideoQualities ?? [] }
-
-    var availableAudioQualities: [Int] {
-        Array(Set(playbackPayload?.dash?.allAudio.filter { URL(string: $0.baseUrl) != nil }.map(\.id) ?? []))
-            .sorted { PlaybackQuality.audioRank($0) > PlaybackQuality.audioRank($1) }
-    }
+    private(set) var availableVideoQualities: [Int] = []
+    private(set) var availableAudioQualities: [Int] = []
 
     private(set) var selectedVideoQuality: Int?
     private(set) var selectedAudioQuality: Int?
@@ -389,6 +391,7 @@ final class PlayerViewModel {
                 }
                 resumeState.prepareForOpen(at: currentTime)
                 try await sourceOpener(session, source, currentTime)
+                if qualityPlaybackIntent == false { session.pause() }
                 return
             }
             let payload = try await playbackURLLoader(bvid, cid)
@@ -410,6 +413,7 @@ final class PlayerViewModel {
             }
             resumeState.prepareForOpen(at: currentTime)
             try await sourceOpener(session, sourceCandidates[0], currentTime)
+            if qualityPlaybackIntent == false { session.pause() }
         } catch {
             guard !isStopped else { return }
             isLoading = false
@@ -750,7 +754,7 @@ final class PlayerViewModel {
             currentTime = position
             reporting.startPlayerBehaviorIfReady(context: reportingContext)
             danmaku?.update(currentTime: position)
-            if abs(position - lastSavedPosition) >= 5 { savePlaybackProgress() }
+            if abs(position - lastSavedPosition) >= 15 { savePlaybackProgress() }
             let checkpoint = reporting.observe(
                 position: position, isActive: isPlaying && !isBuffering,
                 isMiniPlayer: session.surfacePresentation == .mini

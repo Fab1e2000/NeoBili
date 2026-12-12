@@ -39,7 +39,16 @@ public actor DeviceIdentity {
     private var cachedAccessKey: String?
     private var needsAppCredentialMigration = false
     private var fetchTask: Task<Void, Never>?
+    private var cachedAppBuvid: String?
     private var transientAppBuvid: String?
+    private struct DeviceBinKey: Equatable {
+        let buvid: String
+        let guestID: Int64?
+        let fingerprint: String?
+    }
+    private var cachedDeviceBin: (key: DeviceBinKey, value: String)?
+    private var cachedEventSerial: Int?
+    private var persistedEventSerialCeiling: Int = 0
     private let experimentalBuvid: String?
     private let customBuvid: String?
     private let vendorIdentifier: @Sendable () async -> String?
@@ -186,15 +195,25 @@ public actor DeviceIdentity {
         if !AppNetwork.isRegression, let override = defaults.string(forKey: RecommendationExperiment.buvidKey), !override.isEmpty { return override }
         #endif
         let key = "neobili.appBuvid"
-        if let saved = defaults.string(forKey: key), !saved.isEmpty { return saved }
+        if let cachedAppBuvid { return cachedAppBuvid }
+        if let saved = defaults.string(forKey: key), !saved.isEmpty {
+            cachedAppBuvid = saved
+            return saved
+        }
         if let saved = credentials.read(key), !saved.isEmpty {
-            defaults.set(saved, forKey: key); return saved
+            defaults.set(saved, forKey: key)
+            cachedAppBuvid = saved
+            return saved
         }
         let identifier = await vendorIdentifier()
         // Actor re-entry while obtaining UIKit data must not replace a newer identity.
-        if let saved = defaults.string(forKey: key), !saved.isEmpty { return saved }
+        if let saved = defaults.string(forKey: key), !saved.isEmpty {
+            cachedAppBuvid = saved
+            return saved
+        }
         if let value = AppBuvid.generate(idfv: identifier) {
             defaults.set(value, forKey: key); credentials.write(value, key)
+            cachedAppBuvid = value
             return value
         }
         if let transientAppBuvid { return transientAppBuvid }
@@ -216,9 +235,18 @@ public actor DeviceIdentity {
         let fingerprint = await deviceRegistration?.register(buvid: buvid, mid: account.mid,
             accessKey: account.accessKey, headers: headers)
         guard expectedSessionID == loginSessionID else { throw CancellationError() }
-        let device = await AppDeviceMetadata.build(buvid: buvid, guestID: guestID, fingerprint: fingerprint)
-        headers["x-bili-device-bin"] = device.base64EncodedString()
-        guard expectedSessionID == loginSessionID else { throw CancellationError() }
+        let deviceKey = DeviceBinKey(buvid: buvid, guestID: guestID, fingerprint: fingerprint)
+        let deviceBin: String
+        if let cached = cachedDeviceBin, cached.key == deviceKey {
+            deviceBin = cached.value
+        } else {
+            let device = await AppDeviceMetadata.build(buvid: buvid, guestID: guestID, fingerprint: fingerprint)
+            guard expectedSessionID == loginSessionID else { throw CancellationError() }
+            let encoded = device.base64EncodedString()
+            cachedDeviceBin = (deviceKey, encoded)
+            deviceBin = encoded
+        }
+        headers["x-bili-device-bin"] = deviceBin
         let scope = (cachedTelemetryEpoch ?? "") + "|" + buvid
         if let ticket = await ticketService?.cachedTicket(scope: scope, headers: headers, accessKey: account.accessKey) {
             headers["x-bili-ticket"] = ticket
@@ -255,9 +283,23 @@ public actor DeviceIdentity {
         var snapshot = try await appDeviceSnapshot(expectedSessionID: expectedSessionID)
         guard expectedSessionID == loginSessionID else { throw CancellationError() }
         let key = "neobili.neuron.eventSerial"
-        let old = eventSerialDefaults.integer(forKey: key)
-        let next = old >= 0 && old < Int.max ? old + 1 : 1
-        eventSerialDefaults.set(next, forKey: key)
+        let current: Int
+        if let cachedEventSerial {
+            current = cachedEventSerial
+        } else {
+            let persisted = eventSerialDefaults.integer(forKey: key)
+            current = persisted
+            persistedEventSerialCeiling = persisted
+        }
+        let next = current >= 0 && current < Int.max ? current + 1 : 1
+        cachedEventSerial = next
+        // Reserve sequence numbers in blocks of 50 so scrolling exposure events avoid
+        // dirtying UserDefaults on every card while remaining strictly monotonic across relaunches.
+        if next > persistedEventSerialCeiling || next == 1 {
+            let ceiling = next <= Int.max - 50 ? next + 49 : Int.max
+            eventSerialDefaults.set(ceiling, forKey: key)
+            persistedEventSerialCeiling = ceiling
+        }
         snapshot.eventSerial = next
         return snapshot
     }

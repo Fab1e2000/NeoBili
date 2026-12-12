@@ -5,19 +5,6 @@ import Observation
 @MainActor
 @Observable
 final class LiveFeedModel {
-    enum Source: String, CaseIterable, Hashable, Sendable {
-        case recommended
-        case following
-
-        var title: String {
-            switch self {
-            case .recommended: String(localized: "推荐")
-            case .following: String(localized: "关注")
-            }
-        }
-    }
-
-    private(set) var source: Source = .recommended
     private(set) var rooms: [LiveRoom] = []
     private(set) var isLoading = false
     private(set) var isLoadingMore = false
@@ -39,31 +26,18 @@ final class LiveFeedModel {
     @ObservationIgnored private var sourcePageSignatures: Set<Set<Int>> = []
     @ObservationIgnored private var accountSessionID: UUID?
     @ObservationIgnored private var accountIsLoggedIn = false
-    @ObservationIgnored private let loader: @Sendable (Source, Int) async throws -> LiveRoomPage
+    @ObservationIgnored private let loader: @Sendable (Int) async throws -> LiveRoomPage
 
-    init(loader: @escaping @Sendable (Source, Int) async throws -> LiveRoomPage = { source, page in
-        switch source {
-        case .recommended: try await ApplicationServices.live.streaming.recommended(page: page)
-        case .following: try await ApplicationServices.live.streaming.followed(page: page)
-        }
+    init(loader: @escaping @Sendable (Int) async throws -> LiveRoomPage = { page in
+        try await ApplicationServices.live.streaming.recommended(page: page)
     }) {
         self.loader = loader
-    }
-
-    /// Selection changes invalidate responses immediately, before SwiftUI starts
-    /// the new .task. Even a transport that ignores cancellation cannot restore
-    /// another category's rooms or pagination state.
-    func select(_ source: Source) {
-        guard self.source != source else { return }
-        self.source = source
-        reset()
     }
 
     func synchronizeAccount(sessionID: UUID, isLoggedIn: Bool) {
         guard accountSessionID != sessionID || accountIsLoggedIn != isLoggedIn else { return }
         accountSessionID = sessionID
         accountIsLoggedIn = isLoggedIn
-        if !isLoggedIn, source == .following { source = .recommended }
         reset()
     }
 
@@ -77,7 +51,6 @@ final class LiveFeedModel {
         let requestID = UUID()
         generation = requestID
         stagedRefresh = nil
-        let requestedSource = source
         isLoading = true
         isLoadingMore = false
         errorMessage = nil
@@ -86,7 +59,7 @@ final class LiveFeedModel {
 
         do {
             guard let result = try await loadVisiblePage(
-                source: requestedSource, startingAt: 1, excluding: [], signatures: [], requestID: requestID
+                startingAt: 1, excluding: [], signatures: [], requestID: requestID
             ) else { return }
             if staged {
                 stagedRefresh = result
@@ -100,7 +73,7 @@ final class LiveFeedModel {
     }
 
     /// Refresh keeps the old cards until their existing video-card exit effect
-    /// finishes. A source/account change discards this pending snapshot.
+    /// finishes. An account change discards this pending snapshot.
     func commitStagedRefresh() {
         guard let result = stagedRefresh else { return }
         stagedRefresh = nil
@@ -120,7 +93,6 @@ final class LiveFeedModel {
         guard loadedPage > 0, hasMore, !isLoading, !isLoadingMore,
               stagedRefresh == nil, !Task.isCancelled else { return }
         let requestID = generation
-        let requestedSource = source
         let nextPage = loadedPage + 1
         isLoadingMore = true
         paginationError = nil
@@ -128,7 +100,7 @@ final class LiveFeedModel {
 
         do {
             guard let result = try await loadVisiblePage(
-                source: requestedSource, startingAt: nextPage, excluding: Set(rooms.map(\.id)),
+                startingAt: nextPage, excluding: Set(rooms.map(\.id)),
                 signatures: sourcePageSignatures, requestID: requestID,
                 onSkippedPage: { page, signature in
                     // A retry can resume after pages that already returned successfully.
@@ -167,17 +139,17 @@ final class LiveFeedModel {
         entranceGeneration += 1
     }
 
-    /// Following pagination counts offline rooms too. An empty visible page is
+    /// A page can contain only previously seen rooms. An empty visible page is
     /// not the end; continue until a page adds a room, the server ends the list,
     /// or an actually empty/repeated source page proves there is no progress.
-    private func loadVisiblePage(source: Source, startingAt page: Int, excluding existing: Set<Int>,
+    private func loadVisiblePage(startingAt page: Int, excluding existing: Set<Int>,
                                  signatures: Set<Set<Int>>, requestID: UUID,
                                  onSkippedPage: ((Int, Set<Int>) -> Void)? = nil) async throws -> PageBatch? {
         var page = page
         var signatures = signatures
         while true {
             try Task.checkCancellation()
-            let result = try await loader(source, page)
+            let result = try await loader(page)
             guard generation == requestID, !Task.isCancelled else { return nil }
             let signature = Set((result.sourceRoomIDs ?? result.rooms.map(\.roomID)).filter { $0 > 0 })
             guard !signature.isEmpty, signatures.insert(signature).inserted else {

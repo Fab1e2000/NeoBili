@@ -1,13 +1,13 @@
 import Foundation
 
 public struct LiveService: Sendable {
-    public var recommendedOperation: @Sendable (Int) async throws -> LiveRoomPage = { _ in throw ServiceError.unconfigured("Live.recommended") }
-    public var followedOperation: @Sendable (Int) async throws -> LiveRoomPage = { _ in throw ServiceError.unconfigured("Live.followed") }
-    public var followedUsersOperation: @Sendable () async throws -> LiveRoomPage = { throw ServiceError.unconfigured("Live.followedUsers") }
-    public var roomInfoOperation: @Sendable (Int) async throws -> LiveRoom = { _ in throw ServiceError.unconfigured("Live.roomInfo") }
-    public var danmuInfoOperation: @Sendable (Int) async throws -> LiveDanmuInfoPayload = { _ in throw ServiceError.unconfigured("Live.danmuInfo") }
-    public var superChatListOperation: @Sendable (Int) async throws -> [[String: Any]] = { _ in throw ServiceError.unconfigured("Live.superChatList") }
-    public var playbackOperation: @Sendable (Int, Int) async throws -> LivePlayback = { _, _ in throw ServiceError.unconfigured("Live.playback") }
+    public var recommendedOperation: @Sendable (Int) async throws -> LiveRoomPage
+    public var followedOperation: @Sendable (Int) async throws -> LiveRoomPage
+    public var followedUsersOperation: @Sendable () async throws -> LiveRoomPage
+    public var roomInfoOperation: @Sendable (Int) async throws -> LiveRoom
+    public var danmuInfoOperation: @Sendable (Int) async throws -> LiveDanmuInfoPayload
+    public var superChatListOperation: @Sendable (Int) async throws -> [[String: Any]]
+    public var playbackOperation: @Sendable (Int, Int) async throws -> LivePlayback
 
     public func recommended(page: Int = 1) async throws -> LiveRoomPage {
         try await recommendedOperation(page)

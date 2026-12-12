@@ -16,49 +16,31 @@ enum CommentTimeLinks {
     )
     private static let linkDetector = try! NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-    private final class CachedText: NSObject {
-        let value: AttributedString
-        init(_ value: AttributedString) { self.value = value }
-    }
-
-    // NSCache is thread-safe and bounded; no font, theme or playback handler is cached.
-    nonisolated(unsafe) private static let preparedText: NSCache<NSString, CachedText> = {
-        let cache = NSCache<NSString, CachedText>()
-        cache.countLimit = 512
-        cache.totalCostLimit = 2 * 1024 * 1024
-        return cache
-    }()
-
     static func matches(in text: String) -> [Match] {
         guard text.contains(":") || text.contains("：") else { return [] }
         let full = NSRange(text.startIndex..., in: text)
         let candidates = pattern.matches(in: text, range: full)
         guard !candidates.isEmpty else { return [] }
         let links = linkDetector.matches(in: text, range: full).map(\.range)
-        return candidates.compactMap { match in
+        return filterCandidates(candidates, in: text, excludingLinkRanges: links)
+    }
+
+    static func matches(in text: String, excludingLinkRanges links: [NSRange]) -> [Match] {
+        guard text.contains(":") || text.contains("：") else { return [] }
+        let full = NSRange(text.startIndex..., in: text)
+        let candidates = pattern.matches(in: text, range: full)
+        guard !candidates.isEmpty else { return [] }
+        return filterCandidates(candidates, in: text, excludingLinkRanges: links)
+    }
+
+    private static func filterCandidates(_ candidates: [NSTextCheckingResult], in text: String,
+                                         excludingLinkRanges links: [NSRange]) -> [Match] {
+        candidates.compactMap { match in
             guard !links.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
                   let range = Range(match.range, in: text) else { return nil }
             let parts = text[range].split(whereSeparator: { $0 == ":" || $0 == "：" }).compactMap { Int($0) }
             return Match(range: match.range, seconds: parts.reduce(0) { $0 * 60 + $1 })
         }
-    }
-
-    static func attributed(_ text: String) -> AttributedString {
-        let key = text as NSString
-        if let cached = preparedText.object(forKey: key) { return cached.value }
-        var result = AttributedString()
-        var cursor = text.startIndex
-        for match in matches(in: text) {
-            guard let range = Range(match.range, in: text) else { continue }
-            result += AttributedString(text[cursor..<range.lowerBound])
-            var time = AttributedString(text[range])
-            time.link = URL(string: "neobili://comment-time/\(match.seconds)")
-            result += time
-            cursor = range.upperBound
-        }
-        result += AttributedString(text[cursor...])
-        preparedText.setObject(CachedText(result), forKey: key, cost: text.utf16.count * 8 + 128)
-        return result
     }
 
     static func seconds(from url: URL) -> Double? {

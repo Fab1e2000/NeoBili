@@ -3,7 +3,7 @@ import Foundation
 
 extension BiliAPI {
     /// 观看历史按游标翻页：首页 max=0 / view_at=0，之后带上上一页返回的游标。
-    static func historyPage(max: Int, viewAt: Int, client: APIClient) async throws -> HistoryCursorPage {
+    func historyPage(max: Int, viewAt: Int) async throws -> HistoryCursorPage {
         try await client.get(
             path: "x/web-interface/history/cursor",
             params: [
@@ -16,9 +16,8 @@ extension BiliAPI {
     }
 
     /// Cookie 登录使用的网页观看心跳。UGC type=3，played_time 为秒数，播完传 -1；缺少 CSRF 时跳过。
-    static func reportWatchProgress(bvid: String, cid: Int, playedTime: Double,
-                                    expectedSessionID: UUID, client: APIClient,
-                                    identity: DeviceIdentity) async throws {
+    func reportWatchProgress(bvid: String, cid: Int, playedTime: Double,
+                             expectedSessionID: UUID) async throws {
         guard !bvid.isEmpty, cid > 0, playedTime.isFinite,
               playedTime == -1 || (playedTime >= 1 && playedTime < Double(Int.max)) else { return }
         let account = await identity.authenticatedRequestSnapshot()
@@ -38,7 +37,7 @@ extension BiliAPI {
     }
 
     /// 删除单条观看历史，kid 使用「业务名_条目号」。
-    static func deleteHistory(kid: String, expectedSessionID: UUID? = nil, client: APIClient, identity: DeviceIdentity) async throws {
+    func deleteHistory(kid: String, expectedSessionID: UUID? = nil) async throws {
         let csrf = await identity.csrfToken ?? ""
         try await client.post(
             path: "x/v2/history/delete",
@@ -54,9 +53,8 @@ extension PlaybackWatchReport {
 extension BiliAPI {
     /// App 授权存在时使用移动心跳与独立历史同步，不再同时发网页心跳。
     @discardableResult
-    static func reportAppWatch(bvid: String, aid: Int, cid: Int, report: PlaybackWatchReport,
-                               expectedSessionID: UUID, client: APIClient,
-                               identity: DeviceIdentity) async throws -> Int? {
+    func reportAppWatch(bvid: String, aid: Int, cid: Int, report: PlaybackWatchReport,
+                        expectedSessionID: UUID) async throws -> Int? {
         guard aid > 0, cid > 0, report.watchedTime.isFinite,
               (report.delivery == .start ? report.watchedTime == 0 : report.watchedTime > 0),
               report.position.isFinite,
@@ -67,10 +65,9 @@ extension BiliAPI {
             guard report.delivery != .start else { return nil }
             // Cookie-only 登录仍保留旧的历史同步通道。
             try await reportWatchProgress(bvid: bvid, cid: cid, playedTime: report.position,
-                                          expectedSessionID: expectedSessionID, client: client, identity: identity)
+                                          expectedSessionID: expectedSessionID)
             return nil
         }
-        let headers = try await identity.appRequestHeaders(expectedSessionID: expectedSessionID)
         var form = report.mobileParameters
         form["aid"] = String(aid); form["cid"] = String(cid)
         if let mid = account.mid { form["mid"] = String(mid) }
@@ -78,29 +75,43 @@ extension BiliAPI {
             ? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() : report.playbackSession
         form["session"] = playbackSession
         form["sessionID"] = playbackSession
-        var firstError: Error?
-        var serverTimestamp: Int?
-        if report.delivery != .checkpoint {
-            do {
-                let response: AppWatchAcknowledgement = try await client.postAppData(path: "x/report/heartbeat/mobile", form: form,
-                    expectedSessionID: expectedSessionID, usesAPIHost: true, headers: headers)
-                serverTimestamp = response.ts.flatMap { $0 > 0 ? $0 : nil }
-            } catch { firstError = error }
+        if report.delivery == .start {
+            // Zero start is mobile-only; it must not reset an existing history position.
+            let response: AppWatchAcknowledgement = try await client.postAppData(path: "x/report/heartbeat/mobile", form: form,
+                expectedSessionID: expectedSessionID, usesAPIHost: true, headers: [:])
+            return response.ts.flatMap { $0 > 0 ? $0 : nil }
         }
-        // Zero start is mobile-only; it must not reset an existing history position.
-        guard report.delivery != .start else {
-            if let firstError { throw firstError }
-            return serverTimestamp
-        }
-        // 心跳失败也仍尝试写历史；写操作不自动重试，超时不代表服务端未接收。
         let history = AppWatchProtocol.historyParameters(aid: aid, cid: cid, report: report,
             deviceTimestamp: Int(Date().timeIntervalSince1970))
-        do {
+        if report.delivery == .checkpoint {
             try await client.postApp(path: "x/v2/history/report", form: history,
-                expectedSessionID: expectedSessionID, usesAPIHost: true, headers: headers)
-        } catch { if firstError == nil { firstError = error } }
-        if let firstError { throw firstError }
-        return serverTimestamp
+                expectedSessionID: expectedSessionID, usesAPIHost: true, headers: [:])
+            return nil
+        }
+        // 心跳和历史同步互相独立，并行发送降低离场延迟；任一失败不影响另一条上报。
+        let mobileForm = form
+        async let mobileResult: Result<Int?, Error> = {
+            do {
+                let response: AppWatchAcknowledgement = try await client.postAppData(path: "x/report/heartbeat/mobile", form: mobileForm,
+                    expectedSessionID: expectedSessionID, usesAPIHost: true, headers: [:])
+                return .success(response.ts.flatMap { $0 > 0 ? $0 : nil })
+            } catch { return .failure(error) }
+        }()
+        async let historyError: Error? = {
+            do {
+                try await client.postApp(path: "x/v2/history/report", form: history,
+                    expectedSessionID: expectedSessionID, usesAPIHost: true, headers: [:])
+                return nil
+            } catch { return error }
+        }()
+        let (mobile, histErr) = await (mobileResult, historyError)
+        switch mobile {
+        case .success(let serverTimestamp):
+            if let histErr { throw histErr }
+            return serverTimestamp
+        case .failure(let mobileErr):
+            throw mobileErr
+        }
     }
 }
 

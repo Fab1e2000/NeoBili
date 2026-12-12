@@ -1,647 +1,9 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
-    "卡顿诊断": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stall Diagnostics"
-          }
-        }
-      }
+    "": {
+      "shouldTranslate": false
     },
-    "监测前台卡顿": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Monitor foreground stalls"
-          }
-        }
-      }
-    },
-    "导出卡顿报告": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export stall report"
-          }
-        }
-      }
-    },
-    "尚无卡顿记录": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No stalls recorded yet"
-          }
-        }
-      }
-    },
-    "卡顿报告导出失败，请重试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not export the stall report. Please try again."
-          }
-        }
-      }
-    },
-    "缓存": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Downloads"
-          }
-        }
-      }
-    },
-    "离线缓存": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Offline Downloads"
-          }
-        }
-      }
-    },
-    "正在加载安全验证": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading verification"
-          }
-        }
-      }
-    },
-    "安全验证加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load verification"
-          }
-        }
-      }
-    },
-    "当前没有网络连接。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You're offline."
-          }
-        }
-      }
-    },
-    "请求超时，请稍后重试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The request timed out. Try again later."
-          }
-        }
-      }
-    },
-    "回复加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load replies"
-          }
-        }
-      }
-    },
-    "无法加载更多回复": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load more replies"
-          }
-        }
-      }
-    },
-    "评论未能更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to update comments"
-          }
-        }
-      }
-    },
-    "无法加载更多评论": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load more comments"
-          }
-        }
-      }
-    },
-    "视频详情加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load video details"
-          }
-        }
-      }
-    },
-    "热搜加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load trending searches"
-          }
-        }
-      }
-    },
-    "无法加载更多搜索结果": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load more search results"
-          }
-        }
-      }
-    },
-    "无法加载更多直播": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load more live streams"
-          }
-        }
-      }
-    },
-    "关注列表加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load followed creators"
-          }
-        }
-      }
-    },
-    "无法加载更多关注": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load more followed creators"
-          }
-        }
-      }
-    },
-    "动态加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load posts"
-          }
-        }
-      }
-    },
-    "投稿加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load uploads"
-          }
-        }
-      }
-    },
-    "收藏夹加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load favorite folders"
-          }
-        }
-      }
-    },
-    "无法加载更多历史记录": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load more watch history"
-          }
-        }
-      }
-    },
-    "无法加载更多收藏视频": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load more favorite videos"
-          }
-        }
-      }
-    },
-    "稍后再看未能刷新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to refresh Watch Later"
-          }
-        }
-      }
-    },
-    "无法加载更多稍后再看视频": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load more Watch Later videos"
-          }
-        }
-      }
-    },
-    "推荐未能刷新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to refresh recommendations"
-          }
-        }
-      }
-    },
-    "推荐加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load recommendations"
-          }
-        }
-      }
-    },
-    "动态未能刷新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to refresh posts"
-          }
-        }
-      }
-    },
-    "直播列表未能刷新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to refresh live streams"
-          }
-        }
-      }
-    },
-    "相关视频加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load related videos"
-          }
-        }
-      }
-    },
-    "无法加载更多相关视频": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load more related videos"
-          }
-        }
-      }
-    },
-    "暂时无法与哔哩哔哩建立安全连接，请稍后重试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A secure connection to Bilibili couldn't be established. Try again later."
-          }
-        }
-      }
-    },
-    "请检查网络连接后重试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check your connection and try again."
-          }
-        }
-      }
-    },
-    "UP 主": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "UP"
-          }
-        }
-      }
-    },
-    "置顶": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pinned"
-          }
-        }
-      }
-    },
-    "UP 主觉得很赞": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Liked by uploader"
-          }
-        }
-      }
-    },
-    "UP 主回复过": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Replied by uploader"
-          }
-        }
-      }
-    },
-    "热门": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hot"
-          }
-        }
-      }
-    },
-    "最新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Latest"
-          }
-        }
-      }
-    },
-    "评论排序": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sort comments"
-          }
-        }
-      }
-    },
-    "评论排序，%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sort comments, %@"
-          }
-        }
-      }
-    },
-    "复制全文": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy full text"
-          }
-        }
-      }
-    },
-    "已复制全文": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Full text copied"
-          }
-        }
-      }
-    },
-    "删除评论": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete comment"
-          }
-        }
-      }
-    },
-    "删除这条评论？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete this comment?"
-          }
-        }
-      }
-    },
-    "删除后无法恢复。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This cannot be undone."
-          }
-        }
-      }
-    },
-    "评论已删除": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Comment deleted"
-          }
-        }
-      }
-    },
-    "删除失败：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t delete: %@"
-          }
-        }
-      }
-    },
-    "查看%@的主页": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View %@’s profile"
-          }
-        }
-      }
-    },
-    "设备编号与推荐": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Device ID and recommendations"
-          }
-        }
-      }
-    },
-    "知道了": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Got it"
-          }
-        }
-      }
-    },
-    "设备编号（BUVID）可能影响推荐流。想尝试让推荐更接近官方 App，可通过抓包查看自己官方 App 请求头中的 buvid，复制后在此填写并保存，再退出并重新打开 NeoBili。仅使用自己的编号；使用相同编号也不能保证推荐完全一致。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your device ID (BUVID) may affect recommendations. To try recommendations closer to the official app, capture requests from your own official app and copy the buvid request header. Enter and save it here, then quit and reopen NeoBili. Use only your own ID; matching IDs do not guarantee identical recommendations."
-          }
-        }
-      }
-    },
-    "切换后重新打开应用生效。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reopen the app to apply changes."
-          }
-        }
-      }
-    },
-    "App 授权已失效，请重新授权。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "App authorization has expired. Please authorize again."
-          }
-        }
-      }
-    },
-    "移动端推荐需要当前账号的验证码授权。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mobile recommendations require SMS authorization for the current account."
-          }
-        }
-      }
-    },
-    "留空使用默认编号，保存后重新打开应用生效。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leave blank to use the default ID. Reopen the app after saving."
-          }
-        }
-      }
-    },
-    "切换后完全退出并重新打开应用生效。混合推荐交错显示移动端与网页结果，并去除重复视频。移动端沿用当前 iOS 登录身份。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Changes take effect after quitting and reopening the app. Mixed recommendations interleave mobile and web results and remove duplicates. Mobile requests use your current iOS login."
-          }
-        }
-      }
-    },
-    "混合推荐": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mixed recommendations"
-          }
-        }
-      }
-    },
-    "网页推荐": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Web recommendations"
-          }
-        }
-      }
-    },
-    "移动端推荐": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mobile recommendations"
-          }
-        }
-      }
-    },
-    "推荐来源": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recommendation source"
-          }
-        }
-      }
-    },
-    "": {},
     "，正在直播": {
       "localizations": {
         "en": {
@@ -684,11 +46,38 @@
       }
     },
     "%.1f 硬币": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "%.1f coins"
+          }
+        }
+      }
+    },
+    "%.1f硬币": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.1f Coins"
+          }
+        }
+      }
+    },
+    "%@ · %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
           }
         }
       }
@@ -710,6 +99,7 @@
       }
     },
     "%@ %@": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -784,6 +174,7 @@
       }
     },
     "%@ 人气": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -810,6 +201,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ votes"
+          }
+        }
+      }
+    },
+    "%@ 等 %lld 项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (%lld total)"
           }
         }
       }
@@ -862,6 +263,16 @@
         }
       }
     },
+    "%@，正在直播": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, live now"
+          }
+        }
+      }
+    },
     "%@%lld 秒 · 松开跳转": {
       "localizations": {
         "en": {
@@ -883,7 +294,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ popularity"
+            "value": "%@ viewers"
           }
         }
       }
@@ -935,6 +346,7 @@
       }
     },
     "%@的个人空间": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -997,6 +409,7 @@
       }
     },
     "%lld pt": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1007,6 +420,7 @@
       }
     },
     "%lld pt · %@": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1053,6 +467,7 @@
       }
     },
     "%lld 点": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1078,6 +493,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Resend in %lld seconds"
+          }
+        }
+      }
+    },
+    "%lld 集 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld episodes · %@"
           }
         }
       }
@@ -1113,6 +538,7 @@
       }
     },
     "%lld个月前": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1133,6 +559,7 @@
       }
     },
     "%lld天前": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1162,7 +589,11 @@
         }
       }
     },
+    "2×": {
+      "shouldTranslate": false
+    },
     "720P 60帧": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1173,6 +604,7 @@
       }
     },
     "1080P 60帧": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1183,6 +615,7 @@
       }
     },
     "1080P 高码率": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1193,6 +626,7 @@
       }
     },
     "App 内统一使用这里的文字大小，不跟随系统设置。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1202,7 +636,18 @@
         }
       }
     },
+    "App 授权已失效，请重新授权。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App authorization has expired. Please authorize again."
+          }
+        }
+      }
+    },
     "App 授权未完成，请到「设置 → 推荐流」使用验证码授权": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1223,6 +668,7 @@
       }
     },
     "App 登录凭据已失效，请使用当前账号的短信验证码重新授权。网页登录状态已保留。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1232,8 +678,26 @@
         }
       }
     },
-    "App 登录授权已失效": {},
-    "App 登录授权已失效，请使用当前账号的短信验证码重新授权。网页登录状态已保留。": {},
+    "App 登录授权已失效": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Authorization Expired"
+          }
+        }
+      }
+    },
+    "App 登录授权已失效，请使用当前账号的短信验证码重新授权。网页登录状态已保留。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App authorization has expired. Please reauthorize with an SMS code for your current account. Your web session is preserved."
+          }
+        }
+      }
+    },
     "Bilibili 视频": {
       "localizations": {
         "en": {
@@ -1286,6 +750,16 @@
         }
       }
     },
+    "GitHub Releases（默认）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub Releases (Default)"
+          }
+        }
+      }
+    },
     "Hi-Res 无损": {
       "localizations": {
         "en": {
@@ -1295,6 +769,9 @@
           }
         }
       }
+    },
+    "http://192.168.x.x:port/description.xml": {
+      "shouldTranslate": false
     },
     "LIVE": {
       "localizations": {
@@ -1307,6 +784,7 @@
       }
     },
     "LV%lld": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1325,6 +803,9 @@
           }
         }
       }
+    },
+    "NeoBili v%@": {
+      "shouldTranslate": false
     },
     "NeoBili 自身编号": {
       "localizations": {
@@ -1347,6 +828,7 @@
       }
     },
     "setting.off": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1388,7 +870,38 @@
         }
       }
     },
+    "UP 主": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UP"
+          }
+        }
+      }
+    },
+    "UP 主合集": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UP's Collection"
+          }
+        }
+      }
+    },
+    "UP 主回复过": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replied by uploader"
+          }
+        }
+      }
+    },
     "UP 主空间": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1397,6 +910,19 @@
           }
         }
       }
+    },
+    "UP 主觉得很赞": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Liked by uploader"
+          }
+        }
+      }
+    },
+    "v%@": {
+      "shouldTranslate": false
     },
     "三连成功": {
       "localizations": {
@@ -1429,11 +955,64 @@
       }
     },
     "下次打开 App 时生效。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Takes effect the next time you open the app."
+          }
+        }
+      }
+    },
+    "下载 IPA 并分享到签名工具": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download IPA & Share to Signer"
+          }
+        }
+      }
+    },
+    "下载中 %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading %lld"
+          }
+        }
+      }
+    },
+    "下载安装包失败（HTTP %lld）。": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Package download failed (HTTP %lld)."
+          }
+        }
+      }
+    },
+    "下载并替换": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download & Replace"
+          }
+        }
+      }
+    },
+    "下载的安装包为空。": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloaded package is empty."
           }
         }
       }
@@ -1549,6 +1128,7 @@
       }
     },
     "低于所选值的推荐会被隐藏。已关注 UP 发布的内容可以不受这些条件和标题关键词影响。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1559,6 +1139,7 @@
       }
     },
     "你关注的 UP 主最近没有更新。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1569,6 +1150,7 @@
       }
     },
     "使用 | 隔开，如：尝试|测试。标题或分区名包含这些词的推荐会被隐藏；网页端推荐不提供分区名，分区关键词只对 App 端推荐生效。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1578,13 +1160,93 @@
         }
       }
     },
-    "保存": {},
+    "使用蜂窝": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Cellular"
+          }
+        }
+      }
+    },
+    "保存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save"
+          }
+        }
+      }
+    },
+    "保存图片": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Image"
+          }
+        }
+      }
+    },
+    "保存失败，请稍后重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't save. Please try again later"
+          }
+        }
+      }
+    },
+    "倒序": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descending"
+          }
+        }
+      }
+    },
+    "允许使用蜂窝网络？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Cellular Data?"
+          }
+        }
+      }
+    },
+    "允许此任务": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow for This Task"
+          }
+        }
+      }
+    },
     "全屏": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Full Screen"
+          }
+        }
+      }
+    },
+    "全选": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select All"
           }
         }
       }
@@ -1629,6 +1291,16 @@
         }
       }
     },
+    "公开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public"
+          }
+        }
+      }
+    },
     "关于": {
       "localizations": {
         "en": {
@@ -1659,6 +1331,26 @@
         }
       }
     },
+    "关注列表加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load followed creators"
+          }
+        }
+      }
+    },
+    "关注状态加载中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading follow status"
+          }
+        }
+      }
+    },
     "关注状态尚未加载，请重试": {
       "localizations": {
         "en": {
@@ -1670,6 +1362,7 @@
       }
     },
     "关注的主播暂未开播": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1699,6 +1392,16 @@
         }
       }
     },
+    "关闭 Hi-Res 音质": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn Off Hi-Res Audio"
+          }
+        }
+      }
+    },
     "关闭动态": {
       "localizations": {
         "en": {
@@ -1720,6 +1423,7 @@
       }
     },
     "关闭后打开视频详情页只加载页面内容，点击播放键后才开始播放。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1730,11 +1434,22 @@
       }
     },
     "关闭后改用网页端推荐。若网页端推荐不太符合预期，可切换回 App 端推荐。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "When off, Home uses web recommendations. If those don't match what you expect, switch back to App recommendations."
+          }
+        }
+      }
+    },
+    "关闭字幕": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
           }
         }
       }
@@ -1820,11 +1535,22 @@
       }
     },
     "最小": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Smallest"
+          }
+        }
+      }
+    },
+    "最新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest"
           }
         }
       }
@@ -1839,12 +1565,32 @@
         }
       }
     },
+    "最近使用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently Used"
+          }
+        }
+      }
+    },
     "写下你的评论…": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Write a comment…"
+          }
+        }
+      }
+    },
+    "写入混流文件头失败（%d）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to write muxer file header (%d)"
           }
         }
       }
@@ -1860,6 +1606,7 @@
       }
     },
     "分P": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1930,11 +1677,22 @@
       }
     },
     "分区关键词": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Category Keywords"
+          }
+        }
+      }
+    },
+    "分区关键词（使用 | 隔开）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Category keywords (separated by |)"
           }
         }
       }
@@ -1949,6 +1707,78 @@
         }
       }
     },
+    "分集加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load episodes"
+          }
+        }
+      }
+    },
+    "分集排序": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Episode Order"
+          }
+        }
+      }
+    },
+    "切换后完全退出并重新打开应用生效。混合推荐交错显示移动端与网页结果，并去除重复视频。移动端沿用当前 iOS 登录身份。": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes take effect after quitting and reopening the app. Mixed recommendations interleave mobile and web results and remove duplicates. Mobile requests use your current iOS login."
+          }
+        }
+      }
+    },
+    "切换后重新打开 NeoBili 生效。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen NeoBili for changes to take effect."
+          }
+        }
+      }
+    },
+    "切换后重新打开应用生效。": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen the app to apply changes."
+          }
+        }
+      }
+    },
+    "切换投屏设备": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch Cast Device"
+          }
+        }
+      }
+    },
+    "切换设备": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch Device"
+          }
+        }
+      }
+    },
     "刚刚": {
       "localizations": {
         "en": {
@@ -1959,7 +1789,38 @@
         }
       }
     },
+    "删除": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        }
+      }
+    },
+    "删除 %lld 项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete %lld Items"
+          }
+        }
+      }
+    },
+    "删除「%@」？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete “%@”?"
+          }
+        }
+      }
+    },
     "删除「%@」后，里面的 %lld 个内容也会一并消失。可在提示中撤销，提交后无法恢复。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1975,12 +1836,62 @@
         }
       }
     },
+    "删除后无法恢复。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This cannot be undone."
+          }
+        }
+      }
+    },
+    "删除失败：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t delete: %@"
+          }
+        }
+      }
+    },
     "删除收藏夹": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Delete Folder"
+          }
+        }
+      }
+    },
+    "删除整组": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Group"
+          }
+        }
+      }
+    },
+    "删除缓存？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Download?"
+          }
+        }
+      }
+    },
+    "删除评论": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete comment"
           }
         }
       }
@@ -1995,12 +1906,42 @@
         }
       }
     },
+    "删除这条评论？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this comment?"
+          }
+        }
+      }
+    },
+    "刷新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh"
+          }
+        }
+      }
+    },
     "刷新关注动态": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Refresh Following Posts"
+          }
+        }
+      }
+    },
+    "刷新历史记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh History"
           }
         }
       }
@@ -2015,6 +1956,26 @@
         }
       }
     },
+    "刷新收藏夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh Favorites"
+          }
+        }
+      }
+    },
+    "刷新收藏夹内容": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh Folder"
+          }
+        }
+      }
+    },
     "刷新直播": {
       "localizations": {
         "en": {
@@ -2025,7 +1986,28 @@
         }
       }
     },
+    "刷新稍后再看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh Watch Later"
+          }
+        }
+      }
+    },
+    "前往 GitHub Releases": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open GitHub Releases"
+          }
+        }
+      }
+    },
     "加载中": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -2036,6 +2018,7 @@
       }
     },
     "加载失败": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -2065,7 +2048,18 @@
         }
       }
     },
+    "动态加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load posts"
+          }
+        }
+      }
+    },
     "动态卡片": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -2075,12 +2069,43 @@
         }
       }
     },
+    "动态未能刷新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to refresh posts"
+          }
+        }
+      }
+    },
     "动画": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Animations"
+          }
+        }
+      }
+    },
+    "卡顿报告导出失败，请重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not export the stall report. Please try again."
+          }
+        }
+      }
+    },
+    "卡顿诊断": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stall Diagnostics"
           }
         }
       }
@@ -2116,6 +2141,7 @@
       }
     },
     "原位淡入": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -2136,6 +2162,7 @@
       }
     },
     "原画": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -2185,6 +2212,16 @@
         }
       }
     },
+    "发现新版本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Available"
+          }
+        }
+      }
+    },
     "发送弹幕": {
       "localizations": {
         "en": {
@@ -2225,12 +2262,42 @@
         }
       }
     },
+    "取消下载": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Download"
+          }
+        }
+      }
+    },
     "取消不喜欢": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Undo Dislike"
+          }
+        }
+      }
+    },
+    "取消全选": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deselect All"
+          }
+        }
+      }
+    },
+    "取消关注": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unfollow"
           }
         }
       }
@@ -2251,6 +2318,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cancel Timer"
+          }
+        }
+      }
+    },
+    "取消忽略此版本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Skipping This Version"
           }
         }
       }
@@ -2295,122 +2372,22 @@
         }
       }
     },
-    "合集 · %lld 集": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collection · %lld ep."
-          }
-        }
-      }
-    },
-    "系列 · %lld 集": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Series · %lld ep."
-          }
-        }
-      }
-    },
-    "没有合集和系列": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Collections or Series"
-          }
-        }
-      }
-    },
-    "合集和系列加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t load collections and series"
-          }
-        }
-      }
-    },
-    "更多合集和系列加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t load more collections or series"
-          }
-        }
-      }
-    },
-    "分集排序": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Episode Order"
-          }
-        }
-      }
-    },
-    "正序": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ascending"
-          }
-        }
-      }
-    },
-    "倒序": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Descending"
-          }
-        }
-      }
-    },
-    "分集加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t load episodes"
-          }
-        }
-      }
-    },
-    "更多分集加载失败": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t load more episodes"
-          }
-        }
-      }
-    },
-    "没有分集": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Episodes"
-          }
-        }
-      }
-    },
     "合集 · %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Collection · %@"
+          }
+        }
+      }
+    },
+    "合集 · %lld 集": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collection · %lld ep."
           }
         }
       }
@@ -2427,6 +2404,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "合集 %1$@，%2$@，展开分集列表"
+          }
+        }
+      }
+    },
+    "合集和系列加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load collections and series"
+          }
+        }
+      }
+    },
+    "名称": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
           }
         }
       }
@@ -2452,6 +2449,7 @@
       }
     },
     "响应缺少 data 字段": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -2487,6 +2485,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reply"
+          }
+        }
+      }
+    },
+    "回复加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load replies"
           }
         }
       }
@@ -2531,12 +2539,43 @@
         }
       }
     },
+    "图片尚未加载完成": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image is still loading"
+          }
+        }
+      }
+    },
+    "在 %@ 中更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update in %@"
+          }
+        }
+      }
+    },
     "填写后保存并持续使用。留空时随机生成一次，之后复用。保存后退出并重新打开 App 生效。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Save a BUVID to keep using it. Leave blank to create a persistent random ID. Quit and reopen the app after saving."
+          }
+        }
+      }
+    },
+    "增大音量": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Increase Volume"
           }
         }
       }
@@ -2547,6 +2586,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Copy %@"
+          }
+        }
+      }
+    },
+    "复制全文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy full text"
+          }
+        }
+      }
+    },
+    "复制图片": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Image"
+          }
+        }
+      }
+    },
+    "复制失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't Copy"
           }
         }
       }
@@ -2572,6 +2641,7 @@
       }
     },
     "大": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -2591,13 +2661,52 @@
         }
       }
     },
-    "好": {},
+    "好": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
     "字体尺寸": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Font Size"
+          }
+        }
+      }
+    },
+    "字体风格": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Font Style"
+          }
+        }
+      }
+    },
+    "字幕": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subtitles"
+          }
+        }
+      }
+    },
+    "字幕语言": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subtitle Language"
           }
         }
       }
@@ -2612,12 +2721,54 @@
         }
       }
     },
+    "安全验证加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load verification"
+          }
+        }
+      }
+    },
     "安全验证页面无法加载，请关闭后重试": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Unable to load verification. Close it and try again."
+          }
+        }
+      }
+    },
+    "安装包下载地址无效。": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid package download URL."
+          }
+        }
+      }
+    },
+    "安装包下载失败，请稍后重试。": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to download package. Please try again."
+          }
+        }
+      }
+    },
+    "宋体": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serif (Song)"
           }
         }
       }
@@ -2682,22 +2833,43 @@
         }
       }
     },
-    "设备登记数据加密失败": {
+    "导出卡顿报告": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't encrypt the device registration data"
+            "value": "Export stall report"
+          }
+        }
+      }
+    },
+    "将释放 %@。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This will free up %@."
           }
         }
       }
     },
     "小": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Small"
+          }
+        }
+      }
+    },
+    "尚无卡顿记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No stalls recorded yet"
           }
         }
       }
@@ -2712,7 +2884,18 @@
         }
       }
     },
+    "局域网设备": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Network Devices"
+          }
+        }
+      }
+    },
     "屏幕左缘这一窄条内的点按不生效，避免侧滑返回时误点到卡片。拖动滑杆时会高亮显示范围。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -2743,6 +2926,7 @@
       }
     },
     "屏蔽顶部或底部的固定弹幕，不影响滚动弹幕。显示设置应用于视频和直播画面上的弹幕。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -2823,6 +3007,7 @@
       }
     },
     "左侧亮度、中部全屏、右侧音量。分界为宽度的%lld%%与%lld%%": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -2839,6 +3024,7 @@
       }
     },
     "左右边距": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -2849,11 +3035,22 @@
       }
     },
     "左缘触控死区": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Left-Edge Dead Zone"
+          }
+        }
+      }
+    },
+    "已下载 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloaded %@"
           }
         }
       }
@@ -2864,6 +3061,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Saved"
+          }
+        }
+      }
+    },
+    "已保存到相册": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved to Photos"
           }
         }
       }
@@ -2888,12 +3095,53 @@
         }
       }
     },
+    "已关闭": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
+    "已切换至 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switched to %@"
+          }
+        }
+      }
+    },
+    "已切换至 %@（原档位需更高权限）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switched to %@ (previous quality requires higher access)"
+          }
+        }
+      }
+    },
     "已加入稍后再看": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Added to Watch Later"
+          }
+        }
+      }
+    },
+    "已取消下载。": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download cancelled."
           }
         }
       }
@@ -2928,6 +3176,36 @@
         }
       }
     },
+    "已复制 BV 号": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "BV ID copied"
+          }
+        }
+      }
+    },
+    "已复制全文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full text copied"
+          }
+        }
+      }
+    },
+    "已复制图片": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image Copied"
+          }
+        }
+      }
+    },
     "已展开": {
       "localizations": {
         "en": {
@@ -2944,6 +3222,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Applied"
+          }
+        }
+      }
+    },
+    "已开启": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        }
+      }
+    },
+    "已投屏到 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Casting to %@"
           }
         }
       }
@@ -3004,6 +3302,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Collapsed"
+          }
+        }
+      }
+    },
+    "已是最新版本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to Date"
           }
         }
       }
@@ -3088,12 +3396,52 @@
         }
       }
     },
+    "已缓存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloaded"
+          }
+        }
+      }
+    },
     "已获取": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Obtained"
+          }
+        }
+      }
+    },
+    "已连接投屏设备": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cast device connected"
+          }
+        }
+      }
+    },
+    "已选 %lld 项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Selected"
+          }
+        }
+      }
+    },
+    "已选择": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected"
           }
         }
       }
@@ -3109,6 +3457,7 @@
       }
     },
     "应用于推荐、关注、搜索、收藏、历史等视频列表。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3118,7 +3467,18 @@
         }
       }
     },
+    "应用更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Updates"
+          }
+        }
+      }
+    },
     "底部": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3139,6 +3499,7 @@
       }
     },
     "开启": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3148,7 +3509,18 @@
         }
       }
     },
+    "开启 Hi-Res 音质": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On Hi-Res Audio"
+          }
+        }
+      }
+    },
     "开启后，新推荐后面保留旧卡片；关闭后，下次刷新会替换整个列表。默认开启。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3171,6 +3543,7 @@
       }
     },
     "开启后提前获取列表视频的播放地址，不下载媒体内容。可能缩短点开后的等待时间，也会增加接口请求；对推荐结果的影响尚未确认。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3200,7 +3573,18 @@
         }
       }
     },
+    "开始缓存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Download"
+          }
+        }
+      }
+    },
     "开播后会显示在这里，也可以看看推荐直播。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3290,6 +3674,16 @@
         }
       }
     },
+    "当前 v%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current v%@"
+          }
+        }
+      }
+    },
     "当前主题 · %@": {
       "localizations": {
         "en": {
@@ -3311,6 +3705,7 @@
       }
     },
     "当前加载的投稿都被内容过滤设置隐藏了。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3321,6 +3716,7 @@
       }
     },
     "当前推荐中的视频都被内容过滤设置隐藏了。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3331,11 +3727,32 @@
       }
     },
     "当前档位": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Current Size"
+          }
+        }
+      }
+    },
+    "当前没有网络连接。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You're offline."
+          }
+        }
+      }
+    },
+    "当前版本已是最新。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You're already on the latest version."
           }
         }
       }
@@ -3346,6 +3763,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Current User"
+          }
+        }
+      }
+    },
+    "当前直播地址暂不可投屏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This live stream can't be cast right now"
+          }
+        }
+      }
+    },
+    "当前视频": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current Video"
           }
         }
       }
@@ -3380,7 +3817,28 @@
         }
       }
     },
+    "当前编码不支持快速封装": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current codec doesn't support fast muxing"
+          }
+        }
+      }
+    },
+    "当前设备不支持音量调节": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device doesn't support volume control"
+          }
+        }
+      }
+    },
     "当前账号还没有 App 登录凭据，App 端推荐会暂停并提示授权，不会静默切换为访客。请使用当前账号的短信验证码重新授权。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3416,6 +3874,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fast Forward"
+          }
+        }
+      }
+    },
+    "忽略此版本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip This Version"
+          }
+        }
+      }
+    },
+    "总时长 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total duration %@"
           }
         }
       }
@@ -3520,6 +3998,46 @@
         }
       }
     },
+    "所选内容已在缓存列表中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected items are already in Downloads"
+          }
+        }
+      }
+    },
+    "所选内容已缓存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected items are already downloaded"
+          }
+        }
+      }
+    },
+    "手动添加设备地址": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Device URL Manually"
+          }
+        }
+      }
+    },
+    "手势": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gestures"
+          }
+        }
+      }
+    },
     "手机号": {
       "localizations": {
         "en": {
@@ -3560,6 +4078,106 @@
         }
       }
     },
+    "打开软件源页面": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Source Page"
+          }
+        }
+      }
+    },
+    "投屏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cast"
+          }
+        }
+      }
+    },
+    "投屏中：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Casting: %@"
+          }
+        }
+      }
+    },
+    "投屏到设备": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cast to Device"
+          }
+        }
+      }
+    },
+    "投屏已暂停": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Casting paused"
+          }
+        }
+      }
+    },
+    "投屏控制失败（HTTP %lld）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cast control failed (HTTP %lld)"
+          }
+        }
+      }
+    },
+    "投屏播放已停止": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Casting stopped"
+          }
+        }
+      }
+    },
+    "投屏画质": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cast Quality"
+          }
+        }
+      }
+    },
+    "投屏设备": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cast Devices"
+          }
+        }
+      }
+    },
+    "投屏设备无响应": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cast device isn't responding"
+          }
+        }
+      }
+    },
     "投币": {
       "localizations": {
         "en": {
@@ -3586,6 +4204,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Videos"
+          }
+        }
+      }
+    },
+    "投稿加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load uploads"
           }
         }
       }
@@ -3621,6 +4249,7 @@
       }
     },
     "拖动右侧的把手调整顺序，点红色按钮隐藏。标签栏最多 %lld 个（含固定在末尾的搜索），不会出现「更多」。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3651,6 +4280,7 @@
       }
     },
     "按本机屏幕的横屏尺寸等比缩小，圆角和灵动岛为近似示意。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3681,6 +4311,7 @@
       }
     },
     "推荐、直播和关注页共用。距离越短，越容易触发刷新。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3691,6 +4322,7 @@
       }
     },
     "推荐、直播和搜索页面的卡片以原位淡入方式出现。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3710,12 +4342,42 @@
         }
       }
     },
+    "推荐加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load recommendations"
+          }
+        }
+      }
+    },
     "推荐实验日志": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Recommendation experiment logs"
+          }
+        }
+      }
+    },
+    "推荐未能刷新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to refresh recommendations"
+          }
+        }
+      }
+    },
+    "推荐来源": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recommendation source"
           }
         }
       }
@@ -3731,6 +4393,7 @@
       }
     },
     "推荐页": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3801,6 +4464,7 @@
       }
     },
     "搜索页": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -3816,6 +4480,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Undo"
+          }
+        }
+      }
+    },
+    "播完暂停": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause When Finished"
           }
         }
       }
@@ -3876,6 +4550,16 @@
         }
       }
     },
+    "播放模式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playback Mode"
+          }
+        }
+      }
+    },
     "播放进度": {
       "localizations": {
         "en": {
@@ -3922,6 +4606,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Couldn't load favorites"
+          }
+        }
+      }
+    },
+    "收藏夹加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load favorite folders"
           }
         }
       }
@@ -3987,6 +4681,7 @@
       }
     },
     "收起评论输入": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4018,12 +4713,203 @@
         }
       }
     },
+    "新建收藏夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Folder"
+          }
+        }
+      }
+    },
+    "新建收藏夹来分类整理喜欢的视频": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a folder to organize videos you like"
+          }
+        }
+      }
+    },
     "无效的请求地址": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Invalid request URL"
+          }
+        }
+      }
+    },
+    "无法分配媒体流上下文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to allocate media stream context"
+          }
+        }
+      }
+    },
+    "无法分配数据包": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to allocate media packet"
+          }
+        }
+      }
+    },
+    "无法创建自定义输出流": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to create custom output stream"
+          }
+        }
+      }
+    },
+    "无法创建输出视频轨": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to create output video track"
+          }
+        }
+      }
+    },
+    "无法初始化 MP4 混流上下文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to initialize MP4 muxing context"
+          }
+        }
+      }
+    },
+    "无法加载更多关注": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load more followed creators"
+          }
+        }
+      }
+    },
+    "无法加载更多历史记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load more watch history"
+          }
+        }
+      }
+    },
+    "无法加载更多回复": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load more replies"
+          }
+        }
+      }
+    },
+    "无法加载更多搜索结果": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load more search results"
+          }
+        }
+      }
+    },
+    "无法加载更多收藏视频": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load more favorite videos"
+          }
+        }
+      }
+    },
+    "无法加载更多直播": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load more live streams"
+          }
+        }
+      }
+    },
+    "无法加载更多相关视频": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load more related videos"
+          }
+        }
+      }
+    },
+    "无法加载更多稍后再看视频": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load more Watch Later videos"
+          }
+        }
+      }
+    },
+    "无法加载更多评论": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load more comments"
+          }
+        }
+      }
+    },
+    "无法复制视频编码参数": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to copy video codec parameters"
+          }
+        }
+      }
+    },
+    "无法打开 DASH 视频流": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to open DASH video stream"
+          }
+        }
+      }
+    },
+    "无法打开媒体流（%d）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to open media stream (%d)"
           }
         }
       }
@@ -4049,6 +4935,7 @@
       }
     },
     "无法获取 WBI 签名密钥": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4058,7 +4945,28 @@
         }
       }
     },
+    "无法解析媒体轨道信息（%d）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to parse media track info (%d)"
+          }
+        }
+      }
+    },
+    "无法读取投屏设备描述信息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to read cast device description"
+          }
+        }
+      }
+    },
     "日志保存在手机上，最多约 8 MB。记录请求参数、返回的视频及观看上报结果，隐藏登录凭据和设备编号。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4069,6 +4977,7 @@
       }
     },
     "日志含观看内容和操作时间，仅分享给你信任的人。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4161,6 +5070,7 @@
       }
     },
     "显示的标签已满，先隐藏一个才能添加。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4200,6 +5110,36 @@
         }
       }
     },
+    "暂停投屏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause Casting"
+          }
+        }
+      }
+    },
+    "暂无下载任务": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Active Downloads"
+          }
+        }
+      }
+    },
+    "暂无可用更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Update Available"
+          }
+        }
+      }
+    },
     "暂无搜索历史": {
       "localizations": {
         "en": {
@@ -4220,12 +5160,32 @@
         }
       }
     },
+    "暂无缓存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Downloads"
+          }
+        }
+      }
+    },
     "暂无预览": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "No preview"
+          }
+        }
+      }
+    },
+    "暂时无法与哔哩哔哩建立安全连接，请稍后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A secure connection to Bilibili couldn't be established. Try again later."
           }
         }
       }
@@ -4270,12 +5230,125 @@
         }
       }
     },
+    "暂未发现 DLNA 投屏设备": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No DLNA Devices Found"
+          }
+        }
+      }
+    },
+    "更多分集加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load more episodes"
+          }
+        }
+      }
+    },
+    "更多合集和系列加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load more collections or series"
+          }
+        }
+      }
+    },
+    "更多投屏选项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More cast options"
+          }
+        }
+      }
+    },
     "更多播放选项": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "More Playback Options"
+          }
+        }
+      }
+    },
+    "更换画质": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Quality"
+          }
+        }
+      }
+    },
+    "更新内容": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What's New"
+          }
+        }
+      }
+    },
+    "更新源中未找到当前应用。": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App not found in update feed."
+          }
+        }
+      }
+    },
+    "更新源数据格式无效。": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid update feed format."
+          }
+        }
+      }
+    },
+    "更新源返回错误（HTTP %lld）。": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update feed returned HTTP %lld."
+          }
+        }
+      }
+    },
+    "替换已有缓存画质？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace Downloaded Quality?"
+          }
+        }
+      }
+    },
+    "有可用更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update available"
           }
         }
       }
@@ -4330,6 +5403,26 @@
         }
       }
     },
+    "未找到有效的 DASH 视频轨道": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No valid DASH video track found"
+          }
+        }
+      }
+    },
+    "未找到有效的视频轨道": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No valid video track found"
+          }
+        }
+      }
+    },
     "未知": {
       "localizations": {
         "en": {
@@ -4340,12 +5433,52 @@
         }
       }
     },
+    "未能打开签名工具，请先确认已安装对应应用，或直接下载 IPA 分享。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to open the installer app. Make sure it is installed, or download and share the IPA instead."
+          }
+        }
+      }
+    },
+    "未获取到可投屏的视频地址": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't get a castable video URL"
+          }
+        }
+      }
+    },
+    "未选择": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Selected"
+          }
+        }
+      }
+    },
     "本地屏蔽名单": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Locally Hidden Creators"
+          }
+        }
+      }
+    },
+    "本地播放 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloaded · %@"
           }
         }
       }
@@ -4361,6 +5494,7 @@
       }
     },
     "杜比": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4371,6 +5505,7 @@
       }
     },
     "杜比全景声": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4381,6 +5516,7 @@
       }
     },
     "杜比视界": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4396,6 +5532,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Release to cancel seeking"
+          }
+        }
+      }
+    },
+    "查看%@的主页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View %@’s profile"
           }
         }
       }
@@ -4431,6 +5577,7 @@
       }
     },
     "标准": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4451,11 +5598,22 @@
       }
     },
     "标题关键词": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Title Keywords"
+          }
+        }
+      }
+    },
+    "标题关键词（使用 | 隔开）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Title keywords (separated by |)"
           }
         }
       }
@@ -4470,12 +5628,43 @@
         }
       }
     },
+    "检查更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates"
+          }
+        }
+      }
+    },
+    "检查更新失败，请检查网络后重试。": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to check for updates. Check your network and try again."
+          }
+        }
+      }
+    },
     "樱花粉": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Sakura Pink"
+          }
+        }
+      }
+    },
+    "正在切换清晰度…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switching quality…"
           }
         }
       }
@@ -4510,42 +5699,12 @@
         }
       }
     },
-    "正在加载回复": {
+    "正在加载安全验证": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Loading replies"
-          }
-        }
-      }
-    },
-    "正在加载相关视频": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading related videos"
-          }
-        }
-      }
-    },
-    "正在加载视频简介": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading video details"
-          }
-        }
-      }
-    },
-    "正在加载评论": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading comments"
+            "value": "Loading verification"
           }
         }
       }
@@ -4570,12 +5729,32 @@
         }
       }
     },
+    "正在投屏播放": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Casting playback"
+          }
+        }
+      }
+    },
     "正在投票…": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Voting…"
+          }
+        }
+      }
+    },
+    "正在搜索局域网内的投屏设备…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Searching for cast devices on your local network…"
           }
         }
       }
@@ -4590,12 +5769,52 @@
         }
       }
     },
+    "正在检查": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking"
+          }
+        }
+      }
+    },
+    "正在添加": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adding"
+          }
+        }
+      }
+    },
+    "正在连接…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting…"
+          }
+        }
+      }
+    },
     "正在连接弹幕": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Connecting to chat"
+          }
+        }
+      }
+    },
+    "正在连接投屏设备…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting to cast device…"
           }
         }
       }
@@ -4610,52 +5829,22 @@
         }
       }
     },
-    "字体风格": {
+    "正序": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Font Style"
+            "value": "Ascending"
           }
         }
       }
     },
-    "默认字体": {
+    "没有分集": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Default Font"
-          }
-        }
-      }
-    },
-    "宋体": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serif (Song)"
-          }
-        }
-      }
-    },
-    "预览": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview"
-          }
-        }
-      }
-    },
-    "刷新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Refresh"
+            "value": "No Episodes"
           }
         }
       }
@@ -4690,6 +5879,16 @@
         }
       }
     },
+    "没有合集和系列": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Collections or Series"
+          }
+        }
+      }
+    },
     "没有投稿": {
       "localizations": {
         "en": {
@@ -4720,6 +5919,16 @@
         }
       }
     },
+    "洗脑循环": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loop Single"
+          }
+        }
+      }
+    },
     "活力橙": {
       "localizations": {
         "en": {
@@ -4731,6 +5940,7 @@
       }
     },
     "流畅": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4750,6 +5960,26 @@
         }
       }
     },
+    "混合推荐": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mixed recommendations"
+          }
+        }
+      }
+    },
+    "混流缓冲区分配失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to allocate muxer buffer"
+          }
+        }
+      }
+    },
     "清晰度": {
       "localizations": {
         "en": {
@@ -4761,6 +5991,7 @@
       }
     },
     "清晰度 %lld": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4791,6 +6022,7 @@
       }
     },
     "滚动": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4831,6 +6063,7 @@
       }
     },
     "点赞率、播放量、关键词及关注豁免仅影响首页推荐。全局画幅和时长规则仍会生效。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4880,12 +6113,33 @@
         }
       }
     },
+    "热搜加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load trending searches"
+          }
+        }
+      }
+    },
     "热搜暂时不可用": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Trending searches are unavailable right now"
+          }
+        }
+      }
+    },
+    "热门": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hot"
           }
         }
       }
@@ -4901,6 +6155,7 @@
       }
     },
     "状态": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4921,6 +6176,7 @@
       }
     },
     "用于底部标签栏、自定义图标及自定义装饰。系统控件的文字和图标跟随浅色／深色外观。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4941,6 +6197,7 @@
       }
     },
     "画质 %lld": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4956,6 +6213,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Quality change was canceled. Please try again"
+          }
+        }
+      }
+    },
+    "留空使用默认编号，保存后重新打开应用生效。": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave blank to use the default ID. Reopen the app after saving."
           }
         }
       }
@@ -4980,16 +6248,6 @@
         }
       }
     },
-    "设备登记公钥格式异常": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid device registration public key"
-          }
-        }
-      }
-    },
     "登录后发表评论": {
       "localizations": {
         "en": {
@@ -5001,6 +6259,7 @@
       }
     },
     "登录后可以使用收藏、历史、稍后再看，\n首页也会变成属于你的个性化推荐。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5011,6 +6270,7 @@
       }
     },
     "登录后这里会显示你关注的 UP 主的最新动态。\n点右上角头像即可登录。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5021,6 +6281,7 @@
       }
     },
     "登录失败": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5030,9 +6291,28 @@
         }
       }
     },
-    "登录已失效": {},
-    "登录已失效，请重新登录。": {},
+    "登录已失效": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session Expired"
+          }
+        }
+      }
+    },
+    "登录已失效，请重新登录。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your session has expired. Please sign in again."
+          }
+        }
+      }
+    },
     "登录成功但未收到凭据": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5043,6 +6323,7 @@
       }
     },
     "登录服务响应异常": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5073,11 +6354,22 @@
       }
     },
     "登录需要额外验证，请重试": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Additional verification required. Try again."
+          }
+        }
+      }
+    },
+    "监测前台卡顿": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monitor foreground stalls"
           }
         }
       }
@@ -5113,11 +6405,22 @@
       }
     },
     "直播内容": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Live Content"
+          }
+        }
+      }
+    },
+    "直播列表未能刷新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to refresh live streams"
           }
         }
       }
@@ -5133,6 +6436,7 @@
       }
     },
     "直播响应缺少数据": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5143,6 +6447,7 @@
       }
     },
     "直播地址暂不可用，请稍后重试": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5152,7 +6457,28 @@
         }
       }
     },
+    "直播投屏中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Casting Live Stream"
+          }
+        }
+      }
+    },
+    "直播投屏清晰度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Cast Quality"
+          }
+        }
+      }
+    },
     "直播服务返回错误": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5242,6 +6568,16 @@
         }
       }
     },
+    "相关视频加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load related videos"
+          }
+        }
+      }
+    },
     "相关视频已被内容过滤设置隐藏": {
       "localizations": {
         "en": {
@@ -5253,6 +6589,7 @@
       }
     },
     "看看推荐": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5262,7 +6599,18 @@
         }
       }
     },
+    "知道了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Got it"
+          }
+        }
+      }
+    },
     "短于这个时长的视频会从这些列表中隐藏。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5302,7 +6650,24 @@
         }
       }
     },
+    "确定拉黑 %@（%@）？": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确定拉黑 %1$@（%2$@）？"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Block %1$@ (%2$@)?"
+          }
+        }
+      }
+    },
     "确定拉黑 %@（%@）？\n拉黑后不会再收到他的推荐。在 B 站 App 或网页解除后，还需到本应用的推荐内容过滤中解除本地屏蔽。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5323,6 +6688,7 @@
       }
     },
     "示例视频标题": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5363,6 +6729,7 @@
       }
     },
     "视频加载失败：%@": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5373,6 +6740,7 @@
       }
     },
     "视频卡片": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5383,6 +6751,7 @@
       }
     },
     "视频地址无效": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5422,6 +6791,27 @@
         }
       }
     },
+    "视频详情加载失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load video details"
+          }
+        }
+      }
+    },
+    "视频详情页": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video Page"
+          }
+        }
+      }
+    },
     "视频章节": {
       "localizations": {
         "en": {
@@ -5432,22 +6822,43 @@
         }
       }
     },
-    "视频详情页": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Video Page"
-          }
-        }
-      }
-    },
     "视频页顶部的播放区域，按本机屏幕宽度等比缩小。竖屏视频全屏播放时也使用这组设置。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "The player area at the top of the video page, scaled to this screen width. Portrait videos in full screen use these settings too."
+          }
+        }
+      }
+    },
+    "离线缓存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline Downloads"
+          }
+        }
+      }
+    },
+    "离线缓存文件不可用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloaded file is unavailable"
+          }
+        }
+      }
+    },
+    "私密": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Private"
           }
         }
       }
@@ -5472,6 +6883,26 @@
         }
       }
     },
+    "移动端推荐": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mobile recommendations"
+          }
+        }
+      }
+    },
+    "移动端推荐需要当前账号的验证码授权。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mobile recommendations require SMS authorization for the current account."
+          }
+        }
+      }
+    },
     "移回画面继续调整": {
       "localizations": {
         "en": {
@@ -5482,8 +6913,28 @@
         }
       }
     },
-    "稍后": {},
+    "移除": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        }
+      }
+    },
+    "稍后": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        }
+      }
+    },
     "稍后下拉刷新。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5523,6 +6974,16 @@
         }
       }
     },
+    "稍后再看未能刷新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to refresh Watch Later"
+          }
+        }
+      }
+    },
     "稍后拖动重试": {
       "localizations": {
         "en": {
@@ -5533,12 +6994,32 @@
         }
       }
     },
+    "稿件编号 %@，轻点复制": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video ID %@, tap to copy"
+          }
+        }
+      }
+    },
     "立即播放": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Play Now"
+          }
+        }
+      }
+    },
+    "立即检查": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check Now"
           }
         }
       }
@@ -5560,6 +7041,7 @@
       }
     },
     "第 %lld 档，共 %lld 档": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5591,16 +7073,6 @@
         }
       }
     },
-    "章节": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chapters"
-          }
-        }
-      }
-    },
     "简介": {
       "localizations": {
         "en": {
@@ -5611,12 +7083,32 @@
         }
       }
     },
+    "管理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage"
+          }
+        }
+      }
+    },
     "粉丝": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Followers"
+          }
+        }
+      }
+    },
+    "系列 · %lld 集": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Series · %lld ep."
           }
         }
       }
@@ -5651,7 +7143,18 @@
         }
       }
     },
+    "继续": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume"
+          }
+        }
+      }
+    },
     "继续加载": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5662,11 +7165,22 @@
       }
     },
     "继续加载动态": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Load More Posts"
+          }
+        }
+      }
+    },
+    "继续投屏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume Casting"
           }
         }
       }
@@ -5687,6 +7201,76 @@
           "stringUnit": {
             "state": "translated",
             "value": "Buffering, %@"
+          }
+        }
+      }
+    },
+    "缓存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloads"
+          }
+        }
+      }
+    },
+    "缓存操作失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download action failed"
+          }
+        }
+      }
+    },
+    "缓存状态": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download Status"
+          }
+        }
+      }
+    },
+    "缓存画质": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download Quality"
+          }
+        }
+      }
+    },
+    "缓存视频": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download Video"
+          }
+        }
+      }
+    },
+    "缓存范围": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download Scope"
+          }
+        }
+      }
+    },
+    "编辑收藏夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Folder"
           }
         }
       }
@@ -5713,6 +7297,7 @@
       }
     },
     "网络请求失败 (HTTP %lld)": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5723,6 +7308,7 @@
       }
     },
     "网络请求失败（%lld）": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5733,11 +7319,22 @@
       }
     },
     "网络连接不稳定，请稍后再试（%lld）": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "The network connection is unstable. Please try again later (%lld)"
+          }
+        }
+      }
+    },
+    "网页推荐": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web recommendations"
           }
         }
       }
@@ -5748,6 +7345,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Detailed Options Aren't Available for Web Recommendations"
+          }
+        }
+      }
+    },
+    "置顶": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinned"
           }
         }
       }
@@ -5763,6 +7370,7 @@
       }
     },
     "自动（最佳可用）": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5772,7 +7380,18 @@
         }
       }
     },
+    "自动检查更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check Automatically"
+          }
+        }
+      }
+    },
     "自定义动画": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5783,11 +7402,22 @@
       }
     },
     "自己": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "You"
+          }
+        }
+      }
+    },
+    "若系统未发现设备（例如跨网段或未启用多播），可直接输入电视或 Macast/Kodi 的 UPnP 描述地址。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If your device isn't discovered automatically (for example across subnets or without multicast), enter the UPnP description URL from your TV or Macast/Kodi."
           }
         }
       }
@@ -5823,6 +7453,7 @@
       }
     },
     "蓝光": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5833,6 +7464,7 @@
       }
     },
     "解除后从下一次刷新推荐起生效。如果仍在哔哩哔哩的黑名单中，请先到哔哩哔哩 App 或网页解除拉黑。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5872,13 +7504,74 @@
         }
       }
     },
-    "设备对照信息未准备": {},
+    "设备对照信息未准备": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Reference Data Unavailable"
+          }
+        }
+      }
+    },
+    "设备登记公钥格式异常": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid device registration public key"
+          }
+        }
+      }
+    },
+    "设备登记数据加密失败": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't encrypt the device registration data"
+          }
+        }
+      }
+    },
+    "设备缓冲中…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buffering on device…"
+          }
+        }
+      }
+    },
     "设备编号": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Device Identity"
+          }
+        }
+      }
+    },
+    "设备编号（BUVID）可能影响推荐流。想尝试让推荐更接近官方 App，可通过抓包查看自己官方 App 请求头中的 buvid，复制后在此填写并保存，再退出并重新打开 NeoBili。仅使用自己的编号；使用相同编号也不能保证推荐完全一致。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your device ID (BUVID) may affect recommendations. To try recommendations closer to the official app, capture requests from your own official app and copy the buvid request header. Enter and save it here, then quit and reopen NeoBili. Use only your own ID; matching IDs do not guarantee identical recommendations."
+          }
+        }
+      }
+    },
+    "设备编号与推荐": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device ID and recommendations"
           }
         }
       }
@@ -5913,7 +7606,18 @@
         }
       }
     },
+    "评论不能超过 1000 字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comments cannot exceed 1,000 characters"
+          }
+        }
+      }
+    },
     "评论不能超过1000字": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5943,6 +7647,46 @@
         }
       }
     },
+    "评论已删除": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comment deleted"
+          }
+        }
+      }
+    },
+    "评论排序": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sort comments"
+          }
+        }
+      }
+    },
+    "评论排序，%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sort comments, %@"
+          }
+        }
+      }
+    },
+    "评论未能更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to update comments"
+          }
+        }
+      }
+    },
     "该时间点超出当前视频时长": {
       "localizations": {
         "en": {
@@ -5953,7 +7697,18 @@
         }
       }
     },
+    "该清晰度暂不可用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This quality is unavailable right now"
+          }
+        }
+      }
+    },
     "该视频暂不支持播放": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6004,6 +7759,7 @@
       }
     },
     "请使用短信验证码重新授权": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6014,6 +7770,7 @@
       }
     },
     "请先在哔哩哔哩 App 里创建一个收藏夹": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6033,8 +7790,38 @@
         }
       }
     },
-    "请安装包含本机对照信息的测试版本。": {},
+    "请在系统设置中允许访问相册": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Photo Library access in Settings"
+          }
+        }
+      }
+    },
+    "请安装包含本机对照信息的测试版本。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please install a test build that includes local device reference data."
+          }
+        }
+      }
+    },
+    "请检查网络连接后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your connection and try again."
+          }
+        }
+      }
+    },
     "请求被 B 站风控拦截，请稍后重试": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6044,13 +7831,53 @@
         }
       }
     },
-    "请解锁手机后重新打开 NeoBili。原有登录不会继续使用。": {},
+    "请求超时，请稍后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The request timed out. Try again later."
+          }
+        }
+      }
+    },
+    "请确认手机与电视/接收端处于同一 Wi-Fi，并已授予本地网络权限。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make sure your iPhone and TV or receiver are on the same Wi-Fi network and Local Network access is allowed."
+          }
+        }
+      }
+    },
+    "请解锁手机后重新打开 NeoBili。原有登录不会继续使用。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please unlock your iPhone and reopen NeoBili. Your previous session will not be reused."
+          }
+        }
+      }
+    },
     "请退出账号后重新登录": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Sign out and sign in again"
+          }
+        }
+      }
+    },
+    "请选择可用画质": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an available quality"
           }
         }
       }
@@ -6126,6 +7953,7 @@
       }
     },
     "超清": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6136,6 +7964,7 @@
       }
     },
     "跟随系统": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6146,6 +7975,7 @@
       }
     },
     "跟随系统时，系统语言为中文则显示中文，其它语言显示英文。B 站返回的内容（标题、评论、热搜等）保持原文。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6155,7 +7985,16 @@
         }
       }
     },
-    "身份重置未完成": {},
+    "身份重置未完成": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identity Reset Incomplete"
+          }
+        }
+      }
+    },
     "转发": {
       "localizations": {
         "en": {
@@ -6197,6 +8036,7 @@
       }
     },
     "边距按看得见的控件计算，调到 0 时控件贴着屏幕边缘。左右边距默认跟随系统横屏安全区，正好避开屏幕圆角和灵动岛；调得太小时控件会伸进四角的圆弧里。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6207,6 +8047,7 @@
       }
     },
     "边距按看得见的控件计算，调到 0 时控件贴着画面边缘。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6307,6 +8148,7 @@
       }
     },
     "这位 UP 主最近没有更新。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6327,6 +8169,7 @@
       }
     },
     "这位 UP 主还没有公开的视频稿件。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6337,6 +8180,7 @@
       }
     },
     "这位 UP 主还没有发过动态。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6377,6 +8221,7 @@
       }
     },
     "进入动画": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6416,6 +8261,16 @@
         }
       }
     },
+    "连接并投屏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect & Cast"
+          }
+        }
+      }
+    },
     "退出全屏": {
       "localizations": {
         "en": {
@@ -6427,6 +8282,7 @@
       }
     },
     "退出动画": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6437,11 +8293,32 @@
       }
     },
     "退出并重新打开 App 后生效": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Takes effect after quitting and reopening the app"
+          }
+        }
+      }
+    },
+    "退出并重新打开 NeoBili 后生效": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit and reopen NeoBili for changes to take effect"
+          }
+        }
+      }
+    },
+    "退出投屏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Casting"
           }
         }
       }
@@ -6457,6 +8334,7 @@
       }
     },
     "退出视频页面后停止播放，底部标签栏始终保持展开。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6467,6 +8345,7 @@
       }
     },
     "退出视频页面后在底部继续播放，底部标签栏可随滚动收缩。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6486,7 +8365,38 @@
         }
       }
     },
+    "选择缓存内容": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Downloads"
+          }
+        }
+      }
+    },
+    "部分视频未加载：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some videos couldn't load: %@"
+          }
+        }
+      }
+    },
+    "重新下载 IPA": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download IPA Again"
+          }
+        }
+      }
+    },
     "重新加载": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6496,7 +8406,26 @@
         }
       }
     },
-    "重新授权": {},
+    "重新授权": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reauthorize"
+          }
+        }
+      }
+    },
+    "重新搜索设备": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rescan Devices"
+          }
+        }
+      }
+    },
     "重新播放": {
       "localizations": {
         "en": {
@@ -6507,7 +8436,26 @@
         }
       }
     },
-    "重新登录": {},
+    "重新检查": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check Again"
+          }
+        }
+      }
+    },
+    "重新登录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In Again"
+          }
+        }
+      }
+    },
     "重新连接": {
       "localizations": {
         "en": {
@@ -6539,6 +8487,7 @@
       }
     },
     "重试加载": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6549,6 +8498,7 @@
       }
     },
     "重试加载评论": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6588,6 +8538,36 @@
         }
       }
     },
+    "镜像源": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mirror"
+          }
+        }
+      }
+    },
+    "镜像源（n015.top）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mirror (n015.top)"
+          }
+        }
+      }
+    },
+    "降低音量": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decrease Volume"
+          }
+        }
+      }
+    },
     "隐藏%@": {
       "localizations": {
         "en": {
@@ -6619,6 +8599,7 @@
       }
     },
     "需要完成验证才能发送，请在官方客户端验证后重试。草稿已保留。": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6639,6 +8620,7 @@
       }
     },
     "非全屏": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6649,6 +8631,7 @@
       }
     },
     "音质": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6658,7 +8641,18 @@
         }
       }
     },
+    "音质已切换至 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio quality switched to %@"
+          }
+        }
+      }
+    },
     "音轨 %lld": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6669,6 +8663,7 @@
       }
     },
     "音量": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6678,7 +8673,18 @@
         }
       }
     },
+    "章节": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chapters"
+          }
+        }
+      }
+    },
     "页面切换": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6689,6 +8695,7 @@
       }
     },
     "顶部": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6708,7 +8715,18 @@
         }
       }
     },
+    "预览": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview"
+          }
+        }
+      }
+    },
     "首页使用 App 端推荐": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6759,6 +8777,7 @@
       }
     },
     "高清": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -6778,372 +8797,22 @@
         }
       }
     },
+    "默认字体": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default Font"
+          }
+        }
+      }
+    },
     "默认画质": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Default Quality"
-          }
-        }
-      }
-    },
-    "应用更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "App Updates"
-          }
-        }
-      }
-    },
-    "自动检查更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check Automatically"
-          }
-        }
-      }
-    },
-    "发现新版本": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update Available"
-          }
-        }
-      }
-    },
-    "检查更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check for Updates"
-          }
-        }
-      }
-    },
-    "立即检查": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check Now"
-          }
-        }
-      }
-    },
-    "正在检查": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking"
-          }
-        }
-      }
-    },
-    "已是最新版本": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Up to Date"
-          }
-        }
-      }
-    },
-    "重新检查": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check Again"
-          }
-        }
-      }
-    },
-    "有可用更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update available"
-          }
-        }
-      }
-    },
-    "暂无可用更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Update Available"
-          }
-        }
-      }
-    },
-    "当前版本已是最新。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You're already on the latest version."
-          }
-        }
-      }
-    },
-    "更新内容": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What's New"
-          }
-        }
-      }
-    },
-    "当前 v%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Current v%@"
-          }
-        }
-      }
-    },
-    "在 %@ 中更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update in %@"
-          }
-        }
-      }
-    },
-    "下载 IPA 并分享到签名工具": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Download IPA & Share to Signer"
-          }
-        }
-      }
-    },
-    "重新下载 IPA": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Download IPA Again"
-          }
-        }
-      }
-    },
-    "取消下载": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cancel Download"
-          }
-        }
-      }
-    },
-    "已下载 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Downloaded %@"
-          }
-        }
-      }
-    },
-    "前往 GitHub Releases": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open GitHub Releases"
-          }
-        }
-      }
-    },
-    "忽略此版本": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skip This Version"
-          }
-        }
-      }
-    },
-    "取消忽略此版本": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop Skipping This Version"
-          }
-        }
-      }
-    },
-    "未能打开签名工具，请先确认已安装对应应用，或直接下载 IPA 分享。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to open the installer app. Make sure it is installed, or download and share the IPA instead."
-          }
-        }
-      }
-    },
-    "更新源数据格式无效。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid update feed format."
-          }
-        }
-      }
-    },
-    "更新源中未找到当前应用。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "App not found in update feed."
-          }
-        }
-      }
-    },
-    "安装包下载地址无效。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid package download URL."
-          }
-        }
-      }
-    },
-    "安装包下载失败，请稍后重试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed to download package. Please try again."
-          }
-        }
-      }
-    },
-    "已取消下载。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Download cancelled."
-          }
-        }
-      }
-    },
-    "检查更新失败，请检查网络后重试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed to check for updates. Check your network and try again."
-          }
-        }
-      }
-    },
-    "更新源返回错误（HTTP %lld）。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update feed returned HTTP %lld."
-          }
-        }
-      }
-    },
-    "下载安装包失败（HTTP %lld）。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Package download failed (HTTP %lld)."
-          }
-        }
-      }
-    },
-    "下载的安装包为空。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Downloaded package is empty."
-          }
-        }
-      }
-    },
-    "GitHub Releases（默认）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub Releases (Default)"
-          }
-        }
-      }
-    },
-    "镜像源（n015.top）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mirror (n015.top)"
-          }
-        }
-      }
-    },
-    "打开软件源页面": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Source Page"
-          }
-        }
-      }
-    },
-    "镜像源": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mirror"
-          }
-        }
-      }
-    },
-    "手势": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gestures"
           }
         }
       }

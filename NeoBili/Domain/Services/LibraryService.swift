@@ -1,20 +1,20 @@
 import Foundation
 
 public struct LibraryService: Sendable {
-    public var historyPageOperation: @Sendable (Int, Int) async throws -> HistoryCursorPage = { _, _ in throw ServiceError.unconfigured("Library.historyPage") }
-    public var reportWatchProgressOperation: @Sendable (String, Int, Double, UUID) async throws -> Void = { _, _, _, _ in throw ServiceError.unconfigured("Library.reportWatchProgress") }
-    public var deleteHistoryOperation: @Sendable (String, UUID?) async throws -> Void = { _, _ in throw ServiceError.unconfigured("Library.deleteHistory") }
-    public var reportAppWatchOperation: @Sendable (String, Int, Int, PlaybackWatchReport, UUID) async throws -> Int? = { _, _, _, _, _ in throw ServiceError.unconfigured("Library.reportAppWatch") }
-    public var favoriteFoldersOperation: @Sendable (Int, Int?) async throws -> [FavFolder] = { _, _ in throw ServiceError.unconfigured("Library.favoriteFolders") }
-    public var favoriteVideosOperation: @Sendable (Int, Int) async throws -> FavResourceList = { _, _ in throw ServiceError.unconfigured("Library.favoriteVideos") }
-    public var removeFavoriteOperation: @Sendable (Int, Int, UUID?) async throws -> Void = { _, _, _ in throw ServiceError.unconfigured("Library.removeFavorite") }
-    public var unfavoriteEverywhereOperation: @Sendable (Int) async throws -> Void = { _ in throw ServiceError.unconfigured("Library.unfavoriteEverywhere") }
-    public var deleteFavoriteFoldersOperation: @Sendable ([Int], UUID?) async throws -> Void = { _, _ in throw ServiceError.unconfigured("Library.deleteFavoriteFolders") }
-    public var addFavoriteFolderOperation: @Sendable (String, String, Bool, UUID?) async throws -> FavFolder = { _, _, _, _ in throw ServiceError.unconfigured("Library.addFavoriteFolder") }
-    public var editFavoriteFolderOperation: @Sendable (Int, String, String, Bool, String, UUID?) async throws -> FavFolder = { _, _, _, _, _, _ in throw ServiceError.unconfigured("Library.editFavoriteFolder") }
-    public var addWatchLaterOperation: @Sendable (Int?, String?) async throws -> Void = { _, _ in throw ServiceError.unconfigured("Library.addWatchLater") }
-    public var watchLaterPageOperation: @Sendable (String, String, UUID) async throws -> WatchLaterListPage = { _, _, _ in throw ServiceError.unconfigured("Library.watchLaterPage") }
-    public var removeWatchLaterOperation: @Sendable (Int, UUID?) async throws -> Void = { _, _ in throw ServiceError.unconfigured("Library.removeWatchLater") }
+    public var historyPageOperation: @Sendable (Int, Int) async throws -> HistoryCursorPage
+    public var reportWatchProgressOperation: @Sendable (String, Int, Double, UUID) async throws -> Void
+    public var deleteHistoryOperation: @Sendable (String, UUID?) async throws -> Void
+    public var reportAppWatchOperation: @Sendable (String, Int, Int, PlaybackWatchReport, UUID) async throws -> Int?
+    public var favoriteFoldersOperation: @Sendable (Int, Int?) async throws -> [FavFolder]
+    public var favoriteVideosOperation: @Sendable (Int, Int) async throws -> FavResourceList
+    public var removeFavoriteOperation: @Sendable (Int, Int, UUID?) async throws -> Void
+    public var unfavoriteEverywhereOperation: @Sendable (Int) async throws -> Void
+    public var deleteFavoriteFoldersOperation: @Sendable ([Int], UUID?) async throws -> Void
+    public var addFavoriteFolderOperation: @Sendable (String, String, Bool, UUID?) async throws -> FavFolder
+    public var editFavoriteFolderOperation: @Sendable (Int, String, String, Bool, String, UUID?) async throws -> FavFolder
+    public var addWatchLaterOperation: @Sendable (Int?, String?) async throws -> Void
+    public var watchLaterPageOperation: @Sendable (String, String, UUID) async throws -> WatchLaterListPage
+    public var removeWatchLaterOperation: @Sendable (Int, UUID?) async throws -> Void
 
     public func historyPage(max: Int, viewAt: Int) async throws -> HistoryCursorPage {
         try await historyPageOperation(max, viewAt)

@@ -85,6 +85,7 @@ public actor AppTicketService {
     private let clock: @Sendable () -> TimeInterval
     private let jitter: @Sendable () -> Double
     private var cache: Cache?
+    private var loadedFromStorage = false
     private var currentScope: String?
     private var context: Context?
     private var pending: Task<Void, Never>?
@@ -96,6 +97,11 @@ public actor AppTicketService {
          clock: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
          jitter: @escaping @Sendable () -> Double = { Double.random(in: 0...1) }) {
         self.credentials = credentials; self.transport = transport; self.clock = clock; self.jitter = jitter
+    }
+
+    private func ensureLoaded() {
+        guard !loadedFromStorage else { return }
+        loadedFromStorage = true
         if let text = credentials.read(Self.storageKey), let data = text.data(using: .utf8) {
             cache = try? JSONDecoder().decode(Cache.self, from: data)
         }
@@ -104,6 +110,7 @@ public actor AppTicketService {
     /// Returns the existing value immediately, including during renewal failure.
     /// Scope is a local account-generation + device identity, never sent on the wire.
     func cachedTicket(scope: String, headers: [String: String], accessKey: String?) -> String? {
+        ensureLoaded()
         if currentScope != scope { selectScope(scope) }
         context = Context(scope: scope, headers: headers, accessKey: accessKey)
         let value = cache?.scope == scope ? cache?.ticket : nil
@@ -112,6 +119,7 @@ public actor AppTicketService {
     }
 
     func observe(status: String?, scope: String) {
+        ensureLoaded()
         guard status == "1", currentScope == scope else { return }
         if cache != nil { cache!.expiry = 0; persist() }
         schedule()
@@ -120,15 +128,20 @@ public actor AppTicketService {
     /// Response hook with the ticket captured on the outgoing request. A late
     /// response for an older ticket cannot invalidate its already-refreshed replacement.
     func observe(status: String?, sentTicket: String?) {
+        ensureLoaded()
         guard (cache?.ticket ?? "") == (sentTicket ?? ""), let scope = currentScope else { return }
         observe(status: status, scope: scope)
     }
 
     /// Explicit account boundary policy: isolate accounts rather than claiming that
     /// the official app's unresolved cross-account reset path has been replicated.
-    func reset(scope: String) { selectScope(scope) }
+    func reset(scope: String) {
+        ensureLoaded()
+        selectScope(scope)
+    }
 
     func invalidateAccount(prefix: String) {
+        ensureLoaded()
         guard currentScope?.hasPrefix(prefix) == true || cache?.scope.hasPrefix(prefix) == true else { return }
         selectScope("invalidated-" + UUID().uuidString)
     }

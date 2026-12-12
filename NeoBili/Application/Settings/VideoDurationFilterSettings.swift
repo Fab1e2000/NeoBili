@@ -1,4 +1,3 @@
-import NeoBiliDomain
 import Foundation
 import Observation
 
@@ -17,6 +16,4 @@ final class VideoDurationFilterSettings {
     }
 
     var minimumSeconds: Int { minimumMinutes * 60 }
-
-    nonisolated static func seconds(from text: String) -> Int? { VideoDuration.seconds(from: text) }
 }

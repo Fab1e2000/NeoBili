@@ -7,6 +7,7 @@ struct BiliImage: View {
         case standard
         case symbol(String)
         case bitmap(UIImage)
+        case playback
         case hidden
     }
 
@@ -41,9 +42,10 @@ struct BiliImage: View {
     }
 
     var body: some View {
-        let request = Request(url: url, pixelSize: pixelSize)
+        let resolvedImage = displayedImage
+        let request = resolvedImage == nil ? Request(url: url, pixelSize: pixelSize) : nil
         Group {
-            if let image = displayedImage {
+            if let image = resolvedImage {
                 image.resizable()
             } else {
                 placeholderView
@@ -51,6 +53,7 @@ struct BiliImage: View {
         }
         .modifier(MeasuredPixelSize(enabled: targetSize == nil, scale: displayScale, size: $measuredSize))
         .task(id: request) {
+            guard let request else { return }
             await load(request)
         }
     }
@@ -62,6 +65,8 @@ struct BiliImage: View {
                 .overlay(LoadingTaskAnchor().controlSize(.small))
         case .standard:
             symbolPlaceholder("photo")
+        case .playback:
+            Color(uiColor: UIColor.systemGray5.resolvedColor(with: .init(userInterfaceStyle: .dark)))
         case .bitmap(let image):
             Image(uiImage: image).resizable()
         case .symbol(let name):
@@ -113,18 +118,20 @@ struct BiliImage: View {
 /// Reuse the entry card's poster until video pixels arrive. A miss follows the
 /// normal measured-size pipeline, including request coalescing and cancellation.
 struct VideoPlaybackPoster: View {
-    let url: URL
+    let url: URL?
     var upgradeURL: URL? = nil
+    var isReplacement = false
     @Environment(\.imagePipeline) private var pipeline
 
     var body: some View {
-        let seed = pipeline.cache.cachedPoster(for: url)
+        let seed = url.flatMap { pipeline.cache.cachedPoster(for: $0) }
+        let fallback: BiliImage.Placeholder = isReplacement ? .playback : .standard
         if let upgradeURL {
-            BiliImage(url: upgradeURL, placeholder: seed.map(BiliImage.Placeholder.bitmap) ?? .standard)
+            BiliImage(url: upgradeURL, placeholder: seed.map(BiliImage.Placeholder.bitmap) ?? fallback)
         } else if let seed {
             Image(uiImage: seed).resizable()
         } else {
-            BiliImage(url: url)
+            BiliImage(url: url, placeholder: fallback)
         }
     }
 }
@@ -139,7 +146,11 @@ private struct MeasuredPixelSize: ViewModifier {
         if enabled {
             content.onGeometryChange(for: ImagePixelSize?.self) { proxy in
                 ImagePixelSize(points: proxy.size, scale: scale)
-            } action: { size = $0 }
+            } action: { newSize in
+                guard let newSize else { return }
+                let next = size?.expanded(to: newSize) ?? newSize
+                if next != size { size = next }
+            }
         } else {
             content
         }

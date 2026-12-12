@@ -7,6 +7,7 @@ import Foundation
 final class SpaceViewModel {
     @ObservationIgnored let filtering: VideoFilterDependencies
     @ObservationIgnored private let services: ApplicationServices
+    @ObservationIgnored private let relationStore: UserRelationStore
     let mid: Int
     let collections: SpaceCollectionsModel
     let dynamics: DynamicFeedModel
@@ -20,6 +21,10 @@ final class SpaceViewModel {
 
     /// nil 表示关系尚未确认，不能把它当成“未关注”来选择写入方向。
     private(set) var isFollowing: Bool?
+    var displayedIsFollowing: Bool? {
+        if followContext?.isLoggedIn == false { return false }
+        return relationStore.resolvedIsFollowing(mid: mid, serverValue: isFollowing)
+    }
     private(set) var followError: String?
     private(set) var isLoadingCard = false
     private(set) var isTogglingFollow = false
@@ -28,24 +33,13 @@ final class SpaceViewModel {
     private var relationRevision = UUID()
     private var followWriteID = UUID()
 
-    private(set) var videosGeneration = 0
-    private(set) var videos: [SpaceVideo] = []
-    private(set) var isLoadingVideos = false
-    private(set) var isLoadingMoreVideos = false
-    private(set) var videosError: String?
-
-    private var videosRequestID = UUID()
-    private var page = 1
-    @ObservationIgnored private var videoIDs = Set<String>()
-    @ObservationIgnored private var receivedVideoCount = 0
-    /// 手动刷新取回但还没换进列表的第一页，由界面在淡出结束后提交。
-    private var stagedVideos: (videos: [SpaceVideo], ids: Set<String>, receivedCount: Int, hasMore: Bool)?
-    private var hasMoreVideos = true
+    let videoPages = SpacePagination<SpaceVideo>(afterPage: 1)
 
     init(mid: Int, services: ApplicationServices = .live, filtering: VideoFilterDependencies = .live,
-         likeStore: VideoLikeStore = .shared) {
+         likeStore: VideoLikeStore = .shared, relationStore: UserRelationStore = .shared) {
         self.filtering = filtering
         self.services = services
+        self.relationStore = relationStore
         self.mid = mid
         collections = SpaceCollectionsModel(mid: mid, services: services)
         dynamics = DynamicFeedModel(source: .space(hostMid: mid), likeStore: likeStore, services: services)
@@ -74,6 +68,7 @@ final class SpaceViewModel {
         guard !isTogglingFollow else { return }
         let request = UUID()
         let revision = relationRevision
+        let relationSession = relationStore.sessionID
         cardRequestID = request
         isLoadingCard = true
         followError = nil
@@ -85,6 +80,9 @@ final class SpaceViewModel {
             // 旧名片可以更新公开资料，但不能覆盖读取之后刚完成的关注操作。
             if relationRevision == revision {
                 isFollowing = context.isLoggedIn ? card.isFollowing : false
+                if context.isLoggedIn {
+                    relationStore.recordServerValue(mid: mid, isFollowing: card.isFollowing, sessionID: relationSession)
+                }
             }
         } catch {
             guard followContext == context, cardRequestID == request,
@@ -94,131 +92,72 @@ final class SpaceViewModel {
     }
 
     /// 仅对已知关系写入。失败回滚；旧登录会话的回调不能更新当前会话。
-    func toggleFollow(_ context: FollowContext) async -> String? {
+    func setFollow(_ targetFollow: Bool, _ context: FollowContext) async -> String? {
         guard context.isLoggedIn else { return String(localized: "请先登录") }
         guard !isOwnAccount(context) else { return String(localized: "不能关注自己") }
-        guard followContext == context, let wasFollowing = isFollowing else {
+        guard followContext == context, let wasFollowing = displayedIsFollowing else {
             return String(localized: "关注状态尚未加载，请重试")
         }
-        guard !isTogglingFollow else { return nil }
+        guard wasFollowing != targetFollow, !isTogglingFollow else { return nil }
+        let relationSession = relationStore.sessionID
+        let previousLocal = isFollowing
+        let previousOverride = relationStore.overrideValue(for: mid)
         relationRevision = UUID()
         let request = UUID()
         followWriteID = request
         isTogglingFollow = true
-        isFollowing = !wasFollowing
+        isFollowing = targetFollow
+        relationStore.setOverride(mid: mid, isFollowing: targetFollow, sessionID: relationSession)
         defer { if followWriteID == request { isTogglingFollow = false } }
         do {
-            try await services.video.modifyRelation(mid: mid, follow: !wasFollowing)
+            try await services.video.modifyRelation(mid: mid, follow: targetFollow)
             guard followContext == context, followWriteID == request, !Task.isCancelled else { return nil }
-            return wasFollowing ? String(localized: "已取消关注") : String(localized: "toast.followed", defaultValue: "已关注")
+            return targetFollow
+                ? String(localized: "toast.followed", defaultValue: "已关注")
+                : String(localized: "已取消关注")
         } catch {
             guard followContext == context, followWriteID == request else { return nil }
-            isFollowing = wasFollowing
+            isFollowing = previousLocal
+            relationStore.setOverride(mid: mid, isFollowing: previousOverride, sessionID: relationSession)
             return error.isCancellation ? nil : error.localizedDescription
         }
+    }
+
+    func toggleFollow(_ context: FollowContext) async -> String? {
+        guard context.isLoggedIn else { return String(localized: "请先登录") }
+        guard !isOwnAccount(context) else { return String(localized: "不能关注自己") }
+        guard followContext == context, let wasFollowing = displayedIsFollowing else {
+            return String(localized: "关注状态尚未加载，请重试")
+        }
+        return await setFollow(!wasFollowing, context)
     }
 
     // MARK: - 投稿
 
     func loadVideosIfNeeded() async {
-        guard videos.isEmpty else { return }
+        guard videoPages.items.isEmpty else { return }
         await reloadVideos()
     }
 
-    func reloadVideos() async {
-        _ = await loadFirstVideosPage(staged: false)
-    }
+    func reloadVideos() async { await videoPages.reload(stopOnEmptyFailure: true, fetchVideos) }
+    func stageVideosRefresh() async -> Bool { await videoPages.stageRefresh(fetchVideos) }
 
-    /// 取回第一页投稿但不改动当前列表；成功后由 `commitVideosRefresh()` 换入。
-    func stageVideosRefresh() async -> Bool {
-        await loadFirstVideosPage(staged: true)
-    }
-
-    private func loadFirstVideosPage(staged: Bool) async -> Bool {
-        guard !isLoadingVideos, stagedVideos == nil, !Task.isCancelled else { return false }
-        let request = UUID()
-        videosRequestID = request
-        isLoadingMoreVideos = false
-        isLoadingVideos = true
-        videosError = nil
-        defer { if videosRequestID == request { isLoadingVideos = false } }
-        do {
-            let result = try await services.community.spaceVideos(mid: mid, page: 1)
-            guard videosRequestID == request, !Task.isCancelled else { return false }
-            let incoming = result.videos
-            var seen = Set<String>()
-            let list = Self.removingDuplicates(incoming, seen: &seen)
-            let hasMore = Self.hasMoreVideos(after: result, number: 1, receivedCount: incoming.count)
-            stagedVideos = (list, seen, incoming.count, hasMore)
-            if !staged { commitVideosRefresh() }
-            return true
-        } catch {
-            guard videosRequestID == request, !Task.isCancelled, !error.isCancellation else { return false }
-            // 刷新失败时保留现有分页游标。首屏加载失败时只允许重试第一页。
-            if !staged, videos.isEmpty { hasMoreVideos = false }
-            videosError = error.loadFailureDescription
-            return false
-        }
-    }
-
-    func commitVideosRefresh() {
-        guard let staged = stagedVideos else { return }
-        stagedVideos = nil
-        videoIDs = staged.ids
-        receivedVideoCount = staged.receivedCount
-        page = 1
-        hasMoreVideos = staged.hasMore
-        videos = staged.videos
-        videosGeneration += 1
-    }
-
-    func discardVideosRefresh() { stagedVideos = nil }
-
-    func loadMoreVideosIfNeeded(
-        current video: SpaceVideo,
-        hidingKnownPortraitVideos hidesPortraitVideos: Bool = false
-    ) async {
-        guard hasMoreVideos, !isLoadingVideos, !isLoadingMoreVideos,
-              videos.containsInVisibleVideoSuffix(5, hidingPortrait: hidesPortraitVideos, filtering: filtering,
-                                                   where: { $0 == video })
-        else { return }
-
+    func loadMoreVideosIfNeeded(current video: SpaceVideo, hidingKnownPortraitVideos: Bool = false) async {
+        guard videoPages.canLoadMore,
+              videoPages.items.containsInVisibleVideoSuffix(5, hidingPortrait: hidingKnownPortraitVideos,
+                  filtering: filtering, where: { $0 == video }) else { return }
         await loadReplacementPage()
     }
 
-    func loadReplacementPage() async {
-        // 刷新已取回、尚未提交时，屏幕仍引用旧投稿，不能再按旧游标发请求。
-        guard stagedVideos == nil, hasMoreVideos, !isLoadingVideos, !isLoadingMoreVideos, !Task.isCancelled else { return }
-        let request = videosRequestID
-        isLoadingMoreVideos = true
-        defer { if videosRequestID == request { isLoadingMoreVideos = false } }
+    func loadReplacementPage() async { await videoPages.loadMore(fetchVideos) }
 
-        do {
-            while hasMoreVideos {
-                try Task.checkCancellation()
-                let nextPage = page + 1
-                let result = try await services.community.spaceVideos(mid: mid, page: nextPage)
-                guard videosRequestID == request, !Task.isCancelled else { return }
-                if let reportedPage = result.page?.pn, reportedPage > 0, reportedPage != nextPage {
-                    hasMoreVideos = false
-                    return
-                }
-                let incoming = result.videos
-                page = nextPage
-                receivedVideoCount += incoming.count
-                hasMoreVideos = !incoming.isEmpty
-                    && Self.hasMoreVideos(after: result, number: nextPage, receivedCount: receivedVideoCount)
-
-                // 没有新卡片时，现有尾行不会重新触发分页。
-                let additions = Self.removingDuplicates(incoming, seen: &videoIDs)
-                if !additions.isEmpty {
-                    videos.append(contentsOf: additions)
-                    return
-                }
-            }
-        } catch {
-            // 翻页失败静默收手，再滚一次会重试。
-        }
+    private func fetchVideos(_ page: Int, loadedCount: Int) async throws -> SpacePagination<SpaceVideo>.Page {
+        let result = try await services.community.spaceVideos(mid: mid, page: page)
+        let incoming = result.videos
+        let hasMore = (page == 1 || !incoming.isEmpty)
+            && Self.hasMoreVideos(after: result, number: page, receivedCount: loadedCount + incoming.count)
+        return .init(items: incoming.filter { !$0.bvid.isEmpty }, rawItemCount: incoming.count,
+                     number: result.page?.pn, hasMore: hasMore)
     }
 
     private static func hasMoreVideos(after response: SpaceVideoPage, number: Int, receivedCount: Int) -> Bool {
@@ -227,9 +166,5 @@ final class SpaceViewModel {
         }
         let (scannedCount, overflow) = number.multipliedReportingOverflow(by: pageSize)
         return !overflow && response.hasMore(after: scannedCount)
-    }
-
-    private static func removingDuplicates(_ videos: [SpaceVideo], seen: inout Set<String>) -> [SpaceVideo] {
-        videos.filter { !$0.bvid.isEmpty && seen.insert($0.bvid).inserted }
     }
 }

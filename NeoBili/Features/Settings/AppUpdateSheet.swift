@@ -22,6 +22,8 @@ struct AppUpdateSheet: View {
                     )
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("发现新版本")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -31,6 +33,8 @@ struct AppUpdateSheet: View {
                 }
             }
         }
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .onChange(of: store.downloadState) { _, state in
             if case .readyToShare(let fileURL) = state {
                 sharePackageItem = ShareablePackage(url: fileURL)
@@ -41,6 +45,7 @@ struct AppUpdateSheet: View {
         }) { item in
             FileShareSheet(fileURL: item.url)
                 .ignoresSafeArea()
+                .appTextSize()
         }
     }
 
@@ -63,7 +68,7 @@ struct AppUpdateSheet: View {
                     .padding(16)
                     .background(
                         Color(uiColor: .secondarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous)
                     )
                 }
 
@@ -90,7 +95,7 @@ struct AppUpdateSheet: View {
                     Label(Self.dateFormatter.string(from: date), systemImage: "calendar")
                 }
                 if let size = release.packageSize, size > 0 {
-                    Label(Self.byteFormatter.string(fromByteCount: size), systemImage: "arrow.down.doc")
+                    Label(Self.byteFormatter.string(fromByteCount: size), systemImage: "internaldrive")
                 }
             }
             .font(.app(.footnote))
@@ -100,14 +105,15 @@ struct AppUpdateSheet: View {
         .padding(16)
         .background(
             Color(uiColor: .secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            in: RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous)
         )
     }
 
     @ViewBuilder
     private func actionsSection(for release: AppUpdateRelease) -> some View {
+        let installed = store.installedInstaller
         VStack(spacing: 12) {
-            if let installer = store.installedInstaller {
+            if let installer = installed {
                 Menu {
                     Button {
                         launchInstaller(installer, source: .github)
@@ -128,17 +134,17 @@ struct AppUpdateSheet: View {
                 } label: {
                     Label(
                         String(localized: "在 \(installer.displayName) 中更新"),
-                        systemImage: "arrow.down.app"
+                        systemImage: AppSymbol.cache
                     )
                     .font(.app(.headline, weight: .semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .accessibilityIdentifier("updateSheet.openInstaller")
             }
 
-            downloadControl(isPrimary: store.installedInstaller == nil)
+            downloadControl(isPrimary: installed == nil)
 
             if installerLaunchFailed {
                 Text("未能打开签名工具，请先确认已安装对应应用，或直接下载 IPA 分享。")
@@ -204,7 +210,7 @@ struct AppUpdateSheet: View {
             .padding(14)
             .background(
                 Color(uiColor: .secondarySystemGroupedBackground),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                in: RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous)
             )
         case .failed(let message):
             VStack(alignment: .leading, spacing: 8) {
@@ -222,23 +228,23 @@ struct AppUpdateSheet: View {
             Menu {
                 downloadSourceMenuItems
             } label: {
-                Label(title, systemImage: "square.and.arrow.down")
+                Label(title, systemImage: AppSymbol.cache)
                     .font(.app(.headline, weight: .semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.glassProminent)
             .accessibilityIdentifier("updateSheet.downloadIPA")
         } else {
             Menu {
                 downloadSourceMenuItems
             } label: {
-                Label(title, systemImage: "square.and.arrow.down")
+                Label(title, systemImage: AppSymbol.cache)
                     .font(.app(.subheadline, weight: .medium))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.glass)
             .accessibilityIdentifier("updateSheet.downloadIPA")
         }
     }

@@ -1,9 +1,9 @@
 import NeoBiliDomain
 import SwiftUI
+import UIKit
 
 /// Within the chrome, only this leaf observes playback progress.
 struct PlayerTimeline: View {
-    @State private var storyboardStore = VideoStoryboardStore()
     @State private var showsChapterMenuWhileEditing: Bool?
     let progressSource: PlayerProgressSource
     let isLive: Bool
@@ -42,7 +42,20 @@ struct PlayerTimeline: View {
             let progress = progressSource.read()
             HStack(spacing: 6) {
                 if showsChapterMenuWhileEditing ?? !progress.chapters.isEmpty {
-                    chapterMenu(progress.chapters, position: progress.position, duration: progress.duration)
+                    let hasKnownDuration = progress.duration.isFinite && progress.duration > 0
+                    let currentChapter = progress.chapters.chapter(at: progress.position).flatMap {
+                        (!hasKnownDuration || $0.from < progress.duration) ? $0 : nil
+                    }
+                    PlayerChapterMenu(
+                        chapters: progress.chapters,
+                        current: currentChapter,
+                        duration: progress.duration,
+                        menuWidth: Self.chapterMenuWidth(in: width, isFullScreen: isFullScreen),
+                        canControlPlayback: canControlPlayback,
+                        onSelect: onScrubEnd,
+                        onMenuInteraction: onMenuInteraction
+                    )
+                    .equatable()
                 }
                 scrubber(progress)
             }
@@ -55,9 +68,15 @@ struct PlayerTimeline: View {
                         let focus = bounds.minX + bounds.width * preview.seconds / preview.duration
                         Color.clear.frame(width: width, height: 0)
                             .overlay(alignment: .bottom) {
-                                VideoSeekPreview(video: preview.video, seconds: preview.seconds,
-                                                 store: progressSource.previewStore ?? storyboardStore, chapter: chapter)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                if let store = progressSource.previewStore {
+                                    VideoSeekPreview(video: preview.video, seconds: preview.seconds,
+                                                     store: store, chapter: chapter)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                } else {
+                                    FallbackVideoSeekPreview(video: preview.video, seconds: preview.seconds,
+                                                             chapter: chapter)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                             .position(x: min(max(focus, width / 2), geometry.size.width - width / 2),
                                       y: bounds.minY - 10)
@@ -96,49 +115,66 @@ struct PlayerTimeline: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("player.timeline")
     }
+}
 
-    private func chapterMenu(_ chapters: [VideoChapter], position: Double, duration: Double) -> some View {
+private struct FallbackVideoSeekPreview: View {
+    @State private var store = VideoStoryboardStore()
+    let video: VideoPreviewID?
+    let seconds: Double
+    let chapter: VideoChapter?
+
+    var body: some View {
+        VideoSeekPreview(video: video, seconds: seconds, store: store, chapter: chapter)
+    }
+}
+
+/// 章节菜单只在章节列表、当前所处章节或可用状态变化时重建，不随 10Hz 播放进度反复重绘。
+private struct PlayerChapterMenu: View, Equatable {
+    let chapters: [VideoChapter]
+    let current: VideoChapter?
+    let duration: Double
+    let menuWidth: CGFloat
+    let canControlPlayback: Bool
+    let onSelect: (Double) -> Void
+    let onMenuInteraction: () -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.chapters == rhs.chapters
+            && lhs.current == rhs.current
+            && lhs.duration == rhs.duration
+            && lhs.menuWidth == rhs.menuWidth
+            && lhs.canControlPlayback == rhs.canControlPlayback
+    }
+
+    var body: some View {
         let hasKnownDuration = duration.isFinite && duration > 0
         func canJump(to chapter: VideoChapter) -> Bool { !hasKnownDuration || chapter.from < duration }
-        let current = chapters.chapter(at: position).flatMap { canJump(to: $0) ? $0 : nil }
         let title = current?.title ?? String(localized: "章节")
-        let menuWidth = Self.chapterMenuWidth(in: width, isFullScreen: isFullScreen)
         let isEnabled = canControlPlayback && !chapters.isEmpty
-        return ZStack {
-            Menu {
-                ForEach(chapters) { chapter in
-                    Button {
-                        onScrubEnd(chapter.from)
-                    } label: {
-                        let label = "\(PlaybackTime.text(chapter.from, minimumMinuteDigits: 2)) \(chapter.title)"
-                        if chapter == current { Label(label, systemImage: "checkmark") }
-                        else { Text(label) }
-                    }
-                    .disabled(!canJump(to: chapter))
-                }
-            } label: {
-                Color.clear.frame(width: menuWidth, height: 48).contentShape(Rectangle())
+        return PlayerNativeGlassMenuButton(
+            content: .capsule(
+                title: title,
+                fontSize: AppFont.preferred(.caption1, weight: .semibold).pointSize,
+                horizontalPadding: 8,
+                trailingSymbol: "chevron.down",
+                trailingSymbolSize: AppFont.preferred(.caption2, weight: .semibold).pointSize
+            ),
+            isEnabled: isEnabled,
+            accessibilityLabel: String(localized: "视频章节"),
+            accessibilityValue: title,
+            accessibilityIdentifier: "player.chapters",
+            preferredElementOrder: .fixed,
+            onMenuOpen: onMenuInteraction
+        ) {
+            chapters.map { chapter in
+                let label = "\(PlaybackTime.text(chapter.from, minimumMinuteDigits: 2)) \(chapter.title)"
+                return UIAction(
+                    title: label,
+                    attributes: canJump(to: chapter) ? [] : .disabled,
+                    state: chapter == current ? .on : .off
+                ) { _ in onSelect(chapter.from) }
             }
-            .menuOrder(.fixed)
-            .menuIndicator(.hidden)
-            .buttonStyle(PlayerMenuButtonStyle(onPress: onMenuInteraction))
-            .disabled(!isEnabled)
-            .accessibilityLabel("视频章节")
-            .accessibilityValue(title)
-            .accessibilityIdentifier("player.chapters")
-
-            HStack(spacing: 4) {
-                Text(title).lineLimit(1).truncationMode(.tail)
-                Image(systemName: "chevron.down").font(.app(.caption2, weight: .semibold))
-            }
-            .font(.app(.caption, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .frame(width: menuWidth, height: 32)
-            .playerGlassSurface(in: Capsule())
-            .opacity(isEnabled ? 1 : 0.4)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
         }
+        .frame(width: menuWidth, height: 48)
     }
 }

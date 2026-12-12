@@ -2,12 +2,12 @@ import NeoBiliDomain
 import SwiftUI
 
 enum DynamicCardLayout {
-    static let pageHorizontalInset: CGFloat = 8
+    static let pageHorizontalInset: CGFloat = AppLayout.compactPageInset
     /// 上下两张卡片之间的半间距。
     static let cardVerticalSpacing: CGFloat = 4
     static let contentInset: CGFloat = 10
-    static let cardCornerRadius: CGFloat = 7
-    static let imageCornerRadius: CGFloat = 4
+    static let cardCornerRadius: CGFloat = AppLayout.mediumCornerRadius
+    static let imageCornerRadius: CGFloat = AppLayout.smallCornerRadius
     static let avatarSize: CGFloat = 32
     static let gridSpacing: CGFloat = 4
     static let collapsedTextLines = 6
@@ -35,6 +35,7 @@ struct DynamicCard: View {
     @Environment(\.videoTransitionNamespace) private var videoTransition
     @Environment(\.videoFiltering) private var filtering
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
+    @ScaledMetric(relativeTo: .caption) private var actionRowHeight: CGFloat = 18
     @State private var isTextExpanded = false
 
     var body: some View {
@@ -95,7 +96,8 @@ struct DynamicCard: View {
             onOpenAuthor?()
         } label: {
             HStack(spacing: 8) {
-                BiliImage(url: entry.secureAvatarURL)
+                BiliImage(url: entry.secureAvatarURL,
+                          targetSize: CGSize(width: DynamicCardLayout.avatarSize, height: DynamicCardLayout.avatarSize))
                     .aspectRatio(contentMode: .fill)
                     .frame(width: DynamicCardLayout.avatarSize, height: DynamicCardLayout.avatarSize)
                     .clipShape(Circle())
@@ -220,9 +222,12 @@ struct DynamicCard: View {
             .disabled(!entry.hasComments)
             .accessibilityIdentifier("dynamic.comments.\(entry.id)")
 
-            Button(action: onLike) {
+            Button {
+                AppHaptics.tap()
+                onLike()
+            } label: {
                 counter(
-                    icon: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
+                    customIcon: isLiked ? .like : .likeOutline,
                     text: countText(likeCount, zero: String(localized: "点赞")),
                     isHighlighted: isLiked
                 )
@@ -236,13 +241,26 @@ struct DynamicCard: View {
         .padding(.bottom, 10)
     }
 
-    private func counter(icon: String, text: String, isHighlighted: Bool = false) -> some View {
+    private func counter(
+        icon: String? = nil,
+        customIcon: AppCustomIcon? = nil,
+        text: String,
+        isHighlighted: Bool = false
+    ) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: icon)
+            if let customIcon {
+                AppCustomIconView(customIcon, matching: .caption)
+            } else if let icon {
+                Image(systemName: icon)
+            }
             Text(text)
+                .lineLimit(1)
+                .monospacedDigit()
         }
-        .font(.app(.caption))
+        .font(.app(.caption, weight: isHighlighted ? .semibold : .regular))
         .foregroundStyle(isHighlighted ? AnyShapeStyle(themeColor) : AnyShapeStyle(.secondary))
+        // 固定操作栏行高可避免点赞状态与中文/数字切换时卡片整体高度跳动。
+        .frame(height: actionRowHeight)
     }
 
     private func countText(_ count: Int, zero: String) -> String {

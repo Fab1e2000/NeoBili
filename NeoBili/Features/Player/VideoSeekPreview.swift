@@ -10,10 +10,10 @@ struct VideoSeekPreview: View {
     var body: some View {
         let tile = video == nil ? nil : store.storyboard?.tile(at: seconds)
         VStack(spacing: 4) {
-            if video != nil, let frame = store.frame(at: seconds) {
+            if video != nil, let tile, let frame = store.frame(for: tile) {
                 Image(uiImage: frame).resizable().scaledToFit()
                     .frame(height: 74)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             } else if video != nil {
                 // Do not present a generic picture as if it were a video frame.
                 // The timestamp remains useful even if the server has no shots.
@@ -39,7 +39,7 @@ struct VideoSeekPreview: View {
         }
         .padding(5)
         // 和播放器控件同一层，跟着用透明变体；下面有控件层的调暗层托底。
-        .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 10))
+        .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .environment(\.colorScheme, .dark)
         .accessibilityHidden(true)
         .task(id: video) {

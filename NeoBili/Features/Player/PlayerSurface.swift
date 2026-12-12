@@ -7,10 +7,12 @@ import UIKit
 /// UIViewController，不会因 SwiftUI 重新布局而重建播放内核。
 struct PlayerSurface: UIViewControllerRepresentable {
     let session: MPVPlayerSession
+    var videoAspect: Double?
     var presentation: PlayerSurfacePresentation = .page
     var isHostActive: () -> Bool = { true }
 
     func makeUIViewController(context: Context) -> PlayerSurfaceContainerController {
+        applyRenderSize()
         let container = PlayerSurfaceContainerController(content: session.viewController, canPresent: { false })
         container.configure(content: session.viewController, ownership: session.surfaceOwnership,
                             presentation: presentation, isHostActive: isHostActive)
@@ -20,8 +22,14 @@ struct PlayerSurface: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: PlayerSurfaceContainerController, context: Context) {
         // session 换了（切分P、切相关视频）时把新的渲染控制器接过来。
         // 播放命令仍旧全部由 session 发出。
+        applyRenderSize()
         uiViewController.configure(content: session.viewController, ownership: session.surfaceOwnership,
                                    presentation: presentation, isHostActive: isHostActive)
+    }
+
+    private func applyRenderSize() {
+        guard presentation == session.surfacePresentation, isHostActive() else { return }
+        session.viewController.setRenderGeometry(aspect: videoAspect)
     }
 
     static func dismantleUIViewController(_ controller: PlayerSurfaceContainerController, coordinator: ()) {

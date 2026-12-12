@@ -1,10 +1,10 @@
 import Foundation
 
 public struct RecommendationService: Sendable {
-    public var recommendFeedOperation: @Sendable (RecommendationRequest) async throws -> RecommendationBatch = { _ in throw ServiceError.unconfigured("Recommendation.recommendFeed") }
-    public var feedDislikeOperation: @Sendable (RecommendationFeedbackOptions, RecommendationFeedbackOptions.Reason, UUID?) async throws -> Void = { _, _, _ in throw ServiceError.unconfigured("Recommendation.feedDislike") }
-    public var feedDislikeCancelOperation: @Sendable (RecommendationFeedbackOptions, UUID?) async throws -> Void = { _, _ in throw ServiceError.unconfigured("Recommendation.feedDislikeCancel") }
-    public var feedbackOptionsOperation: @Sendable (VideoSummary, UUID) throws -> RecommendationFeedbackOptions? = { _, _ in throw ServiceError.unconfigured("Recommendation.feedbackOptions") }
+    public var recommendFeedOperation: @Sendable (RecommendationRequest) async throws -> RecommendationBatch
+    public var feedDislikeOperation: @Sendable (RecommendationFeedbackOptions, RecommendationFeedbackOptions.Reason, UUID?) async throws -> Void
+    public var feedDislikeCancelOperation: @Sendable (RecommendationFeedbackOptions, UUID?) async throws -> Void
+    public var feedbackOptionsOperation: @Sendable (VideoSummary, UUID) throws -> RecommendationFeedbackOptions?
 
     public func recommendFeed(request: RecommendationRequest) async throws -> RecommendationBatch {
         try await recommendFeedOperation(request)

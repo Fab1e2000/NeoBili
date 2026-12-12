@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -7,6 +8,9 @@ import UIKit
 struct AppRecommendationDisplay: Sendable {
     let shortEdge: Int
     let longEdge: Int
+
+    private static let cachedScale = Mutex<Double?>(nil)
+    private static let cachedDisplay = Mutex<AppRecommendationDisplay?>(nil)
 
     init?(width: Double, height: Double) {
         guard width.isFinite, height.isFinite, width > 0, height > 0,
@@ -20,24 +24,37 @@ struct AppRecommendationDisplay: Sendable {
         #"{"short_edge":"\#(shortEdge)","long_edge":"\#(longEdge)"}"#
     }
 
-    @MainActor
-    static func currentScale() -> Double {
+    static func currentScale() async -> Double {
+        if let cached = cachedScale.withLock({ $0 }) { return cached }
         #if canImport(UIKit)
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        // Use logical display scale, not native pixel scaling or a captured phone's constant.
-        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        return Double(scene?.screen.scale ?? 1)
+        let scale = await MainActor.run { () -> Double? in
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            // Use logical display scale, not native pixel scaling or a captured phone's constant.
+            guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else {
+                return nil
+            }
+            return Double(scene.screen.scale)
+        }
+        if let scale {
+            cachedScale.withLock { $0 = scale }
+            return scale
+        }
+        return 1
         #else
         return 1
         #endif
     }
 
-    @MainActor
-    static func current() -> Self? {
+    static func current() async -> Self? {
+        if let cached = cachedDisplay.withLock({ $0 }) { return cached }
         #if canImport(UIKit)
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let screen = (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen else { return nil }
-        return Self(width: screen.nativeBounds.width, height: screen.nativeBounds.height)
+        let resolved = await MainActor.run { () -> Self? in
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            guard let screen = (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen else { return nil }
+            return Self(width: screen.nativeBounds.width, height: screen.nativeBounds.height)
+        }
+        if let resolved { cachedDisplay.withLock { $0 = resolved } }
+        return resolved
         #else
         return nil
         #endif

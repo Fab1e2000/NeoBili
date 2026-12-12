@@ -1,34 +1,60 @@
+import NeoBiliDomain
 import SwiftUI
 
 private enum VideoSectionBarLayout {
-    static let horizontalPadding: CGFloat = 8
-    /// 宽屏上分段控件不再继续拉长，避免两个标题被撑得过开。
-    static let pickerMaxWidth: CGFloat = 300
-    static let topPadding: CGFloat = 6
+    /// 与下方 UP 主行、标题简介、操作栏及评论列表统一对齐在 16pt 基准线上。
+    static let horizontalPadding: CGFloat = 16
+    /// 内容区顶部为 21pt 连续圆角，留出同心呼吸间距。
+    static let topPadding: CGFloat = 10
     static let bottomPadding: CGFloat = 6
-    static let controlGap: CGFloat = 8
+    static let controlSpacing: CGFloat = 8
+    static let capsuleHorizontalPadding: CGFloat = 12
+    static let defaultControlHeight: CGFloat = 32
 }
 
-/// 播放器下方、内容区上方的选项栏：简介和评论用分段控件，「发弹幕」紧贴在它右侧。
+/// 播放器下方、内容区顶部的悬浮玻璃选项栏：
+/// 左侧紧凑分段控件切换「简介 / 评论」，右侧玻璃胶囊随分页液态变形——
+/// 简介页显示「发弹幕」，切到评论页时分裂为「发弹幕圆钮 + 热门/最新排序胶囊」。
 ///
-/// 用系统的分段控件（`Picker` + `.pickerStyle(.segmented)`）：选中态、按下态、
-/// 深浅色、动态字体、无障碍全部跟着系统走，iOS 26 上还自带 Liquid Glass 的观感。
-/// 发弹幕按钮跟分段控件同一高度，中间不留弹性空隙，避免胶囊悬在右缘、上下也对不齐。
-///
-/// 不画卡片、不画分隔线，也不画背景：它挂在简介和评论两页的顶部栏里，
-/// 内容从下面滑过时由系统的顶部模糊衬底。
+/// 本身不画底栏背景或分隔线；列表内容真正从下方滑过，由外层顶部柔化边缘自然衬底。
 struct VideoSectionBar: View {
     @Binding var selection: VideoPageSection
     /// 评论总数，跟在「评论」后面显示。还没加载出来（为 0）时不显示，
     /// 免得先出现一个 0 再跳成真实数字。
     var commentCount: Int = 0
     var showsComments = true
-    /// 打开发弹幕面板。为 nil（详情还没加载好）时不显示按钮。
+    var showsDanmaku = true
+    var commentSort: CommentSort = .hot
+    var isSortingComments = false
+    var onSelectCommentSort: ((CommentSort) -> Void)?
+    /// 打开发弹幕面板。为 nil（详情还没加载好）时按钮常驻在位但变淡暂不可点，避免反复消失再弹出。
     var onSendDanmaku: (() -> Void)?
-    @State private var segmentHeight: CGFloat = 0
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .footnote) private var minimumSegmentedWidth: CGFloat = 200
+    @Namespace private var glassNamespace
+    @State private var segmentHeight: CGFloat = VideoSectionBarLayout.defaultControlHeight
+
+    private var stableSegmentedMinWidth: CGFloat? {
+        guard showsComments, !dynamicTypeSize.isAccessibilitySize else { return nil }
+        return min(minimumSegmentedWidth, 224)
+    }
+
+    private var isCommentsSelected: Bool {
+        showsComments && selection == .comments
+    }
+
+    private var controlHeight: CGFloat {
+        segmentHeight > 1 ? segmentHeight : VideoSectionBarLayout.defaultControlHeight
+    }
+
+    private var morphAnimation: Animation? {
+        reduceMotion ? nil : .smooth(duration: 0.28)
+    }
 
     var body: some View {
-        HStack(spacing: VideoSectionBarLayout.controlGap) {
+        HStack(spacing: VideoSectionBarLayout.controlSpacing) {
             Picker("视频内容", selection: animatedSelection) {
                 ForEach(showsComments ? VideoPageSection.allCases : [.description]) { section in
                     Text(title(for: section)).tag(section)
@@ -36,36 +62,112 @@ struct VideoSectionBar: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            // 先吃掉按钮以外的宽度，再限制上限。只写 maxWidth 时分段控件会停在内容宽度，
-            // 把空档留在和发弹幕之间。
-            .frame(maxWidth: .infinity)
-            .frame(maxWidth: VideoSectionBarLayout.pickerMaxWidth)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { segmentHeight = $0 }
-
-            if let onSendDanmaku {
-                Button(action: onSendDanmaku) {
-                    Label("发弹幕", systemImage: "text.bubble")
-                }
-                .buttonStyle(SectionBarDanmakuButtonStyle(height: segmentHeight))
-                .fixedSize(horizontal: true, vertical: true)
-                .layoutPriority(1)
-                .accessibilityIdentifier("video.sendDanmaku")
+            .frame(minWidth: stableSegmentedMinWidth)
+            .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: false)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                if height > 1 { segmentHeight = height }
             }
+
+            Spacer(minLength: VideoSectionBarLayout.controlSpacing)
+
+            trailingControls
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, VideoSectionBarLayout.horizontalPadding)
         .padding(.top, VideoSectionBarLayout.topPadding)
         .padding(.bottom, VideoSectionBarLayout.bottomPadding)
     }
 
-    /// 分段控件改选中项时要带上动画，下面那对分页才是滑过去而不是瞬间跳过去。
-    /// 反过来手指滑动分页时是外部改这个绑定，不经过这里的 setter，不会打架。
+    private var trailingControls: some View {
+        GlassEffectContainer(spacing: VideoSectionBarLayout.controlSpacing) {
+            HStack(spacing: VideoSectionBarLayout.controlSpacing) {
+                if showsDanmaku {
+                    danmakuButton(action: onSendDanmaku)
+                }
+                if isCommentsSelected {
+                    commentSortMenu
+                }
+            }
+        }
+        .fixedSize(horizontal: true, vertical: true)
+        .layoutPriority(1)
+        .animation(morphAnimation, value: isCommentsSelected)
+        .animation(morphAnimation, value: onSendDanmaku != nil)
+    }
+
+    private func danmakuButton(action: (() -> Void)?) -> some View {
+        let isReady = action != nil
+        return Button {
+            action?()
+        } label: {
+            HStack(spacing: isCommentsSelected ? 0 : 5) {
+                Image(systemName: "text.bubble")
+                if !isCommentsSelected {
+                    Text("发弹幕")
+                        .lineLimit(1)
+                }
+            }
+            .font(.app(.footnote, weight: .medium))
+            .padding(.horizontal, isCommentsSelected ? 0 : VideoSectionBarLayout.capsuleHorizontalPadding)
+            .frame(width: isCommentsSelected ? controlHeight : nil, height: controlHeight)
+            .opacity(isReady ? 1 : 0.45)
+        }
+        .buttonStyle(SectionBarGlassButtonStyle())
+        .disabled(!isReady)
+        .glassEffectID("danmaku", in: glassNamespace)
+        .accessibilityLabel("发弹幕")
+        .accessibilityIdentifier("video.sendDanmaku")
+    }
+
+    private var commentSortMenu: some View {
+        Menu {
+            Picker("评论排序", selection: sortBinding) {
+                ForEach(CommentSort.allCases, id: \.rawValue) { sort in
+                    Text(sort.title).tag(sort)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if isSortingComments {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.app(.caption2, weight: .semibold))
+                }
+                Text(commentSort.title)
+                    .font(.app(.footnote, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, VideoSectionBarLayout.capsuleHorizontalPadding)
+            .frame(height: controlHeight)
+            .glassEffect(.regular.interactive(), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .glassEffectID("commentSort", in: glassNamespace)
+        .disabled(onSelectCommentSort == nil)
+        .accessibilityLabel(String(localized: "评论排序，\(commentSort.title)"))
+        .accessibilityIdentifier("comment.sort")
+    }
+
+    private var sortBinding: Binding<CommentSort> {
+        Binding(
+            get: { commentSort },
+            set: { newSort in
+                guard newSort != commentSort else { return }
+                onSelectCommentSort?(newSort)
+            }
+        )
+    }
+
+    /// 分段控件改选中项时带上动画，下面那对分页与右侧玻璃变形同步过渡；
+    /// 手指横向滑动分页时由外部直接写绑定，不经过此 setter，不会与手势打架。
     private var animatedSelection: Binding<VideoPageSection> {
         Binding(
             get: { selection },
             set: { newValue in
                 guard newValue != selection else { return }
-                withAnimation(.easeInOut(duration: 0.25)) { selection = newValue }
+                withAnimation(morphAnimation) { selection = newValue }
             }
         )
     }
@@ -76,18 +178,12 @@ struct VideoSectionBar: View {
     }
 }
 
-/// 发弹幕胶囊的外径跟分段控件一致。系统 bordered 按钮的可视胶囊更矮，
-/// 还会在布局框外留一圈空白，和旁边的分段条对不齐。
-private struct SectionBarDanmakuButtonStyle: ButtonStyle {
-    var height: CGFloat
-
+/// 胶囊外径跟分段控件一致，启用原生交互式 Liquid Glass 高光与按压反馈。
+private struct SectionBarGlassButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.app(.footnote, weight: .medium))
-            .labelStyle(.titleAndIcon)
-            .padding(.horizontal, 12)
-            .frame(height: height > 1 ? height : nil)
             .foregroundStyle(.primary)
             .glassEffect(.regular.interactive(), in: Capsule())
+            .contentShape(Capsule())
     }
 }

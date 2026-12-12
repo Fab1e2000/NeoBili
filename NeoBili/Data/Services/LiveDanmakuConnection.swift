@@ -47,7 +47,7 @@ public final class LiveDanmakuConnection: LiveDanmakuStreaming {
         let generation = connectGeneration
         connection = .connecting
         // 服务器列表逐个尝试；每个候选 8 秒内没完成认证就换下一个。
-        guard let info = try? await LiveAPI.danmuInfo(roomID: roomID, client: client), !info.hosts.isEmpty else {
+        guard let info = try? await LiveAPI(client: client, identity: identity).danmuInfo(roomID: roomID), !info.hosts.isEmpty else {
             scheduleReconnect(generation: generation)
             return
         }
@@ -114,21 +114,43 @@ public final class LiveDanmakuConnection: LiveDanmakuStreaming {
     /// 认证阶段（`authDeadline` 非 nil）8 秒内没等到 op=8 就返回 false；
     /// 认证通过后循环常驻，连接断开/出错时返回 false（或 generation 失效直接退出）。
     /// 返回 true 仅表示「仍在正常接收」——调用方据此停在当前 host 上。
+    /// 在非主线程持续接收并解码，直到收到非空有效帧（弹幕/SC/人气/认证）才切回主线程，
+    /// 避免大量忽略包（礼物、进场、榜单等）在主线程反复切换。
+    private nonisolated static func receiveNextNonEmptyFrames(
+        socket: URLSessionWebSocketTask,
+        decoder: LiveDanmakuFrameDecoder,
+        authDeadline: Date?
+    ) async throws -> [LiveDanmakuDecodedFrame]? {
+        while !Task.isCancelled {
+            if let authDeadline, Date() > authDeadline { return nil }
+            let message = try await socket.receive()
+            let frames: [LiveDanmakuDecodedFrame]
+            switch message {
+            case .data(let data): frames = await decoder.decode(data)
+            case .string(let text): frames = await decoder.decode(text: text)
+            @unknown default: frames = []
+            }
+            if !frames.isEmpty { return frames }
+        }
+        return nil
+    }
+
     private func runReceiveLoop(generation: Int, authDeadline: Date?) async -> Bool {
         var deadline = authDeadline
+        let decoder = frameDecoder
         while generation == connectGeneration, !Task.isCancelled {
             if connection != .connected, let deadline, Date() > deadline { return false }
             guard let socket else { return false }
+            let currentDeadline = connection == .connected ? nil : deadline
             do {
-                let message = try await socket.receive()
-                guard generation == connectGeneration else { return true }
-                await decodeAndApply {
-                    switch message {
-                    case .data(let data): await frameDecoder.decode(data)
-                    case .string(let text): await frameDecoder.decode(text: text)
-                    @unknown default: []
-                    }
+                guard let frames = try await Self.receiveNextNonEmptyFrames(
+                    socket: socket, decoder: decoder, authDeadline: currentDeadline
+                ) else {
+                    guard generation == connectGeneration else { return true }
+                    return false
                 }
+                guard generation == connectGeneration, !Task.isCancelled else { return true }
+                apply(frames, generation: generation)
                 guard generation == connectGeneration, !Task.isCancelled else { return true }
                 if connection == .connected, heartbeatTask == nil {
                     startHeartbeat()

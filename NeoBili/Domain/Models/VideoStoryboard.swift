@@ -22,6 +22,7 @@ public struct VideoStoryboard: Decodable, Sendable {
     public let imgXSize: Double
     public let imgYSize: Double
     public let image: [String]
+    public let resolvedURLs: [URL?]
     public let index: [Double]
     private let orderedMarkers: [Double]
 
@@ -37,6 +38,11 @@ public struct VideoStoryboard: Decodable, Sendable {
         self.imgXSize = imgXSize
         self.imgYSize = imgYSize
         self.image = image
+        self.resolvedURLs = image.map { raw in
+            let normalized = raw.hasPrefix("//") ? "https:" + raw : raw.replacingOccurrences(of: "http://", with: "https://")
+            guard let url = URL(string: normalized), url.scheme == "https" else { return nil }
+            return url
+        }
         self.index = index
         // Keep the decoded order available to callers. Sorted indexes can share
         // their storage, and NaN never counted as a marker in a time lookup.
@@ -57,15 +63,22 @@ public struct VideoStoryboard: Decodable, Sendable {
                       index: values.decode([Double].self, forKey: .index))
     }
 
-    public struct Tile: Equatable {
+    public struct Tile: Equatable, Sendable {
         public let url: URL
         public let rect: CGRect
+        public let sheetIndex: Int
+
+        public init(url: URL, rect: CGRect, sheetIndex: Int = 0) {
+            self.url = url
+            self.rect = rect
+            self.sheetIndex = sheetIndex
+        }
     }
 
     public func tile(at seconds: Double) -> Tile? {
         guard seconds.isFinite, !index.isEmpty, imgXLen > 0, imgYLen > 0,
               imgXLen <= 100, imgYLen <= 100,
-              imgXSize.isFinite, imgYSize.isFinite, imgXSize > 0, imgYSize > 0, !image.isEmpty else { return nil }
+              imgXSize.isFinite, imgYSize.isFinite, imgXSize > 0, imgYSize > 0, !resolvedURLs.isEmpty else { return nil }
         let perImage = imgXLen * imgYLen
         var lower = 0
         var upper = orderedMarkers.count
@@ -74,13 +87,13 @@ public struct VideoStoryboard: Decodable, Sendable {
             if orderedMarkers[middle] <= seconds { lower = middle + 1 }
             else { upper = middle }
         }
-        let offset = min(max(0, lower - 2), image.count * perImage - 1)
-        let raw = image[offset / perImage]
-        guard let url = URL(string: raw.hasPrefix("//") ? "https:" + raw : raw.replacingOccurrences(of: "http://", with: "https://")),
-              url.scheme == "https" else { return nil }
+        let offset = min(max(0, lower - 2), resolvedURLs.count * perImage - 1)
+        let sheetIndex = offset / perImage
+        guard let url = resolvedURLs[sheetIndex] else { return nil }
         let local = offset % perImage
         return Tile(url: url, rect: CGRect(x: Double(local % imgXLen) * imgXSize,
                                           y: Double(local / imgXLen) * imgYSize,
-                                          width: imgXSize, height: imgYSize))
+                                          width: imgXSize, height: imgYSize),
+                    sheetIndex: sheetIndex)
     }
 }

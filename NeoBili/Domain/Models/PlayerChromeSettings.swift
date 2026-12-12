@@ -16,8 +16,8 @@ public enum PlayerChromeSettings {
 
     public static func defaults(for mode: Mode) -> Values {
         switch mode {
-        case .fullScreen: Values(horizontalInset: 16, topInset: 4, bottomInset: 4, spacing: 16)
-        case .inline: Values(horizontalInset: 8, topInset: 0, bottomInset: 0, spacing: 16)
+        case .fullScreen: Values(horizontalInset: 16, topInset: 4, bottomInset: 4, spacing: 10)
+        case .inline: Values(horizontalInset: 8, topInset: 0, bottomInset: 0, spacing: 8)
         }
     }
 

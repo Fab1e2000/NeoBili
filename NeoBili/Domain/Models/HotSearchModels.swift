@@ -1,6 +1,6 @@
 import Foundation
 
-public struct HotSearchItem: Decodable, Identifiable {
+public struct HotSearchItem: Decodable, Identifiable, Sendable {
     public let keyword: String
     public let showName: String?
     public var id: String { keyword }

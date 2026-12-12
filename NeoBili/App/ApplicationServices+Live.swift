@@ -67,7 +67,9 @@ extension PlaybackDependencies {
         preparation: ApplicationServices.playbackPreparation,
         progress: PlaybackProgressStore(),
         likes: .shared,
+        relations: .shared,
         systemMedia: SystemNowPlayingCenter.shared,
+        cachedDimension: { PortraitVideoStore.shared.dimension(bvid: $0, cid: $1) },
         offlineProgress: PlaybackProgressStore(defaults: UserDefaults(suiteName: "neobili.offline-progress")!)
     )
 }
@@ -118,10 +120,14 @@ extension PlaybackWatchReportSender {
 }
 
 extension ApplicationStores {
-    @MainActor static let live = Self(likes: VideoLikeStore(), followingRead: FollowingReadStore(), searchHistory: SearchHistory())
+    @MainActor static let live = Self(likes: VideoLikeStore(), relations: UserRelationStore(),
+                                      followingRead: FollowingReadStore(), searchHistory: SearchHistory())
 }
 extension VideoLikeStore {
     static var shared: VideoLikeStore { ApplicationStores.live.likes }
+}
+extension UserRelationStore {
+    static var shared: UserRelationStore { ApplicationStores.live.relations }
 }
 extension FollowingReadStore {
     static var shared: FollowingReadStore { ApplicationStores.live.followingRead }
@@ -135,7 +141,8 @@ extension VideoFilterDependencies {
 
     private static func loadMetadata(_ bvid: String) async throws -> PortraitVideoStore.Metadata {
         let detail = try await ApplicationServices.playbackPreparation.detail(for: bvid)
-        return .init(dimension: detail.dimension, durationSeconds: detail.duration)
+        let dimension = VideoDetailRoute(bvid: bvid).dimension(for: detail.cid, detail: detail)
+        return .init(cid: detail.cid, dimension: dimension, durationSeconds: detail.duration)
     }
 }
 extension VideoDurationFilterSettings {

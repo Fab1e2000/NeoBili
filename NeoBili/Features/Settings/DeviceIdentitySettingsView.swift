@@ -36,7 +36,7 @@ struct DeviceIdentitySettingsView: View {
             }
             Section("当前使用的 BUVID") {
                 Text(currentBuvid.isEmpty ? "—" : currentBuvid)
-                    .font(.footnote.monospaced())
+                    .font(.app(.footnote).monospaced())
                     .textSelection(.enabled)
                     .accessibilityIdentifier("settings.deviceIdentity.current")
             }
@@ -60,7 +60,7 @@ struct DeviceIdentitySettingsView: View {
             if activeAlert == .introduction {
                 Text("设备编号（BUVID）可能影响推荐流。想尝试让推荐更接近官方 App，可通过抓包查看自己官方 App 请求头中的 buvid，复制后在此填写并保存，再退出并重新打开 NeoBili。仅使用自己的编号；使用相同编号也不能保证推荐完全一致。")
             } else {
-                Text("退出并重新打开 App 后生效")
+                Text("退出并重新打开 NeoBili 后生效")
             }
         }
     }

@@ -19,6 +19,24 @@ extension View {
             self
         }
     }
+
+    /// 在纯 SwiftUI `ScrollView` 评论区里把外层滚动视图登记给输入栏，供编辑态轻点列表收起键盘。
+    func commentScrollDismissHost() -> some View {
+        background {
+            CommentScrollDismissProbe()
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct CommentFocusRequest: Equatable {
+    var revision = 0
+    var isFocused = false
+
+    mutating func send(_ focused: Bool) {
+        revision &+= 1
+        isFocused = focused
+    }
 }
 
 private struct CommentComposerHost: ViewModifier {
@@ -32,17 +50,17 @@ private struct CommentComposerHost: ViewModifier {
     private var savedDraft: CommentDraft { viewModel.commentDraft(root: root?.rpid ?? 0) }
     @State private var sending = false
     @State private var sendError: String?
-    @State private var editing = false
+    @State private var focusRequest = CommentFocusRequest()
     @State private var replyAction = EnvironmentAction<Comment> { _ in }
     @State private var scrollEdge = CommentComposerScrollEdge()
 
-    // 键盘收起时适当进入底部安全区；编辑时恢复避让，不侵入键盘。
-    private var inputBottomInset: CGFloat {
-        editing ? bottomInset : max(0, bottomInset - 10)
-    }
-
     private var destination: CommentReplyTarget? {
         savedDraft.target ?? root.map { CommentReplyTarget(root: $0.rpid, parent: $0.rpid, name: $0.member.uname) }
+    }
+
+    private var configuredScrollEdge: CommentComposerScrollEdge {
+        scrollEdge.usesEdgeInteraction = usesNativeScrollEdge
+        return scrollEdge
     }
 
     func body(content: Content) -> some View {
@@ -50,21 +68,30 @@ private struct CommentComposerHost: ViewModifier {
         // 滚动到底时又能停在输入栏上方。安全区随输入栏高度在同一次布局里更新，
         // 多行草稿、回复提示或发送错误让它变高时，不需要先测量高度再回填边距。
         content
-            .environment(\.commentComposerScrollEdge, usesNativeScrollEdge ? scrollEdge : nil)
+            .environment(\.commentComposerScrollEdge, configuredScrollEdge)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 inputBar
-                    .padding(.bottom, inputBottomInset)
+                    .padding(.bottom, bottomInset)
             }
             .environment(\.replyToComment, replyAction)
+            .onAppear {
+                scrollEdge.onDismissTap = { [focusRequest = $focusRequest] in
+                    focusRequest.wrappedValue.send(false)
+                }
+            }
             // 处理闭包记着当前的草稿和楼层；换视频（换评论模型、换草稿）或换楼层时重新装一次。
             // 旧草稿被旧闭包持有，新草稿不会和它撞上同一个对象标识。
             .onChange(of: ReplyHandlerKey(draft: ObjectIdentifier(savedDraft), root: root?.rpid), initial: true) {
+                sendError = nil
                 installReplyHandler()
+            }
+            .onChange(of: savedDraft.text) {
+                if sendError != nil { sendError = nil }
             }
             .onChange(of: account.sessionID) {
                 viewModel.clearCommentDrafts()
                 sendError = nil
-                editing = false
+                focusRequest.send(false)
             }
     }
 
@@ -75,20 +102,34 @@ private struct CommentComposerHost: ViewModifier {
 
     private func installReplyHandler() {
         replyAction.setHandler { [sending = $sending, draft = savedDraft,
-                                  rootID = root?.rpid, editing = $editing] comment in
+                                  rootID = root?.rpid, focusRequest = $focusRequest,
+                                  account, feedback] comment in
+            guard account.isLoggedIn else {
+                feedback.show(String(localized: "请先登录"))
+                return
+            }
             guard !sending.wrappedValue else { return }
             draft.target = CommentReplyTarget(root: rootID ?? comment.rpid,
                                              parent: comment.rpid, name: comment.member.uname)
-            editing.wrappedValue = true
+            focusRequest.wrappedValue.send(true)
         }
     }
 
     @ViewBuilder
     private var inputBar: some View {
-        // Observe the text in this layout too, so draft growth remeasures the native host.
-        let bar = CommentInputBar(draft: savedDraft, text: savedDraft.text, destination: destination,
-                                  isLoggedIn: account.isLoggedIn, sending: sending, sendError: sendError,
-                                  editing: $editing, send: send)
+        // 在此层读取草稿文字和状态，使高度变化同步触发原生宿主重测尺寸。
+        let bar = CommentInputBar(
+            draft: savedDraft,
+            text: savedDraft.text,
+            destination: destination,
+            isLoggedIn: account.isLoggedIn,
+            sending: sending,
+            sendError: sendError,
+            focusRequest: focusRequest,
+            onFocusChange: { scrollEdge.setEditing($0) },
+            onRequireLogin: { feedback.show(String(localized: "请先登录")) },
+            send: send
+        )
         if usesNativeScrollEdge {
             NativeCommentInputBar(content: bar, scrollEdge: scrollEdge)
         } else {
@@ -97,10 +138,16 @@ private struct CommentComposerHost: ViewModifier {
     }
 
     private func send() {
-        guard account.isLoggedIn else { sendError = String(localized: "请先登录"); return }
+        guard account.isLoggedIn else {
+            feedback.show(String(localized: "请先登录"))
+            return
+        }
         let message = savedDraft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sending, !message.isEmpty else { return }
-        guard message.count <= 1000 else { sendError = String(localized: "评论不能超过1000字"); return }
+        guard message.count <= CommentInputBar.maxLength else {
+            sendError = String(localized: "评论不能超过 1000 字")
+            return
+        }
         let reply = destination
         let session = account.sessionID
         sending = true
@@ -114,7 +161,8 @@ private struct CommentComposerHost: ViewModifier {
                 viewModel.acceptSubmission(result.reply, root: reply?.root)
                 savedDraft.text = ""
                 savedDraft.target = nil
-                editing = false
+                focusRequest.send(false)
+                AppHaptics.success()
                 feedback.show(result.successToast ?? String(localized: "发送成功"))
             } catch {
                 guard session == account.sessionID else { return }
@@ -125,72 +173,142 @@ private struct CommentComposerHost: ViewModifier {
 }
 
 private struct CommentInputBar: View {
+    static let maxLength = 1000
+    static let counterThreshold = 900
+
     let draft: CommentDraft
     let text: String
     let destination: CommentReplyTarget?
     let isLoggedIn: Bool
     let sending: Bool
     let sendError: String?
-    @Binding var editing: Bool
+    let focusRequest: CommentFocusRequest
+    let onFocusChange: (Bool) -> Void
+    let onRequireLogin: () -> Void
     let send: () -> Void
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
+    @Namespace private var glassNamespace
+
+    private var trimmedText: String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var characterCount: Int { trimmedText.count }
+    private var isOverLimit: Bool { characterCount > Self.maxLength }
+    private var showsCounter: Bool { isLoggedIn && characterCount > Self.counterThreshold }
+    private var showsSendButton: Bool {
+        isLoggedIn && (focused || !trimmedText.isEmpty || sending)
+    }
 
     var body: some View {
-        GlassEffectContainer(spacing: 0) {
+        GlassEffectContainer(spacing: 10) {
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    if let destination {
-                        HStack {
-                            Text("回复 @\(destination.name)")
-                                .font(.app(.caption))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            if draft.target != nil {
+                    if isLoggedIn, destination != nil || showsCounter {
+                        HStack(spacing: 8) {
+                            if let destination {
+                                Text("回复 @\(destination.name)")
+                                    .font(.app(.caption))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            if showsCounter {
+                                Text(verbatim: "\(characterCount)/\(Self.maxLength)")
+                                    .font(.app(.caption))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isOverLimit ? .red : .secondary)
+                            }
+                            if destination != nil, draft.target != nil {
                                 Button("取消") { draft.target = nil }
                                     .font(.app(.caption))
                                     .disabled(sending)
                             }
                         }
                     }
-                    if let sendError {
-                        Text(sendError).font(.app(.caption)).foregroundStyle(.red)
+                    if isLoggedIn, let sendError {
+                        Text(sendError)
+                            .font(.app(.caption))
+                            .foregroundStyle(.red)
                     }
-                    TextField(isLoggedIn ? "写下你的评论…" : "登录后发表评论",
-                              text: Binding(get: { draft.text }, set: { draft.text = $0 }), axis: .vertical)
-                        .lineLimit(1...4)
-                        .textFieldStyle(.plain)
-                        .focused($focused)
-                        .disabled(sending)
-                        .accessibilityLabel(destination == nil ? "评论内容" : "回复内容")
+                    if isLoggedIn {
+                        TextField("写下你的评论…",
+                                  text: Binding(
+                                      get: { draft.text },
+                                      set: { if !sending { draft.text = $0 } }
+                                  ),
+                                  axis: .vertical)
+                            .font(.app(.body))
+                            .lineLimit(1...4)
+                            .textFieldStyle(.plain)
+                            .focused($focused)
+                            .accessibilityLabel(destination == nil ? "评论内容" : "回复内容")
+                    } else {
+                        Button(action: onRequireLogin) {
+                            Text("登录后发表评论")
+                                .font(.app(.body))
+                                .foregroundStyle(.tertiary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("登录后发表评论")
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .glassEffectID("composer", in: glassNamespace)
 
-                if focused {
+                if showsSendButton {
                     Button(action: send) {
-                        Image(systemName: "arrow.up")
-                            .font(.app(.headline))
-                            .frame(width: 24, height: 24)
+                        if sending {
+                            ProgressView()
+                                .tint(.white)
+                                .frame(width: 24, height: 24)
+                        } else {
+                            Image(systemName: "arrow.up")
+                                .font(.app(.headline))
+                                .frame(width: 24, height: 24)
+                        }
                     }
-                    .buttonStyle(CommentSendButtonStyle())
-                    .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(CommentSendButtonStyle(keepsAccentFill: sending, namespace: glassNamespace))
+                    .disabled(sending || trimmedText.isEmpty || isOverLimit)
                     .accessibilityLabel("发送评论")
-                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
                 }
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: focused)
-        .onChange(of: editing, initial: true) { _, editing in focused = editing }
-        .onChange(of: focused) { _, focused in editing = focused }
-        .background {
-            CommentOutsideTapObserver(enabled: focused) { focused = false }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: showsSendButton)
+        .onChange(of: focusRequest) { _, request in
+            applyFocus(request)
         }
-        .padding(.horizontal, 24)
+        .onChange(of: focused, initial: true) { _, isFocused in
+            onFocusChange(isFocused)
+        }
+        .onDisappear {
+            onFocusChange(false)
+        }
+        .padding(.horizontal, CommentLayout.pageHorizontalInset)
         .padding(.top, 8)
-        .padding(.bottom, 2)
+        .padding(.bottom, 4)
+    }
+
+    private func applyFocus(_ request: CommentFocusRequest) {
+        guard isLoggedIn || !request.isFocused else {
+            focused = false
+            return
+        }
+        focused = request.isFocused
+        if request.isFocused {
+            // 弹层首帧或原生宿主刚挂载时 UIKit 可能忽略首次聚焦请求，在下一轮主线程补齐。
+            let expectedRevision = request.revision
+            Task { @MainActor in
+                guard focusRequest.revision == expectedRevision, focusRequest.isFocused, !focused else { return }
+                focused = true
+            }
+        }
     }
 }
 
@@ -200,16 +318,25 @@ private struct NativeCommentInputBar: UIViewControllerRepresentable {
 
     struct Root: View {
         let content: CommentInputBar
-        let environment: EnvironmentValues
+        let dynamicTypeSize: DynamicTypeSize
+        let themeColor: Color
+        let locale: Locale
 
-        var body: some View { content.environment(\.self, environment) }
+        var body: some View {
+            content
+                .appFontStyle()
+                .tint(.primary)
+                .environment(\.dynamicTypeSize, min(dynamicTypeSize, .xxxLarge))
+                .environment(\.appThemeColor, themeColor)
+                .environment(\.locale, locale)
+        }
     }
 
     func makeCoordinator() -> CommentComposerScrollEdge { scrollEdge }
 
     func makeUIViewController(context: Context) -> UIHostingController<Root> {
-        let host = UIHostingController(rootView: Root(content: content, environment: context.environment))
-        // The outer inset already follows the keyboard and device safe areas.
+        let host = UIHostingController(rootView: makeRoot(environment: context.environment))
+        // 外层安全区已跟随键盘与设备底栏，宿主内部不再重复叠加。
         host.safeAreaRegions = []
         host.sizingOptions = .intrinsicContentSize
         host.view.backgroundColor = .clear
@@ -218,7 +345,7 @@ private struct NativeCommentInputBar: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ host: UIHostingController<Root>, context: Context) {
-        host.rootView = Root(content: content, environment: context.environment)
+        host.rootView = makeRoot(environment: context.environment)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiViewController host: UIHostingController<Root>, context: Context) -> CGSize? {
@@ -229,52 +356,91 @@ private struct NativeCommentInputBar: UIViewControllerRepresentable {
     static func dismantleUIViewController(_ host: UIHostingController<Root>, coordinator: CommentComposerScrollEdge) {
         coordinator.removeContainer(host.view)
     }
+
+    private func makeRoot(environment: EnvironmentValues) -> Root {
+        Root(
+            content: content,
+            dynamicTypeSize: environment.dynamicTypeSize,
+            themeColor: environment.appThemeColor,
+            locale: environment.locale
+        )
+    }
 }
 
-/// A composer and its collection register independently, including when a reply sheet covers the video.
+/// 连接评论输入栏与其所属滚动列表：维护底部柔化滚动边缘，并在编辑态挂载仅限列表范围的轻点收键盘手势。
 @MainActor
 final class CommentComposerScrollEdge {
+    var usesEdgeInteraction = false
+    var onDismissTap: (() -> Void)?
     private weak var container: UIView?
-    private weak var collection: UICollectionView?
+    private weak var scrollView: UIScrollView?
     private let interaction = UIScrollEdgeElementContainerInteraction()
     private var previousEdge: (style: UIScrollEdgeEffect.Style, isHidden: Bool)?
+    private var isEditing = false
+    private lazy var dismissTap: UITapGestureRecognizer = {
+        let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleDismissTap))
+        recognizer.cancelsTouchesInView = true
+        recognizer.isEnabled = false
+        return recognizer
+    }()
+
+    func setEditing(_ editing: Bool) {
+        guard isEditing != editing else { return }
+        isEditing = editing
+        dismissTap.isEnabled = editing
+    }
 
     func setContainer(_ view: UIView) {
-        disconnect()
+        disconnectEdge()
         container = view
-        connect()
+        connectEdge()
     }
 
     func removeContainer(_ view: UIView) {
         guard container === view else { return }
-        disconnect()
+        disconnectEdge()
         container = nil
     }
 
     func setCollection(_ view: UICollectionView) {
-        disconnect()
-        collection = view
-        connect()
+        setScrollView(view)
     }
 
     func removeCollection(_ view: UICollectionView) {
-        guard collection === view else { return }
-        disconnect()
-        collection = nil
+        removeScrollView(view)
     }
 
-    private func connect() {
-        guard let container, let collection else { return }
-        let edge = collection.bottomEdgeEffect
+    func setScrollView(_ view: UIScrollView) {
+        guard scrollView !== view else { return }
+        disconnectEdge()
+        dismissTap.view?.removeGestureRecognizer(dismissTap)
+        scrollView = view
+        view.addGestureRecognizer(dismissTap)
+        dismissTap.isEnabled = isEditing
+        connectEdge()
+    }
+
+    func removeScrollView(_ view: UIScrollView) {
+        guard scrollView === view else { return }
+        disconnectEdge()
+        if dismissTap.view === view {
+            view.removeGestureRecognizer(dismissTap)
+        }
+        scrollView = nil
+    }
+
+    private func connectEdge() {
+        guard usesEdgeInteraction, let container, let scrollView else { return }
+        let edge = scrollView.bottomEdgeEffect
         previousEdge = (edge.style, edge.isHidden)
         edge.style = .soft
         edge.isHidden = false
-        interaction.scrollView = collection
+        interaction.scrollView = scrollView
         interaction.edge = .bottom
         container.addInteraction(interaction)
     }
 
-    private func disconnect() {
+    private func disconnectEdge() {
         interaction.view?.removeInteraction(interaction)
         if let edge = interaction.scrollView?.bottomEdgeEffect, let previousEdge {
             edge.style = previousEdge.style
@@ -283,80 +449,79 @@ final class CommentComposerScrollEdge {
         interaction.scrollView = nil
         previousEdge = nil
     }
+
+    @objc private func handleDismissTap() {
+        onDismissTap?()
+    }
 }
 
-/// 编辑时接住输入栏外的首次点击，避免收起键盘的同时触发底层按钮。
-private struct CommentOutsideTapObserver: UIViewRepresentable {
-    let enabled: Bool
-    let onOutside: () -> Void
-    func makeUIView(context: Context) -> Observer { Observer() }
-    func updateUIView(_ view: Observer, context: Context) {
-        view.onOutside = onOutside
-        view.setEnabled(enabled)
+private struct CommentScrollDismissProbe: UIViewRepresentable {
+    @Environment(\.commentComposerScrollEdge) private var scrollEdge
+
+    func makeUIView(context: Context) -> ProbeView { ProbeView() }
+
+    func updateUIView(_ view: ProbeView, context: Context) {
+        view.update(edge: scrollEdge)
     }
-    static func dismantleUIView(_ view: Observer, coordinator: ()) { view.detach() }
 
-    final class Observer: UIView {
-        var onOutside: (() -> Void)?
-        private var editing = false
-        private lazy var shield: DismissShield = {
-            let control = DismissShield()
-            control.owner = self
-            control.backgroundColor = .clear
-            control.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            control.addTarget(self, action: #selector(dismissInput), for: .touchUpInside)
-            control.isAccessibilityElement = true
-            control.accessibilityLabel = String(localized: "收起评论输入")
-            control.accessibilityTraits = .button
-            return control
-        }()
+    static func dismantleUIView(_ view: ProbeView, coordinator: ()) {
+        view.detach()
+    }
 
-        func setEnabled(_ enabled: Bool) {
-            editing = enabled
-            updateShield()
+    final class ProbeView: UIView {
+        private weak var edge: CommentComposerScrollEdge?
+        private weak var attachedScroll: UIScrollView?
+
+        func update(edge: CommentComposerScrollEdge?) {
+            if self.edge !== edge {
+                detach()
+                self.edge = edge
+            }
+            attachIfNeeded()
         }
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            updateShield()
+            if window == nil { detach() } else { attachIfNeeded() }
         }
-        private func updateShield() {
-            guard editing, let window else { detach(); return }
-            if shield.superview !== window {
-                shield.removeFromSuperview()
-                shield.frame = window.bounds
-                window.addSubview(shield)
+
+        private func attachIfNeeded() {
+            guard let edge, window != nil else { return }
+            var cursor = superview
+            while let current = cursor {
+                if let scroll = current as? UIScrollView {
+                    if attachedScroll !== scroll {
+                        if let old = attachedScroll { edge.removeScrollView(old) }
+                        attachedScroll = scroll
+                        edge.setScrollView(scroll)
+                    }
+                    return
+                }
+                cursor = current.superview
             }
         }
-        func detach() { shield.removeFromSuperview() }
-        @objc private func dismissInput() { onOutside?() }
-    }
 
-    private final class DismissShield: UIControl {
-        weak var owner: Observer?
-        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-            guard let owner, owner.window != nil else { return false }
-            let inputFrame = owner.convert(owner.bounds, to: self)
-            // 输入框、发送按钮以及其下方的系统键盘仍正常接收触摸。
-            guard !inputFrame.contains(point), point.y < inputFrame.maxY else { return false }
-            return super.point(inside: point, with: event)
-        }
-        override func accessibilityActivate() -> Bool {
-            sendActions(for: .touchUpInside)
-            return true
+        func detach() {
+            if let attachedScroll { edge?.removeScrollView(attachedScroll) }
+            attachedScroll = nil
         }
     }
 }
 
 /// 与单行输入框共用 48pt 外径，不叠加系统 controlSize 的额外内边距。
 private struct CommentSendButtonStyle: ButtonStyle {
+    var keepsAccentFill = false
+    let namespace: Namespace.ID
     @Environment(\.appThemeColor) private var themeColor
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
+        let active = isEnabled || keepsAccentFill
         configuration.label
             .frame(width: 48, height: 48)
-            .foregroundStyle(isEnabled ? Color.white : Color.secondary)
-            .glassEffect(.regular.tint(isEnabled ? themeColor : Color.clear).interactive(), in: Circle())
+            .foregroundStyle(active ? Color.white : Color.secondary)
+            .glassEffect(.regular.tint(active ? themeColor : Color.clear).interactive(), in: Circle())
+            .glassEffectID("send", in: namespace)
             .contentShape(Circle())
             .scaleEffect(configuration.isPressed ? 0.95 : 1)
     }

@@ -1,3 +1,4 @@
+import NeoBiliData
 import NeoBiliDomain
 import Foundation
 
@@ -37,9 +38,7 @@ final class LiveCastBackend: Sendable {
                     return devices.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
                 }
             },
-            inspectDeviceOperation: { [controlClient] location in
-                try await controlClient.fetchDeviceDescription(from: location)
-            },
+            inspectDeviceOperation: controlClient.fetchDeviceDescription,
             startCastingOperation: { [controlClient, proxyServer, muxer] device, media in
                 guard let host = LocalNetworkAddress.lanIPv4Address() else {
                     throw CastError.localNetworkUnavailable
@@ -85,34 +84,29 @@ final class LiveCastBackend: Sendable {
                     try? await controlClient.seek(device: device, to: media.startPosition)
                 }
             },
-            playOperation: { [controlClient] device in
-                try await controlClient.play(device: device)
-            },
-            pauseOperation: { [controlClient] device in
-                try await controlClient.pause(device: device)
-            },
-            stopOperation: { [controlClient] device in
-                try await controlClient.stop(device: device)
-            },
-            seekOperation: { [controlClient] device, seconds in
-                try await controlClient.seek(device: device, to: seconds)
-            },
-            positionInfoOperation: { [controlClient] device in
-                try await controlClient.positionInfo(device: device)
-            },
-            transportStateOperation: { [controlClient] device in
-                try await controlClient.transportState(device: device)
-            },
-            volumeOperation: { [controlClient] device in
-                try await controlClient.volume(device: device)
-            },
-            setVolumeOperation: { [controlClient] device, level in
-                try await controlClient.setVolume(device: device, to: level)
-            },
+            playOperation: controlClient.play,
+            pauseOperation: controlClient.pause,
+            stopOperation: controlClient.stop,
+            seekOperation: controlClient.seek,
+            positionInfoOperation: controlClient.positionInfo,
+            transportStateOperation: controlClient.transportState,
+            volumeOperation: controlClient.volume,
+            setVolumeOperation: controlClient.setVolume,
             stopServerOperation: { [proxyServer, muxer] in
                 await proxyServer.stop()
                 await muxer.cleanup()
             }
         )
+    }
+}
+
+extension LiveStreamCandidate {
+    func castRequest(mediaID: String, title: String, subtitle: String, roomID: Int) -> CastMediaRequest {
+        let defaults = ["Referer": "https://live.bilibili.com/\(roomID)", "User-Agent": BiliHeaders.userAgent]
+        let source = CastMediaSource.remoteHTTP(
+            url: url, headers: headers.merging(defaults) { supplied, _ in supplied },
+            mimeType: isHLS ? "application/vnd.apple.mpegurl" : "video/x-flv"
+        )
+        return CastMediaRequest(id: mediaID, title: title, subtitle: subtitle, kind: .live, source: source)
     }
 }

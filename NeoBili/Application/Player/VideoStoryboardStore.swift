@@ -22,10 +22,11 @@ final class VideoStoryboardStore {
 
     @ObservationIgnored private let now: () -> TimeInterval
     @ObservationIgnored private let retryWait: (Int) async throws -> Void
+    @ObservationIgnored private nonisolated(unsafe) var memoryWarningObserver: (any NSObjectProtocol)?
 
     init(metadataLoader: @escaping (VideoPreviewID) async throws -> VideoStoryboard = { id in
         try await ApplicationServices.live.video.storyboard(bvid: id.bvid, cid: id.cid)
-    }, imageLoader: @escaping (URL) async throws -> UIImage = { try await BiliImageLoader.load($0) },
+    }, imageLoader: @escaping (URL) async throws -> UIImage = { try await VideoStoryboardStore.loadUncachedSprite($0) },
        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
        retryWait: @escaping (Int) async throws -> Void = { attempt in
            try await Task.sleep(for: .milliseconds(attempt == 0 ? 600 : 1500))
@@ -34,6 +35,44 @@ final class VideoStoryboardStore {
         self.imageLoader = imageLoader
         self.now = now
         self.retryWait = retryWait
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.sprites.removeAll()
+                self?.order.removeAll()
+                self?.cachedFrame = nil
+            }
+        }
+    }
+
+    private nonisolated static func loadUncachedSprite(_ url: URL) async throws -> UIImage {
+        // Decode sprite sheets outside the shared UI BiliImageCache so large sheets never evict feed covers.
+        let pipeline = BiliImagePipeline.live
+        let data = try await pipeline.download(url)
+        try await pipeline.decodeGate.enter()
+        do {
+            try Task.checkCancellation()
+            let decoding = Task.detached(priority: .utility) {
+                try Task.checkCancellation()
+                guard let cgImage = ImageDownsampling.decode(data, fitting: nil) else {
+                    throw BiliAPIError.invalidURL
+                }
+                return UIImage(cgImage: cgImage)
+            }
+            let image = try await withTaskCancellationHandler {
+                try await decoding.value
+            } onCancel: { decoding.cancel() }
+            await pipeline.decodeGate.leave()
+            return image
+        } catch {
+            await pipeline.decodeGate.leave()
+            throw error
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver { NotificationCenter.default.removeObserver(memoryWarningObserver) }
     }
 
     func load(_ id: VideoPreviewID) async {
@@ -87,22 +126,26 @@ final class VideoStoryboardStore {
     }
 
     /// Tasks belong to the player, so lifting a finger or hiding controls never
-    /// cancels a sprite download. Keep at most four decoded sheets (~23 MB).
+    /// cancels the active sprite download. Keep at most four decoded sheets (~23 MB).
     func prepare(at seconds: Double) async {
         guard let board = storyboard, let tile = board.tile(at: seconds) else { return }
         let currentGeneration = generation
-        await loadSprite(tile.url)
-        guard generation == currentGeneration, !Task.isCancelled, let position = board.image.firstIndex(where: {
-            Self.secureURL($0) == tile.url
-        }) else { return }
-        for neighbor in [position + 1, position - 1] where board.image.indices.contains(neighbor) {
-            if generation != currentGeneration || Task.isCancelled { return }
-            if let url = Self.secureURL(board.image[neighbor]) { await loadSprite(url) }
+        let position = tile.sheetIndex
+        var keepURLs: Set<URL> = [tile.url]
+        for neighbor in [position + 1, position - 1] where board.resolvedURLs.indices.contains(neighbor) {
+            if let url = board.resolvedURLs[neighbor] { keepURLs.insert(url) }
         }
-    }
-
-    private static func secureURL(_ raw: String) -> URL? {
-        URL(string: raw.hasPrefix("//") ? "https:" + raw : raw.replacingOccurrences(of: "http://", with: "https://"))
+        // Cancel stale requests left behind by rapid scrubbing across distant sheets.
+        for (url, task) in requests where !keepURLs.contains(url) {
+            task.cancel()
+            requests[url] = nil
+        }
+        await loadSprite(tile.url)
+        guard generation == currentGeneration, !Task.isCancelled else { return }
+        for neighbor in [position + 1, position - 1] where board.resolvedURLs.indices.contains(neighbor) {
+            if generation != currentGeneration || Task.isCancelled { return }
+            if let url = board.resolvedURLs[neighbor] { await loadSprite(url) }
+        }
     }
 
     private func loadSprite(_ url: URL) async {
@@ -167,6 +210,10 @@ final class VideoStoryboardStore {
 
     func frame(at seconds: Double) -> UIImage? {
         guard let tile = storyboard?.tile(at: seconds) else { return nil }
+        return frame(for: tile)
+    }
+
+    func frame(for tile: VideoStoryboard.Tile) -> UIImage? {
         if let cachedFrame, cachedFrame.tile == tile { return cachedFrame.image }
         guard let cgImage = sprites[tile.url]?.cgImage?.cropping(to: tile.rect) else { return nil }
         let image = UIImage(cgImage: cgImage)

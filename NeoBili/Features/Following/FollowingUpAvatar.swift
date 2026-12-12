@@ -11,7 +11,9 @@ struct FollowingUpAvatar: View {
     var body: some View {
         ZStack {
             if let up = item.up {
-                BiliImage(url: up.secureAvatarURL).aspectRatio(contentMode: .fill).id(up.mid)
+                BiliImage(url: up.secureAvatarURL, targetSize: CGSize(width: size, height: size))
+                    .aspectRatio(contentMode: .fill)
+                    .id(up.mid)
             } else {
                 // 品牌头像按 60pt 绘制，再等比缩放到当前尺寸。
                 AllDynamicsAvatar().frame(width: 60, height: 60).scaleEffect(size / 60)
@@ -35,7 +37,7 @@ struct FollowingUpAvatar: View {
         .overlay(alignment: .bottom) {
             if item.up?.liveRoomID != nil {
                 Text("LIVE")
-                    .font(.system(size: 9, weight: .heavy, design: .rounded))
+                    .font(Font(AppFont.uiFont(ofSize: 9, weight: .heavy)))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(themeColor, in: Capsule())

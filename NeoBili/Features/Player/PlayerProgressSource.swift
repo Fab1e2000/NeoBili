@@ -22,6 +22,7 @@ struct PlayerProgressGestureLayer: View {
     var chapters: [VideoChapter] = []
     var canSeek = true
     var canLongPress = false
+    var leadingReturnEdgeWidth: CGFloat = 0
     var feedbackTopInset: CGFloat = 0
     var onDoubleTap: () -> Void = {}
     var onLongPressChanged: (Bool) -> Void = { _ in }
@@ -37,28 +38,11 @@ struct PlayerProgressGestureLayer: View {
                 let progress = progressSource.read()
                 return (progress.position, progress.duration)
             }, canSeek: canSeek, canLongPress: canLongPress,
+            leadingReturnEdgeWidth: leadingReturnEdgeWidth,
             feedbackTopInset: feedbackTopInset, chapters: chapters,
             onDoubleTap: { if canSeek { onDoubleTap() } }, onLongPressChanged: onLongPressChanged,
             onTap: onTap, onToggleFullScreen: onToggleFullScreen,
             onSeekChanged: onSeekChanged, onSeekEnded: onSeekEnded, onSeekCancelled: onSeekCancelled
         )
-        .background { PlayerStoryboardPrewarm(progressSource: progressSource) }
-    }
-}
-
-/// Keep sheet warming active with the chrome hidden without updating gesture input on every tick.
-private struct PlayerStoryboardPrewarm: View {
-    let progressSource: PlayerProgressSource
-
-    var body: some View {
-        if let store = progressSource.previewStore, let storyboard = store.storyboard {
-            let position = progressSource.read().position
-            Color.clear.frame(width: 0, height: 0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .task(id: storyboard.tile(at: position)?.url) {
-                    await store.prepare(at: position)
-                }
-        }
     }
 }

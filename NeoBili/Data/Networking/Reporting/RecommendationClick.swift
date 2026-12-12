@@ -40,10 +40,16 @@ public actor RecommendationClickReporter {
     private let identity: DeviceIdentity
     private let client: APIClient
     private var queue: [RecommendationClick] = []
+    private var loadedFromDisk = false
     private var sending = false
 
     public init(directory: URL? = nil, identity: DeviceIdentity, client: APIClient) {
         self.directory = directory; self.identity = identity; self.client = client
+    }
+
+    private func ensureLoaded() {
+        guard !loadedFromDisk else { return }
+        loadedFromDisk = true
         if let url = directory?.appendingPathComponent("pending.json"),
            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
            let size = attributes[.size] as? Int, size <= 1024 * 1024,
@@ -60,6 +66,7 @@ public actor RecommendationClickReporter {
         Task { await reporter.record(video, session: session, timestamp: time) }
     }
     func record(_ video: VideoSummary, session: UUID, timestamp: Int) async {
+        ensureLoaded()
         guard let context = try? await identity.nextBehaviorSnapshot(expectedSessionID: session),
               let event = RecommendationClick.make(video: video, context: context, accountSession: session, timestamp: timestamp),
               identity.loginSessionID == session else { return }
@@ -69,6 +76,7 @@ public actor RecommendationClickReporter {
         await flush()
     }
     func flush() async {
+        ensureLoaded()
         guard !sending else { return }
         sending = true
         defer { sending = false }

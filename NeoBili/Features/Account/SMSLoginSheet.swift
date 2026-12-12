@@ -68,11 +68,14 @@ struct SMSLoginSheet: View {
                     Section { Text("请使用当前账号绑定的手机号完成验证。") }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("短信验证码登录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { model.cancel(); dismiss() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭", systemImage: "xmark") { model.cancel(); dismiss() }
+                        .labelStyle(.iconOnly)
                 }
             }
             .task {
@@ -102,8 +105,16 @@ struct SMSLoginSheet: View {
                         Task { await model.sendCode(result: .init(challenge: result.challenge, validate: result.validate, seccode: result.seccode), challenge: challenge) }
                     }
                     .navigationTitle("安全验证")
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { model.captcha = nil } } }
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("关闭", systemImage: "xmark") { model.captcha = nil }
+                                .labelStyle(.iconOnly)
+                        }
+                    }
                 }
+                .presentationDragIndicator(.visible)
+                .presentationBackground(Color(uiColor: .systemBackground))
                 .appTextSize()
             }
             .sheet(item: $model.verification) { verification in
@@ -114,11 +125,21 @@ struct SMSLoginSheet: View {
                         completionError = String(localized: "安全验证页面无法加载，请关闭后重试")
                     }
                     .navigationTitle("安全验证")
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { model.verification = nil } } }
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("关闭", systemImage: "xmark") { model.verification = nil }
+                                .labelStyle(.iconOnly)
+                        }
+                    }
                 }
+                .presentationDragIndicator(.visible)
+                .presentationBackground(Color(uiColor: .systemBackground))
                 .appTextSize()
             }
             .onDisappear { model.cancel() }
         }
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
     }
 }

@@ -11,11 +11,13 @@ struct VideoDetailRoute: Hashable {
     var cid: Int?
     /// 列表卡片上那张封面。播放器还没出画面时先显示它，代替一整块黑屏。
     var cover: String?
-    /// 列表已知的标题和作者先交给系统媒体中心；详情返回后会再用完整信息更新。
+    /// 列表已知的标题和作者先交给系统媒体中心和播放控件；详情返回后会再用完整信息更新。
     var title: String?
     var artist: String?
     /// 入口视频的编码尺寸（含旋转），仅用于对应分 P。
     var dimension: VideoDimension?
+    /// 列表卡片或相关推荐已带出的评论总数，进场首帧即可显示，详情/评论返回后再刷新。
+    var replyCount: Int?
 
     init(
         bvid: String,
@@ -23,7 +25,8 @@ struct VideoDetailRoute: Hashable {
         cover: String? = nil,
         title: String? = nil,
         artist: String? = nil,
-        aid: Int? = nil, playbackEntry: PlaybackEntry = .other, dimension: VideoDimension? = nil
+        aid: Int? = nil, playbackEntry: PlaybackEntry = .other, dimension: VideoDimension? = nil,
+        replyCount: Int? = nil
     ) {
         self.bvid = bvid
         self.aid = aid
@@ -33,6 +36,21 @@ struct VideoDetailRoute: Hashable {
         self.title = title
         self.artist = artist
         self.dimension = dimension
+        self.replyCount = replyCount.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    init(video: VideoSummary, playbackEntry: PlaybackEntry? = nil, includesCid: Bool = true) {
+        self.init(
+            bvid: video.bvid,
+            cid: includesCid && video.cid > 0 ? video.cid : nil,
+            cover: video.pic.isEmpty ? nil : video.pic,
+            title: video.title.isEmpty ? nil : video.title,
+            artist: video.owner.name.isEmpty ? nil : video.owner.name,
+            aid: video.aid > 0 ? video.aid : nil,
+            playbackEntry: playbackEntry ?? video.playbackEntry,
+            dimension: video.dimension,
+            replyCount: video.stat.reply
+        )
     }
 
     /// A list seed without a CID refers to the default part. Other parts have

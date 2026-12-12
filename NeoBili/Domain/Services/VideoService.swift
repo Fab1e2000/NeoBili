@@ -1,7 +1,7 @@
 import Foundation
 
 public struct VideoService: Sendable {
-    public var storyboardOperation: @Sendable (String, Int) async throws -> VideoStoryboard = { _, _ in throw ServiceError.unconfigured("Video.storyboard") }
+    public var storyboardOperation: @Sendable (String, Int) async throws -> VideoStoryboard
     public func storyboard(bvid: String, cid: Int) async throws -> VideoStoryboard { try await storyboardOperation(bvid, cid) }
 
     public var chaptersOperation: @Sendable (String, Int, UUID) async throws -> [VideoChapter]
@@ -9,21 +9,21 @@ public struct VideoService: Sendable {
         try await chaptersOperation(bvid, cid, expectedSessionID)
     }
 
-    public var playURLOperation: @Sendable (String, Int, Int) async throws -> PlayURLData = { _, _, _ in throw ServiceError.unconfigured("Video.playURL") }
-    public var castPlayURLOperation: @Sendable (String, Int, Int) async throws -> PlayURLData = { _, _, _ in throw ServiceError.unconfigured("Video.castPlayURL") }
-    public var videoDetailOperation: @Sendable (String) async throws -> VideoDetail = { _ in throw ServiceError.unconfigured("Video.videoDetail") }
-    public var appRelatedPageOperation: @Sendable (String, Int, PlaybackEntry, String, UUID, Data?) async throws -> AppRelatedPage = { _, _, _, _, _, _ in throw ServiceError.unconfigured("Video.appRelatedPage") }
-    public var videoTagsOperation: @Sendable (Int) async throws -> [VideoTag] = { _ in throw ServiceError.unconfigured("Video.videoTags") }
-    public var videoRelationOperation: @Sendable (Int, String) async throws -> VideoRelation = { _, _ in throw ServiceError.unconfigured("Video.videoRelation") }
-    public var memberCardOperation: @Sendable (Int) async throws -> MemberCard = { _ in throw ServiceError.unconfigured("Video.memberCard") }
-    public var likeVideoOperation: @Sendable (Int, Bool) async throws -> Void = { _, _ in throw ServiceError.unconfigured("Video.likeVideo") }
-    public var likeVideoWithContextOperation: @Sendable (Int, Bool, PlaybackEntry, UUID?) async throws -> Void = { _, _, _, _ in throw ServiceError.unconfigured("Video.likeVideo") }
-    public var dislikeVideoOperation: @Sendable (Int, Bool, PlaybackEntry?, UUID?) async throws -> Void = { _, _, _, _ in throw ServiceError.unconfigured("Video.dislikeVideo") }
-    public var tripleActionOperation: @Sendable (Int, PlaybackEntry, UUID?) async throws -> TripleResult = { _, _, _ in throw ServiceError.unconfigured("Video.tripleAction") }
-    public var addCoinOperation: @Sendable (Int, Int, Bool, PlaybackEntry, UUID?) async throws -> Void = { _, _, _, _, _ in throw ServiceError.unconfigured("Video.addCoin") }
-    public var updateFavoritesOperation: @Sendable (Int, [Int], [Int], UUID?) async throws -> Void = { _, _, _, _ in throw ServiceError.unconfigured("Video.updateFavorites") }
-    public var blockUserOperation: @Sendable (Int) async throws -> Void = { _ in throw ServiceError.unconfigured("Video.blockUser") }
-    public var modifyRelationOperation: @Sendable (Int, Bool) async throws -> Void = { _, _ in throw ServiceError.unconfigured("Video.modifyRelation") }
+    public var playURLOperation: @Sendable (String, Int, Int) async throws -> PlayURLData
+    public var castPlayURLOperation: @Sendable (String, Int, Int) async throws -> PlayURLData
+    public var videoDetailOperation: @Sendable (String) async throws -> VideoDetail
+    public var appRelatedPageOperation: @Sendable (String, Int, PlaybackEntry, String, UUID, Data?) async throws -> AppRelatedPage
+    public var videoTagsOperation: @Sendable (Int) async throws -> [VideoTag]
+    public var videoRelationOperation: @Sendable (Int, String) async throws -> VideoRelation
+    public var memberCardOperation: @Sendable (Int) async throws -> MemberCard
+    public var likeVideoOperation: @Sendable (Int, Bool) async throws -> Void
+    public var likeVideoWithContextOperation: @Sendable (Int, Bool, PlaybackEntry, UUID?) async throws -> Void
+    public var dislikeVideoOperation: @Sendable (Int, Bool, PlaybackEntry?, UUID?) async throws -> Void
+    public var tripleActionOperation: @Sendable (Int, PlaybackEntry, UUID?) async throws -> TripleResult
+    public var addCoinOperation: @Sendable (Int, Int, Bool, PlaybackEntry, UUID?) async throws -> Void
+    public var updateFavoritesOperation: @Sendable (Int, [Int], [Int], UUID?) async throws -> Void
+    public var blockUserOperation: @Sendable (Int) async throws -> Void
+    public var modifyRelationOperation: @Sendable (Int, Bool) async throws -> Void
 
     public func playURL(bvid: String, cid: Int, quality: Int = 127) async throws -> PlayURLData {
         try await playURLOperation(bvid, cid, quality)

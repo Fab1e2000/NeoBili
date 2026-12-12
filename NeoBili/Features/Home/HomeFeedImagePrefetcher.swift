@@ -14,10 +14,12 @@ final class HomeFeedImagePrefetcher {
             ? CGSize(width: width - HomeCardLayout.horizontalInset * 2,
                      height: (width - HomeCardLayout.horizontalInset * 2) / HomeCardLayout.largeCoverAspectRatio)
             : HomeCardLayout.coverSize(for: width)
-        imagePrefetches[indexPath] = [
+        let tasks = [
             BiliImageLoader.prefetch(video.secureCoverURL, pointSize: cover, scale: scale, pipeline: pipeline),
             BiliImageLoader.prefetch(video.secureAvatarURL, pointSize: HomeCardLayout.avatarSize, scale: scale, pipeline: pipeline)
         ].compactMap { $0 }
+        guard !tasks.isEmpty else { return }
+        imagePrefetches[indexPath] = tasks
     }
 
     func cancel(indexPaths: [IndexPath]) {

@@ -137,21 +137,14 @@ public struct DynamicItem: Decodable, Sendable {
     }
 
     public struct Modules: Decodable, Sendable {
-        public let author: Author?
-        public let dynamic: DynamicModule?
-        public let stat: StatModule?
+        @LossyOptional public var author: Author?
+        @LossyOptional public var dynamic: DynamicModule?
+        @LossyOptional public var stat: StatModule?
 
         enum CodingKeys: String, CodingKey {
             case author = "module_author"
             case dynamic = "module_dynamic"
             case stat = "module_stat"
-        }
-
-        public init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            author = try? container.decodeIfPresent(Author.self, forKey: .author)
-            dynamic = try? container.decodeIfPresent(DynamicModule.self, forKey: .dynamic)
-            stat = try? container.decodeIfPresent(StatModule.self, forKey: .stat)
         }
     }
 
@@ -181,20 +174,9 @@ public struct DynamicItem: Decodable, Sendable {
 
     /// 点赞 / 评论 / 转发三个数字，以及自己有没有点过赞。
     public struct StatModule: Decodable, Sendable {
-        public let comment: Counter?
-        public let forward: Counter?
-        public let like: LikeCounter?
-
-        enum CodingKeys: String, CodingKey {
-            case comment, forward, like
-        }
-
-        public init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            comment = try? container.decodeIfPresent(Counter.self, forKey: .comment)
-            forward = try? container.decodeIfPresent(Counter.self, forKey: .forward)
-            like = try? container.decodeIfPresent(LikeCounter.self, forKey: .like)
-        }
+        @LossyOptional public var comment: Counter?
+        @LossyOptional public var forward: Counter?
+        @LossyOptional public var like: LikeCounter?
 
         public struct Counter: Decodable, Sendable {
             public let count: Int?
@@ -224,23 +206,12 @@ public struct DynamicItem: Decodable, Sendable {
 
     public struct DynamicModule: Decodable, Sendable {
         /// 正文。图文和纯文字动态的文字在这里。
-        public let desc: Description?
-        public let major: Major?
-        public let additional: Additional?
+        @LossyOptional public var desc: Description?
+        @LossyOptional public var major: Major?
+        @LossyOptional public var additional: Additional?
 
         public struct Additional: Decodable, Sendable {
             public let vote: DynamicVote?
-        }
-
-        enum CodingKeys: String, CodingKey {
-            case desc, major, additional
-        }
-
-        public init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            desc = try? container.decodeIfPresent(Description.self, forKey: .desc)
-            major = try? container.decodeIfPresent(Major.self, forKey: .major)
-            additional = try? container.decodeIfPresent(Additional.self, forKey: .additional)
         }
 
         public struct Description: Decodable, Sendable {
@@ -296,20 +267,9 @@ public struct DynamicItem: Decodable, Sendable {
     /// 动态的主体。请求里带了 `features=itemOpusStyle`，所以图文既可能落在
     /// 老的 `draw` 上，也可能落在新的 `opus` 上，两种都解。
     public struct Major: Decodable, Sendable {
-        public let archive: Archive?
-        public let draw: Draw?
-        public let opus: Opus?
-
-        enum CodingKeys: String, CodingKey {
-            case archive, draw, opus
-        }
-
-        public init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            archive = try? container.decodeIfPresent(Archive.self, forKey: .archive)
-            draw = try? container.decodeIfPresent(Draw.self, forKey: .draw)
-            opus = try? container.decodeIfPresent(Opus.self, forKey: .opus)
-        }
+        @LossyOptional public var archive: Archive?
+        @LossyOptional public var draw: Draw?
+        @LossyOptional public var opus: Opus?
 
         public struct Draw: Decodable, Sendable {
             public let items: [Picture]?

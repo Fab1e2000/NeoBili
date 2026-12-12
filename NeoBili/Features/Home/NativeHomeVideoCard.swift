@@ -18,7 +18,10 @@ struct NativeHomeVideoCard: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: CardView, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
-        return CGSize(width: width, height: width / coverAspectRatio + (video.isLargeRecommendationCard ? HomeCardLayout.largeDetailsHeight : HomeCardLayout.detailsHeight))
+        let details = video.isLargeRecommendationCard
+            ? HomeCardLayout.largeDetailsHeight(for: dynamicTypeSize)
+            : HomeCardLayout.detailsHeight(for: dynamicTypeSize)
+        return CGSize(width: width, height: width / coverAspectRatio + details)
     }
 
     final class CardView: UIView {
@@ -59,7 +62,7 @@ struct NativeHomeVideoCard: UIViewRepresentable {
 
         init(pipeline: BiliImagePipeline = .live, resolveAvatar: @escaping @Sendable (Int) async -> URL? = { await OwnerAvatarCache.shared.url(for: $0) }) {
             cover = CardImageView(pipeline: pipeline)
-            avatar = CardImageView(symbol: "person.crop.circle", pipeline: pipeline)
+            avatar = CardImageView(symbol: AppSymbol.avatarPlaceholder, pipeline: pipeline)
             self.resolveAvatar = resolveAvatar
             super.init(frame: .zero)
             isUserInteractionEnabled = false
@@ -177,7 +180,9 @@ struct NativeHomeVideoCard: UIViewRepresentable {
             }
             let fontSize = PreparedTitle.fontSize(for: dynamicTypeSize)
             let metrics = PreparedTitle.metrics(fontSize: fontSize)
-            titleHeight = video.isLargeRecommendationCard ? ceil(AppFont.uiFont(ofSize: fontSize, weight: .semibold).lineHeight) : (metrics?.boxHeight ?? 40)
+            let titleFont = AppFont.uiFont(ofSize: fontSize, weight: .semibold)
+            let titleLineHeight = max(titleFont.lineHeight, CJKTextMetrics.metrics(for: titleFont).lineHeight)
+            titleHeight = video.isLargeRecommendationCard ? ceil(titleLineHeight) : (metrics?.boxHeight ?? 40)
             fallbackTitle.numberOfLines = video.isLargeRecommendationCard ? 1 : 2
             if metrics == nil {
                 // fontSize(for:) queues measurement outside the current SwiftUI
@@ -259,15 +264,18 @@ struct NativeHomeVideoCard: UIViewRepresentable {
                 fallbackTitle.frame = CGRect(origin: titleFrame.origin, size: CGSize(width: titleFrame.width, height: fallbackHeight))
             }
             let ownerY = titleFrame.maxY + 7
-            avatar.frame = CGRect(x: 8, y: ownerY, width: 16, height: 16)
-            let ownerHeight = owner.font.lineHeight
+            let ownerLineHeight = max(owner.font.lineHeight, CJKTextMetrics.metrics(for: owner.font).lineHeight)
+            // 头像行也跟着动态字号长高，大字号下 UP 主名不会被 16pt 的行框裁切。
+            let ownerRowHeight = max(HomeCardLayout.avatarSize.height, ownerLineHeight)
+            avatar.frame = CGRect(x: 8, y: ownerY + (ownerRowHeight - HomeCardLayout.avatarSize.height) / 2,
+                                  width: HomeCardLayout.avatarSize.width, height: HomeCardLayout.avatarSize.height)
             // 标签最多占这一行的一半，UP 主名字始终留得下。
             let shownBadgeWidth = badge.isHidden ? 0 : min(badgeWidth, max(0, (width - 36) / 2))
-            badge.frame = CGRect(x: 28, y: ownerY + (16 - ownerHeight - 2) / 2,
-                                 width: shownBadgeWidth, height: ownerHeight + 2)
+            badge.frame = CGRect(x: 28, y: ownerY + (ownerRowHeight - ownerLineHeight - 2) / 2,
+                                 width: shownBadgeWidth, height: ownerLineHeight + 2)
             let ownerX = shownBadgeWidth > 0 ? badge.frame.maxX + 4 : 28
-            owner.frame = CGRect(x: ownerX, y: ownerY + (16 - ownerHeight) / 2,
-                                 width: max(0, width - 8 - ownerX), height: ownerHeight)
+            owner.frame = CGRect(x: ownerX, y: ownerY + (ownerRowHeight - ownerLineHeight) / 2,
+                                 width: max(0, width - 8 - ownerX), height: ownerLineHeight)
             let labelHeight = playCount.font.lineHeight
             let labelY = coverHeight - 6 - labelHeight
             let iconSize = playIcon.image?.size ?? CGSize(width: 13, height: 11)

@@ -97,6 +97,9 @@ public actor ImageFileCache {
 
     private func touch(_ file: URL) {
         let date = now()
+        if let previous = entries[file]?.accessed, date.timeIntervalSince(previous) < 60 {
+            return
+        }
         entries[file]?.accessed = date
         try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
     }
@@ -132,6 +135,7 @@ public actor ImageFileCache {
 
     private func download(_ remote: URL) async throws -> URL {
         var request = URLRequest(url: remote)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 15
         request.setValue(BiliHeaders.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(BiliHeaders.referer, forHTTPHeaderField: "Referer")
@@ -142,13 +146,17 @@ public actor ImageFileCache {
         guard !data.isEmpty,
               let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetCount(source) > 0 else { throw URLError(.cannotDecodeContentData) }
-        let file = directory.appending(path: "\(Self.digest(of: remote))-\(UUID().uuidString).\(Self.fileExtension(of: data))")
+        let digest = Self.digest(of: remote)
+        let file = directory.appending(path: "\(digest)-\(UUID().uuidString).\(Self.fileExtension(of: data))")
         try data.write(to: file, options: .atomic)
-        removeEntry(file)
+        let previousFile = currentFiles[digest]
         entries[file] = Entry(bytes: data.count, accessed: now())
-        currentFiles[Self.digest(of: remote)] = file
+        currentFiles[digest] = file
         totalBytes += data.count
-        touch(file)
+        if let previousFile, previousFile != file {
+            try? FileManager.default.removeItem(at: previousFile)
+            removeEntry(previousFile)
+        }
         trim(protecting: [file])
         return file
     }

@@ -58,6 +58,7 @@ targets:
         # 后台继续播放音频（退出视频页后的缩略播放器、锁屏）。
         UIBackgroundModes: [audio]
         NSLocalNetworkUsageDescription: "用于发现局域网内的投屏设备并将视频投送到电视"
+        NSPhotoLibraryAddUsageDescription: "用于将查看的图片保存到系统相册"
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         LSApplicationQueriesSchemes:
@@ -71,8 +72,8 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         CFBundleDisplayName: NeoBili
-        CFBundleShortVersionString: "1.3.7"
-        CFBundleVersion: "25"
+        CFBundleShortVersionString: "1.3.8"
+        CFBundleVersion: "26"
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

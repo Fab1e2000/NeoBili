@@ -6,6 +6,7 @@ struct HomeView: View {
     @Environment(NowPlayingStore.self) private var nowPlaying
     @Environment(AccountStore.self) private var account
     @Environment(ActionFeedback.self) private var feedback
+    @Environment(\.isMinePresented) private var isMinePresented
     @Environment(\.tabContentOpacity) private var tabContentOpacity
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -59,8 +60,10 @@ struct HomeView: View {
                 switch sheet {
                 case .dynamic(let id):
                     RecommendedDynamicSheet(id: id)
+                        .appTextSize()
                 case .space(let up):
                     RecommendedSpaceSheet(up: up)
+                        .appTextSize()
                 }
             }
             // The official blacklist and local recommendation filter have separate removal paths.
@@ -98,7 +101,7 @@ struct HomeView: View {
                 isRefreshing: refresh.isRefreshing,
                 isInteractionEnabled: !(refresh.isRefreshing && refresh.contentOpacity < 1),
                 exposureEnabled: isSelected && scenePhase == .active && !nowPlaying.isExpanded
-                    && !nowPlaying.isServiceSheetPresented && viewModel.sheet == nil
+                    && !isMinePresented && viewModel.sheet == nil
                     && !refresh.isRefreshing && refresh.contentOpacity > 0.99 && tabContentOpacity > 0.99,
                 inlinePlaybackEnabled: isSelected && scenePhase == .active && !nowPlaying.hasMedia
                     && viewModel.sheet == nil && !refresh.isRefreshing && refresh.contentOpacity > 0.99 && tabContentOpacity > 0.99,
@@ -117,8 +120,7 @@ struct HomeView: View {
             .onGeometryChange(for: EdgeInsets.self, of: \.safeAreaInsets) { safeInsets = $0 }
 
             // 加载、出错、全被过滤这些状态单独观察，isLoading 翻转时不重算整个列表。
-            HomeFeedStatusOverlay(viewModel: viewModel, hidesPortraitVideos: hidesPortraitVideos,
-                                  contentOpacity: tabContentOpacity) {
+            HomeFeedStatusOverlay(viewModel: viewModel, hidesPortraitVideos: hidesPortraitVideos) {
                 startRefresh()
             }
         }
@@ -127,7 +129,9 @@ struct HomeView: View {
                 InlineLoadFailure(title: "推荐未能刷新", message: refreshFailure) {
                     startRefresh()
                 }
-                .background(.bar)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
             }
         }
         // 左缘一小条是触控死区：点击不生效，避免滑动返回时误触卡片。
@@ -136,7 +140,7 @@ struct HomeView: View {
 
     /// 重复点「推荐」标签：不在顶部时回到顶部，已在顶部时刷新。
     private func scrollToTopOrRefresh() {
-        guard !nowPlaying.isExpanded, !nowPlaying.isServiceSheetPresented,
+        guard !nowPlaying.isExpanded, !isMinePresented,
               shortcutTask == nil, !refresh.isRefreshing else { return }
         if feedController.isAwayFromTop {
             feedController.scrollToTop(animated: true)
@@ -182,13 +186,11 @@ struct HomeView: View {
 private struct HomeFeedStatusOverlay: View {
     let viewModel: HomeViewModel
     let hidesPortraitVideos: Bool
-    let contentOpacity: Double
     let onRefresh: () -> Void
 
     var body: some View {
         if viewModel.isLoading, viewModel.videos.isEmpty {
-            HomeFeedSkeleton(leadingLargeCard: RecommendationSourcePreference.launched != .web)
-                .opacity(contentOpacity)
+            LoadingTaskAnchor()
         } else if let message = viewModel.errorMessage, viewModel.videos.isEmpty {
             ContentUnavailableView {
                 Label("推荐加载失败", systemImage: "wifi.slash")
@@ -212,103 +214,35 @@ private struct HomeFeedStatusOverlay: View {
     }
 }
 
-struct HomeFeedSkeleton: View {
-    let leadingLargeCard: Bool
-
-    var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            let coverSize = HomeCardLayout.coverSize(for: width)
-            let rowStride = HomeCardLayout.cardHeight(for: width) + HomeCardLayout.rowSpacing
-            let leadingRowHeight = leadingLargeCard
-                ? HomeCardLayout.largeCardHeight(for: width) + HomeCardLayout.rowSpacing : 0
-            let remainingHeight = max(0, geometry.size.height - HomeCardLayout.verticalInset - leadingRowHeight)
-            let rowCount = Int(ceil(remainingHeight / rowStride))
-
-            VStack(spacing: HomeCardLayout.rowSpacing) {
-                if leadingLargeCard {
-                    HomeFeedSkeletonCard(coverSize: HomeCardLayout.largeCoverSize(for: width), isLarge: true)
-                }
-                ForEach(0..<rowCount, id: \.self) { _ in
-                    HStack(spacing: HomeCardLayout.columnSpacing) {
-                        HomeFeedSkeletonCard(coverSize: coverSize)
-                        HomeFeedSkeletonCard(coverSize: coverSize)
-                    }
-                }
-            }
-            .padding(.top, HomeCardLayout.verticalInset)
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-            .clipped()
-        }
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("正在加载推荐")
-    }
-}
-
-private struct HomeFeedSkeletonCard: View {
-    let coverSize: CGSize
-    var isLarge = false
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        let fill = Color(uiColor: .tertiarySystemFill)
-        let detailsWidth = max(0, coverSize.width - 2 * HomeCardLayout.detailsHorizontalPadding)
-        let fontSize = PreparedTitle.fontSize(for: dynamicTypeSize)
-        let titleMetrics = PreparedTitle.metrics(fontSize: fontSize)
-        let lineHeight = isLarge
-            ? min(ceil(AppFont.uiFont(ofSize: fontSize, weight: .semibold).lineHeight), 28)
-            : min(titleMetrics?.boxHeight ?? 40, 48) / 2
-        let avatarSize = HomeCardLayout.avatarSize
-
-        VStack(alignment: .leading, spacing: 0) {
-            Rectangle()
-                .fill(fill)
-                .frame(width: coverSize.width, height: coverSize.height)
-
-            VStack(alignment: .leading, spacing: 7) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Capsule().fill(fill)
-                        .frame(width: detailsWidth * (isLarge ? 0.72 : 0.92), height: 8)
-                        .frame(height: lineHeight)
-                    if !isLarge {
-                        Capsule().fill(fill)
-                            .frame(width: detailsWidth * 0.62, height: 8)
-                            .frame(height: lineHeight)
-                    }
-                }
-
-                HStack(spacing: 4) {
-                    Circle().fill(fill)
-                        .frame(width: avatarSize.width, height: avatarSize.height)
-                    Capsule().fill(fill)
-                        .frame(width: max(0, detailsWidth - avatarSize.width - 4) * 0.42, height: 6)
-                }
-            }
-            .padding(.leading, HomeCardLayout.detailsHorizontalPadding)
-            .padding(.top, 8)
-            .frame(width: coverSize.width,
-                   height: isLarge ? HomeCardLayout.largeDetailsHeight : HomeCardLayout.detailsHeight,
-                   alignment: .topLeading)
-        }
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .clipShape(.rect(cornerRadius: HomeCardLayout.cardCornerRadius))
-    }
-}
-
 enum HomeCardLayout {
-    static let horizontalInset: CGFloat = 8
+    static let horizontalInset: CGFloat = AppLayout.compactPageInset
     static let columnSpacing: CGFloat = 8
     static let rowSpacing: CGFloat = 10
     static let verticalInset: CGFloat = 10
     /// 推荐封面保持 4:3。
     static let coverAspectRatio: CGFloat = 4.0 / 3.0
-    static let cardCornerRadius: CGFloat = 7
+    static let cardCornerRadius: CGFloat = AppLayout.mediumCornerRadius
     static let coverCornerRadius = cardCornerRadius
-    /// 标题和 UP 主所在白色区域的固定高度。
-    static let detailsHeight: CGFloat = 81
+    /// 标题和 UP 主所在白色区域在默认字号下的高度。
+    private static let baseDetailsHeight: CGFloat = 81
+    private static let baseLargeDetailsHeight: CGFloat = 60
     static let avatarSize = CGSize(width: 16, height: 16)
     static let detailsHorizontalPadding: CGFloat = 8
+
+    /// 文字区高度随动态字号缩放。`.xxxLarge` 时两行标题 + UP 主行需要 90pt 以上，
+    /// 写死 81pt 会让底部头像和 UP 主名贴边或被裁切。
+    static func detailsHeight(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        scaled(baseDetailsHeight, for: dynamicTypeSize)
+    }
+
+    static func largeDetailsHeight(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        max(baseLargeDetailsHeight, scaled(baseLargeDetailsHeight, for: dynamicTypeSize))
+    }
+
+    private static func scaled(_ base: CGFloat, for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+        return ceil(UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: base, compatibleWith: traits))
+    }
 
     static func titleWidth(for pageWidth: CGFloat) -> CGFloat {
         max(0, columnWidth(for: pageWidth) - detailsHorizontalPadding * 2)
@@ -325,8 +259,8 @@ enum HomeCardLayout {
     }
 
     /// 先根据屏幕宽度算出单列宽度，再加上 4:3 封面高度和文字区高度。
-    static func cardHeight(for pageWidth: CGFloat) -> CGFloat {
-        coverSize(for: pageWidth).height + detailsHeight
+    static func cardHeight(for pageWidth: CGFloat, dynamicTypeSize: DynamicTypeSize = .large) -> CGFloat {
+        coverSize(for: pageWidth).height + detailsHeight(for: dynamicTypeSize)
     }
 
     /// 「上次看到这里」分隔条的确定高度：一行（或折行后几行）文字加上下各 12pt 内边距。
@@ -346,15 +280,14 @@ enum HomeCardLayout {
         return max(textHeight, ceil(iconSize.height)) + 24
     }
 
-    static let largeDetailsHeight: CGFloat = 60
     static let largeCoverAspectRatio: CGFloat = 16 / 9
     static func largeCoverSize(for pageWidth: CGFloat) -> CGSize {
         let width = max(0, pageWidth - horizontalInset * 2)
         return CGSize(width: width, height: width / largeCoverAspectRatio)
     }
 
-    static func largeCardHeight(for pageWidth: CGFloat) -> CGFloat {
-        largeCoverSize(for: pageWidth).height + largeDetailsHeight
+    static func largeCardHeight(for pageWidth: CGFloat, dynamicTypeSize: DynamicTypeSize = .large) -> CGFloat {
+        largeCoverSize(for: pageWidth).height + largeDetailsHeight(for: dynamicTypeSize)
     }
 }
 
@@ -387,6 +320,7 @@ struct HomeVideoCard: View {
     let video: VideoSummary
     /// 标题可用的宽度，用来取后台预排好的标题图（见 `PreparedTitle`）。
     let titleWidth: CGFloat
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -420,7 +354,7 @@ struct HomeVideoCard: View {
             .padding(.horizontal, HomeCardLayout.detailsHorizontalPadding)
             .padding(.top, 8)
             .padding(.bottom, 10)
-            .frame(height: HomeCardLayout.detailsHeight, alignment: .top)
+            .frame(height: HomeCardLayout.detailsHeight(for: dynamicTypeSize), alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // 白底直接画成圆角矩形，不裁剪整张卡：裁剪会让封面、文字、头像一起走
@@ -457,7 +391,7 @@ struct HomeVideoCard: View {
         HStack(alignment: .top, spacing: HomeCardLayout.columnSpacing) {
             // 左：SwiftUI 版；右：列表实际使用的 UIKit 版。
             HomeVideoCard(video: video, titleWidth: width - HomeCardLayout.detailsHorizontalPadding * 2)
-                .frame(width: width, height: width / HomeCardLayout.coverAspectRatio + HomeCardLayout.detailsHeight)
+                .frame(width: width, height: width / HomeCardLayout.coverAspectRatio + HomeCardLayout.detailsHeight(for: .large))
             NativeHomeVideoCard(video: video, titleWidth: width - HomeCardLayout.detailsHorizontalPadding * 2)
                 .frame(width: width)
         }

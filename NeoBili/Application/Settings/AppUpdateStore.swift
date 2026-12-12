@@ -148,8 +148,20 @@ final class AppUpdateStore {
         availableRelease != nil && !isAvailableVersionIgnored
     }
 
+    @ObservationIgnored private var cachedInstallerChecked = false
+    @ObservationIgnored private var cachedInstalledInstaller: ExternalInstaller?
+
     var installedInstaller: ExternalInstaller? {
-        ExternalInstaller.allCases.first { canOpenURL($0.schemeURL) }
+        if cachedInstallerChecked { return cachedInstalledInstaller }
+        let found = ExternalInstaller.allCases.first { canOpenURL($0.schemeURL) }
+        cachedInstalledInstaller = found
+        cachedInstallerChecked = true
+        return found
+    }
+
+    func refreshInstalledInstaller() {
+        cachedInstallerChecked = false
+        _ = installedInstaller
     }
 
     /// 启动时静默检查更新（受开关和 24 小时节流约束，失败不打扰用户）。
@@ -208,11 +220,17 @@ final class AppUpdateStore {
             guard !Task.isCancelled else { return }
             do {
                 let stream = downloadOperation(targetURL, release.version)
+                var lastProgressPublish: TimeInterval = 0
                 for try await event in stream {
                     guard !Task.isCancelled, let self else { return }
                     switch event {
                     case .progress(let fraction, let completed, let total):
+                        let nowTime = ProcessInfo.processInfo.systemUptime
                         let resolvedTotal = total > 0 ? total : fallbackTotal
+                        guard nowTime - lastProgressPublish >= 0.1 || (resolvedTotal > 0 && completed >= resolvedTotal) else {
+                            continue
+                        }
+                        lastProgressPublish = nowTime
                         let resolvedFraction: Double
                         if total > 0 {
                             resolvedFraction = fraction

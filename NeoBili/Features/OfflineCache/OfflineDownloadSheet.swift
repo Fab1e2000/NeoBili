@@ -56,7 +56,7 @@ struct OfflineDownloadSheet: View {
                         HStack(spacing: 12) {
                             Text(error).font(.app(.footnote)).foregroundStyle(.secondary)
                             Spacer()
-                            Button("重新加载") {
+                            Button("重试") {
                                 if model.shouldRetryScope { model.retryScope() }
                                 else { Task { await model.load() } }
                             }
@@ -64,7 +64,7 @@ struct OfflineDownloadSheet: View {
                         }
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, AppLayout.standardPageInset)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
@@ -77,6 +77,7 @@ struct OfflineDownloadSheet: View {
                         } else {
                             ForEach(model.videos) { video in
                                 Button {
+                                    AppHaptics.selection()
                                     if !model.selected.insert(video.id).inserted { model.selected.remove(video.id) }
                                 } label: {
                                     VideoListCard(
@@ -89,7 +90,7 @@ struct OfflineDownloadSheet: View {
                                 }
                                 .buttonStyle(.plain)
                                 .videoPickerSelection(model.selected.contains(video.id))
-                                .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
+                                .padding(.horizontal, AppLayout.standardPageInset)
                                 .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
                                 .id(video.id)
                             }
@@ -104,7 +105,10 @@ struct OfflineDownloadSheet: View {
             .leftEdgeTapDeadZone()
             .navigationTitle("缓存视频").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.foregroundStyle(accent) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly)
+                }
             }
             .safeAreaBar(edge: .bottom, spacing: 0) { confirmationBar }
             .confirmationDialog("替换已有缓存画质？", isPresented: $confirmsReplacement, titleVisibility: .visible) {
@@ -118,6 +122,7 @@ struct OfflineDownloadSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+        .presentationBackground(OfflineCacheStyle.background)
         .videoCardAnimationSource(.collection)
     }
 
@@ -126,14 +131,17 @@ struct OfflineDownloadSheet: View {
             Text("缓存画质").font(.app(.subheadline, weight: .semibold))
             LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 130 : 85), spacing: 8)], spacing: 8) {
                 ForEach(model.qualities, id: \.self) { quality in
-                    Button { model.quality = quality } label: {
+                    Button {
+                        if model.quality != quality { AppHaptics.selection() }
+                        model.quality = quality
+                    } label: {
                         Text(PlaybackQuality.videoTitle(quality)).font(.app(.subheadline))
                             .foregroundStyle(model.quality == quality ? accent : .secondary)
                             .frame(maxWidth: .infinity, minHeight: 42).padding(.horizontal, 4)
                             .background(model.quality == quality ? accent.opacity(0.08) : OfflineCacheStyle.card,
-                                        in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(model.quality == quality ? accent : .clear))
-                    }.buttonStyle(.plain).disabled(model.isLoading)
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(model.quality == quality ? accent : .clear))
+                    }.buttonStyle(CardPressStyle(cornerRadius: 10)).disabled(model.isLoading)
                         .accessibilityAddTraits(model.quality == quality ? .isSelected : [])
                 }
             }
@@ -158,7 +166,7 @@ struct OfflineDownloadSheet: View {
                 if model.needsReplacement(in: cache.snapshot) { confirmsReplacement = true }
                 else { submit(replace: false) }
             } label: {
-                Label(model.isSubmitting ? "正在添加" : "开始缓存", systemImage: "arrow.down.to.line")
+                Label(model.isSubmitting ? "正在添加" : "开始缓存", systemImage: AppSymbol.cache)
                     .font(.app(.subheadline, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -166,7 +174,7 @@ struct OfflineDownloadSheet: View {
             .tint(accent)
             .disabled(cannotSubmit)
         }
-        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 10)
+        .padding(.horizontal, AppLayout.standardPageInset).padding(.top, 14).padding(.bottom, 10)
     }
 
     private var selectedDuration: some View {

@@ -7,6 +7,7 @@ public struct SearchResultItem: Decodable, Identifiable, Hashable, VideoDimensio
     public let pic: String
     public let duration: String
     public let play: Int
+    public let review: Int?
     public var dimension: VideoDimension? = nil
 
     public var id: String { bvid }

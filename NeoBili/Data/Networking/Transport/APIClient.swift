@@ -358,6 +358,9 @@ public struct APIClient: Sendable {
                 // 关注、点踩这类写接口成功时根本不返回 data。调用方要的是
                 // `BiliEmptyData` 之类的占位类型时，用空对象把它补出来即可；
                 // 真正需要内容的类型仍会解码失败，落到下面的错误分支。
+                if T.self == BiliEmptyData.self, let empty = BiliEmptyData() as? T {
+                    return empty
+                }
                 if let placeholder = try? JSONDecoder().decode(T.self, from: Data("{}".utf8)) {
                     return placeholder
                 }

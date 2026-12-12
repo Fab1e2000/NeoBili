@@ -15,7 +15,7 @@ struct HistoryView: View {
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var model = HistoryListModel()
+    @State private var model = HistoryListModel(firstCursor: (0, 0))
     @State private var refresh = ListRefreshController()
     @State private var filterMemo = FilteredVideosMemo<HistoryItem>()
     @State private var menuRegistry = ResolvedMenuRegistry<String>()
@@ -33,7 +33,7 @@ struct HistoryView: View {
                 LoadingTaskAnchor()
             } else if let errorMessage = model.errorMessage, model.items.isEmpty {
                 ContentUnavailableView {
-                    Label("历史加载失败", systemImage: "clock.arrow.circlepath")
+                    Label("历史加载失败", systemImage: AppSymbol.loadFailure)
                 } description: {
                     Text(errorMessage)
                 } actions: {
@@ -42,7 +42,7 @@ struct HistoryView: View {
             } else if !model.hasMore, visibleItems.isEmpty {
                 ContentUnavailableView(
                     model.items.isEmpty ? "还没有观看记录" : "没有可显示的视频",
-                    systemImage: model.items.isEmpty ? "clock.arrow.circlepath" : "rectangle.slash"
+                    systemImage: model.items.isEmpty ? AppSymbol.history : AppSymbol.filteredEmpty
                 )
             } else {
                 ScrollView {
@@ -52,7 +52,7 @@ struct HistoryView: View {
                                 .removalFillTransition()
                         }
                         if model.hasMore, !model.isLoadingMore, model.errorMessage == nil {
-                            Button("继续加载") { Task { await model.loadNextPage(services: services, refreshing: refresh.isRefreshing) } }
+                            Button("加载更多") { Task { await model.loadNextPage(services: services, refreshing: refresh.isRefreshing) } }
                                 .padding(.vertical, 12)
                                 .disabled(model.isLoading)
                         }
@@ -105,7 +105,7 @@ struct HistoryView: View {
         .task { await model.loadIfNeeded(services: services) }
         .listEntrance(ids: visibleItems.map { "history:\($0.id)" }, generation: model.entranceGeneration, source: .history)
         .onDisappear { refresh.reset(discard: model.discardStagedPage) }
-        .resolvePortraitVideos(model.items, batchID: model.entranceGeneration) {
+        .resolvePortraitVideos(model.items, batchID: model.entranceGeneration, providesEntrance: false) {
             guard model.hasMore, model.errorMessage == nil else { return model.items }
             await model.loadNextPage(services: services, refreshing: refresh.isRefreshing)
             return model.items
@@ -114,7 +114,7 @@ struct HistoryView: View {
         .safeAreaBar(edge: .bottom) {
             if model.isSelecting {
                 LibrarySelectionBar(count: model.selectedIDs.count,
-                    isBusy: model.isRemovingSelected || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
+                    isBusy: model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
                     done: { model.isSelecting = false; model.selectedIDs = [] }) {
                     Task { await model.removeSelected(services: services, account: account, feedback: feedback, refreshing: refresh.isRefreshing) }
                 }
@@ -135,7 +135,8 @@ struct HistoryView: View {
             isSelecting: model.isSelecting, isSelected: model.selectedIDs.contains(item.id)
         ) {
             if model.isSelecting {
-                guard !model.isRemovingSelected else { return }
+                guard !model.isRemovingBatch else { return }
+                AppHaptics.selection()
                 if model.selectedIDs.contains(item.id) { model.selectedIDs.remove(item.id) }
                 else { model.selectedIDs.insert(item.id) }
                 return
@@ -143,14 +144,7 @@ struct HistoryView: View {
             guard let summary else { return }
             // 历史自带 cid，可直接并行取详情和播放地址；缺 cid 的条目传 nil 让详情页补。
             nowPlaying.open(
-                VideoDetailRoute(
-                    bvid: summary.bvid,
-                    cid: summary.cid > 0 ? summary.cid : nil,
-                    cover: summary.pic,
-                    title: summary.title,
-                    artist: summary.owner.name, aid: summary.aid, playbackEntry: .history,
-                    dimension: summary.dimension
-                ),
+                VideoDetailRoute(video: summary, playbackEntry: .history),
                 from: "history-\(summary.bvid)"
             )
         } label: {
@@ -178,7 +172,7 @@ struct HistoryView: View {
     }
 
     private func rowMenu(for id: String) -> UIMenu {
-        let busy = model.isRemovingSelected || model.isLoading || model.isLoadingMore || model.removals.hasPending || refresh.isRefreshing
+        let busy = model.isRemovingBatch || model.isLoading || model.isLoadingMore || model.removals.hasPending || refresh.isRefreshing
         var actions: [UIAction] = []
         if !model.isSelecting {
             actions.append(menuRegistry.action("多选", systemImage: "checkmark.circle", enabled: !busy, id: id) { target in
@@ -186,7 +180,7 @@ struct HistoryView: View {
                 model.selectedIDs = [target]
             })
         }
-        actions.append(menuRegistry.action("稍后再看", systemImage: "flag", id: id) { target in
+        actions.append(menuRegistry.action("稍后再看", systemImage: AppSymbol.watchLater, id: id) { target in
             guard let item = model.items.first(where: { $0.id == target }) else { return }
             WatchLaterAction.add(aid: item.asVideoSummary?.aid, bvid: item.asVideoSummary?.bvid,
                                  services: services, account: account, feedback: feedback)
@@ -201,7 +195,7 @@ struct HistoryView: View {
     private var animatesExit: Bool { !reduceMotion && VideoCardAnimationSource.history.supportedPhases.contains(.exit) }
 
     private var canRefresh: Bool {
-        !refresh.isRefreshing && !model.isLoading && !model.isLoadingMore && !model.removals.hasPending && !model.isRemovingSelected
+        !refresh.isRefreshing && !model.isLoading && !model.isLoadingMore && !model.removals.hasPending && !model.isRemovingBatch
     }
 
     /// 手动下拉刷新：旧卡片淡出的同时取第一页，两者都结束后一次换入。
@@ -209,7 +203,7 @@ struct HistoryView: View {
         guard canRefresh else { return }
         refresh.start(hasContent: !model.items.isEmpty, animatesExit: animatesExit, source: .history,
                       fetch: { await model.stageReload(services: services, feedback: feedback) },
-                      commit: model.commitStagedReload,
+                      commit: { model.commitStagedPage() },
                       discard: model.discardStagedPage)
     }
 

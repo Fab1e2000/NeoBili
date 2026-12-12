@@ -8,6 +8,14 @@ final class CommentScrollBox {
     var offset: CGFloat = 0
 }
 
+/// Per-ID transition source slot: opening/dismissing a video invalidates at most
+/// 2 cards (old active & new active) instead of every mounted card across all tabs.
+@MainActor @Observable
+private final class TransitionSourceSlot {
+    var source: MediaPresentationState.Source
+    init(_ source: MediaPresentationState.Source) { self.source = source }
+}
+
 /// 视频、直播及详情页面的持久状态。
 /// 开启缩略播放器时，退出详情后继续播放；关闭时在退出转场完成后释放。
 @MainActor
@@ -18,6 +26,10 @@ final class NowPlayingStore {
     var playbackConfiguration: VideoPlaybackConfiguration {
         VideoPlaybackConfiguration.current
     }
+
+    private(set) var isReplacingVideo = false
+    private var previousAspectRatio: Double?
+    @ObservationIgnored private var aspectRatioTimeout: Task<Void, Never>?
 
     /// 当前点播路由；收起到缩略播放器时仍保留。直播使用 livePlayer。
     private(set) var route: VideoDetailRoute?
@@ -76,7 +88,26 @@ final class NowPlayingStore {
         requestPageExpansion(from: sourceID)
     }
 
-    private var presentationState = MediaPresentationState()
+    /// Per-ID transition source slots: opening/dismissing a video invalidates at most
+    /// 2 cards (old active & new active) instead of every mounted card across all tabs.
+    @ObservationIgnored private var transitionSourceSlots: [String: TransitionSourceSlot] = [:]
+    @ObservationIgnored private var observedActiveSourceID = ""
+
+    private var presentationState = MediaPresentationState() {
+        didSet {
+            let nextID = presentationState.activeSourceID
+            if nextID != observedActiveSourceID {
+                let previousID = observedActiveSourceID
+                observedActiveSourceID = nextID
+                if !previousID.isEmpty, let oldSlot = transitionSourceSlots[previousID] {
+                    oldSlot.source = .content(previousID)
+                }
+                if !nextID.isEmpty, let newSlot = transitionSourceSlots[nextID] {
+                    newSlot.source = .player
+                }
+            }
+        }
+    }
     var videoPresentation: MediaPresentationState.Destination? { presentationState.destination }
 
     /// The native cover's item is the single source of presentation state.
@@ -96,6 +127,8 @@ final class NowPlayingStore {
 
     var section: VideoPageSection = .description
     private(set) var awaitsPageEntrance = false
+    /// 进场放大动画期间锁定播放器画幅，避免详情中途返回导致内容区顶边无动画硬跳。
+    private var entranceAspectRatio: Double?
     var presentedDetailModel: VideoDetailViewModel? { awaitsPageEntrance ? nil : detailViewModel }
 
     var isDescriptionExpanded = false
@@ -103,25 +136,34 @@ final class NowPlayingStore {
 
     /// 两个列表各自的滚动位置，切换视频页内容时回到原处。
     var descriptionScroll = VideoDescriptionScrollState()
-    var commentsScroll = ScrollPosition(edge: .top)
     /// 评论集合视图的实际滚动偏移。逐帧写入，放在不参与观察的盒子里，
     /// 避免滚动本身触发整页 body 重算。
-    @ObservationIgnored let commentScrollBox = CommentScrollBox()
+    @ObservationIgnored private(set) var commentScrollBox = CommentScrollBox()
 
     static let miniPlayerTransitionSourceID = "neobili.mini-player"
 
     /// Keep the entry identity for diagnostics; only the matching source moves.
     var transitionSourceID: String { presentationState.entrySourceID }
+    /// 当前缩放转场（进场或退场）应对齐的来源视图 ID。
+    var activeTransitionSourceID: String { presentationState.activeSourceID }
 
     func matchedTransitionSource(for id: String) -> MediaPresentationState.Source {
-        presentationState.source(for: id)
+        if let slot = transitionSourceSlots[id] { return slot.source }
+        let initial: MediaPresentationState.Source = id == observedActiveSourceID ? .player : .content(id)
+        let slot = TransitionSourceSlot(initial)
+        if transitionSourceSlots.count >= 512 {
+            // Keep active slot and prune stale offscreen slots.
+            transitionSourceSlots = transitionSourceSlots.filter { $0.key == observedActiveSourceID }
+        }
+        transitionSourceSlots[id] = slot
+        return slot.source
     }
 
-    /// Mount the accessory before presenting so UIKit can resolve its zoom geometry.
+    /// 进场直接从点击的卡片原地 zoom 展开；进入完成后，若开启缩略播放器则由
+    /// `videoPageDidAppear` 将退场目标切到底部迷你播放条。
     private func requestPageExpansion(from cardID: String) {
-        let usesMini = PlaybackWindowSettings.isEnabled(in: defaults)
-        presentationState.prepareSource(usesMini ? Self.miniPlayerTransitionSourceID : cardID)
-        if usesMini && !isExpanded {
+        presentationState.prepareSource(cardID)
+        if cardID == Self.miniPlayerTransitionSourceID && !isExpanded {
             isMiniPlayerPresented = true
             activeSession?.surfacePresentation = .mini
             pendingPresentationID = UUID()
@@ -149,7 +191,7 @@ final class NowPlayingStore {
     @ObservationIgnored private var commentLoadTask: Task<Void, Never>?
     private var playerLoadTask: Task<Void, Never>?
     private var detailLoadTask: Task<Void, Never>?
-    private let detailModelFactory: @MainActor (VideoDetailRoute) -> VideoDetailViewModel
+    private let detailModelFactory: @MainActor (VideoDetailRoute, VideoDetail?) -> VideoDetailViewModel
     private let offlineGroupEntryIDsProvider: @MainActor (String) -> [String]
 
     var preparationCache: VideoPreparationCache { dependencies.preparation }
@@ -167,21 +209,37 @@ final class NowPlayingStore {
         self.offlineGroupEntryIDsProvider = offlineGroupEntryIDsProvider ?? { groupID in
             OfflineCacheStore.shared.entries(in: groupID).map(\.id)
         }
-        self.detailModelFactory = detailModelFactory ?? { route in
-            VideoDetailViewModel(bvid: route.bvid, aid: route.aid ?? 0, playbackEntry: route.playbackEntry,
-                likeStore: dependencies.likes, services: dependencies.services,
+        self.detailModelFactory = { route, cached in
+            if let detailModelFactory { return detailModelFactory(route) }
+            return VideoDetailViewModel(bvid: route.bvid, aid: route.aid ?? 0, playbackEntry: route.playbackEntry,
+                likeStore: dependencies.likes, relationStore: dependencies.relations, services: dependencies.services,
+                cachedDetail: cached,
                 fetchDetail: { try await dependencies.preparation.detail(for: $0) })
         }
     }
-
-    /// 服务 sheet 打开期间，由它承载视频模态，根 TabView 暂停呈现。
-    var isServiceSheetPresented = false
 
     var canGoBack: Bool { history.canGoBack }
 
     /// 正在播放的分P。入口已经给了 cid 时立刻有值，播放器不必等详情接口。
     var activeCid: Int? {
         selectedCid ?? detailViewModel?.detail?.cid
+    }
+
+    /// DASH 编码尺寸可能尚未计入旋转。等待换片时优先采用分 P 元数据或解码画幅。
+    private var trustedAspectRatio: Double? {
+        if player?.hasDecodedAspectRatio == true, let ratio = player?.displayAspectRatio { return ratio }
+        guard let dimension = route?.dimension(for: activeCid, detail: detailViewModel?.detail) else { return nil }
+        return InlineVideoLayout.aspectRatio(width: dimension.width, height: dimension.height, rotation: dimension.rotate)
+    }
+
+    var holdsReplacementLayout: Bool {
+        previousAspectRatio != nil && trustedAspectRatio == nil
+    }
+
+    var inlineAspectRatio: Double? {
+        if awaitsPageEntrance, let entranceAspectRatio { return entranceAspectRatio }
+        if let ratio = trustedAspectRatio { return ratio }
+        return previousAspectRatio ?? player?.displayAspectRatio
     }
 
     // MARK: - 打开与关闭
@@ -226,12 +284,8 @@ final class NowPlayingStore {
         }
         start(
             VideoDetailRoute(
-                bvid: video.bvid,
-                cid: video.cid,
-                cover: video.pic,
-                title: video.title,
-                artist: video.owner.name, aid: video.aid, playbackEntry: video.playbackEntry.source == .other ? .related : video.playbackEntry,
-                dimension: video.dimension
+                video: video,
+                playbackEntry: video.playbackEntry.source == .other ? .related : video.playbackEntry
             ),
             forceAutoPlay: forceAutoPlay
         )
@@ -245,6 +299,7 @@ final class NowPlayingStore {
 
     func openEpisode(_ episode: UgcSeasonEpisode, forceAutoPlay: Bool) {
         guard let bvid = episode.bvid else { return }
+        let owner = detailViewModel?.detail?.owner
         if let route {
             history.record(route, activeCid: activeCid, detail: detailViewModel?.detail)
         }
@@ -254,7 +309,7 @@ final class NowPlayingStore {
                 cid: episode.cid,
                 cover: episode.arc?.pic,
                 title: episode.title,
-                artist: detailViewModel?.detail?.owner.name, aid: episode.aid, playbackEntry: .collection,
+                artist: owner?.name, aid: episode.aid, playbackEntry: .collection,
                 dimension: episode.dimension
             ),
             forceAutoPlay: forceAutoPlay
@@ -276,6 +331,7 @@ final class NowPlayingStore {
         guard isExpanded, hasMedia, !isVideoPageInteractionInProgress,
               !isVideoPageDismissalInProgress else { return }
         awaitsPageEntrance = false
+        entranceAspectRatio = nil
         presentationState.completeEntrance(returningTo: PlaybackWindowSettings.isEnabled(in: defaults)
             ? Self.miniPlayerTransitionSourceID : presentationState.entrySourceID)
     }
@@ -296,13 +352,17 @@ final class NowPlayingStore {
         guard isVideoPageInteractionInProgress else { return }
         isVideoPageInteractionInProgress = false
         if cancelled, hasMedia {
-            let resume = isVideoPageDismissalInProgress && dismissalPlaybackPhase == .playing
+            let wasDismissing = isVideoPageDismissalInProgress
+            let resume = wasDismissing && dismissalPlaybackPhase == .playing
             isExpanded = true
             isMiniPlayerPresented = false
             isVideoPageDismissalInProgress = false
             dismissalPlaybackPhase = nil
             activeSession?.surfacePresentation = .page
             videoPageDidAppear()
+            if wasDismissing {
+                startPlayerIfPossible()
+            }
             if resume {
                 if let livePlayer { livePlayer.play() } else { player?.play() }
             }
@@ -322,8 +382,13 @@ final class NowPlayingStore {
         isVideoPageDismissalInProgress = true
         minimizeReleaseTask?.cancel()
         holdsTabBarMinimize = true
+        let keepsMiniPlayer = PlaybackWindowSettings.isEnabled(in: defaults)
+        if !keepsMiniPlayer {
+            livePlayer?.pause()
+            player?.pause()
+        }
         // 缩放退出完成前，视频像素仍留在原页面，底部缩略图提供转场目标。
-        isMiniPlayerPresented = PlaybackWindowSettings.isEnabled(in: defaults)
+        isMiniPlayerPresented = keepsMiniPlayer
         isExpanded = false
     }
 
@@ -345,8 +410,13 @@ final class NowPlayingStore {
 
     /// 关闭视频页并彻底停止播放。
     func close() {
-        releaseOffline()
+        close(cancellingOfflineOpen: true)
+    }
+
+    private func close(cancellingOfflineOpen: Bool) {
+        releaseOffline(cancellingPendingOpen: cancellingOfflineOpen)
         awaitsPageEntrance = false
+        entranceAspectRatio = nil
         minimizeReleaseTask?.cancel()
         holdsTabBarMinimize = false
         pendingPresentationID = nil
@@ -384,7 +454,10 @@ final class NowPlayingStore {
     func finishDismissal() {
         guard !isExpanded, pendingPresentationID == nil else { return }
         releaseTabBarMinimize(after: .milliseconds(500))
-        guard PlaybackWindowSettings.isEnabled(in: defaults) else { close(); return }
+        guard PlaybackWindowSettings.isEnabled(in: defaults) else {
+            close(cancellingOfflineOpen: false)
+            return
+        }
         isVideoPageDismissalInProgress = false
         isVideoPageInteractionInProgress = false
         dismissalPlaybackPhase = nil
@@ -400,6 +473,7 @@ final class NowPlayingStore {
 
     func selectPart(cid: Int) {
         guard selectedCid != cid else { return }
+        previousAspectRatio = nil
         selectedCid = cid
         startPlayerIfPossible()
     }
@@ -408,28 +482,49 @@ final class NowPlayingStore {
 
     /// 换一个视频。整份状态归零后重新开始加载。
     private func start(_ newRoute: VideoDetailRoute, forceAutoPlay: Bool = false) {
+        let replacesVideo = isExpanded && route != nil && !awaitsPageEntrance
+        let oldRatio = inlineAspectRatio ?? InlineVideoLayout.defaultAspectRatio
         releaseOffline()
         cancelLoads()
         player?.stop()
         player = nil
         isMiniPlayerPresented = false
 
+        let cached = preparationCache.cachedDetail(for: newRoute.bvid)
+        var newRoute = newRoute
+        if newRoute.dimension?.isValid != true {
+            newRoute.dimension = dependencies.cachedDimension(newRoute.bvid, newRoute.cid)
+                ?? newRoute.dimension(for: newRoute.cid, detail: cached)
+                ?? preparationCache.cachedDimension(for: newRoute)
+        }
         route = newRoute
         visitedBvids.insert(newRoute.bvid)
         hasRequestedPlayback = forceAutoPlay || DetailPlaybackSettings.isAutoPlayEnabled(in: defaults)
         selectedCid = newRoute.cid
-        section = .description
+        // 页内切换视频时保留用户当前停留在「简介」或「评论」的状态；外部首次打开才回到「简介」。
+        if !replacesVideo {
+            section = .description
+        }
         isDescriptionExpanded = false
         descriptionScroll = VideoDescriptionScrollState()
-        commentsScroll = ScrollPosition(edge: .top)
-        commentScrollBox.offset = 0
+        commentScrollBox = CommentScrollBox()
         commentsViewModel = newRoute.aid.flatMap { aid in
             guard aid > 0 else { return nil }
             return CommentsViewModel(oid: aid, type: 1, services: dependencies.services)
         }
 
-        let viewModel = detailModelFactory(newRoute)
+        let viewModel = detailModelFactory(newRoute, cached)
         detailViewModel = viewModel
+        entranceAspectRatio = awaitsPageEntrance ? (trustedAspectRatio ?? InlineVideoLayout.defaultAspectRatio) : nil
+        isReplacingVideo = replacesVideo
+        previousAspectRatio = replacesVideo && trustedAspectRatio == nil ? oldRatio : nil
+        if previousAspectRatio != nil {
+            aspectRatioTimeout = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                self?.previousAspectRatio = nil
+            }
+        }
 
         loadDetail(viewModel)
         loadTasks = [
@@ -457,7 +552,10 @@ final class NowPlayingStore {
             defer {
                 if self.detailViewModel === viewModel { self.detailLoadTask = nil }
             }
-            guard viewModel.detail != nil else { return }
+            guard viewModel.detail != nil else {
+                if viewModel.errorMessage != nil { self.previousAspectRatio = nil }
+                return
+            }
             self.startPlayerIfPossible()
             self.refreshSystemMediaMetadata()
             self.buildCommentsIfNeeded(since: commentRevision)
@@ -467,6 +565,9 @@ final class NowPlayingStore {
 
     private func startPlayerIfPossible() {
         guard offline == nil else { return }
+        if isVideoPageDismissalInProgress, !PlaybackWindowSettings.isEnabled(in: defaults) {
+            return
+        }
         guard hasRequestedPlayback, let route, let cid = activeCid else { return }
         // 已经在放这一个了就不要重建，否则会打断正在进行的播放。
         if let player, player.bvid == route.bvid, player.cid == cid {
@@ -539,6 +640,10 @@ final class NowPlayingStore {
     }
 
     private func cancelLoads() {
+        aspectRatioTimeout?.cancel()
+        aspectRatioTimeout = nil
+        previousAspectRatio = nil
+        isReplacingVideo = false
         commentLoadTask?.cancel()
         commentLoadTask = nil
         detailLoadTask?.cancel()
@@ -553,12 +658,18 @@ final class NowPlayingStore {
 
     func openOffline(_ id: String, service: OfflineCacheService, from sourceID: String) async throws {
         let request = UUID(); offlineOpenRequest = request
-        if offline?.entry.id == id { requestPageExpansion(from: sourceID); return }
+        if offline?.entry.id == id {
+            isVideoPageDismissalInProgress = false
+            isVideoPageInteractionInProgress = false
+            dismissalPlaybackPhase = nil
+            requestPageExpansion(from: sourceID)
+            return
+        }
         let descriptor = try await service.playback(id)
         guard offlineOpenRequest == request, !Task.isCancelled else {
             await service.releasePlayback(descriptor.leaseID); return
         }
-        close()
+        close(cancellingOfflineOpen: false)
         offline = descriptor; offlineService = service
         section = .description
         isDescriptionExpanded = false
@@ -656,8 +767,8 @@ final class NowPlayingStore {
         }
     }
 
-    private func releaseOffline() {
-        offlineOpenRequest = UUID()
+    private func releaseOffline(cancellingPendingOpen: Bool = true) {
+        if cancellingPendingOpen { offlineOpenRequest = UUID() }
         if let offline, let offlineService {
             if let player {
                 player.stop { Task { await offlineService.releasePlayback(offline.leaseID) } }

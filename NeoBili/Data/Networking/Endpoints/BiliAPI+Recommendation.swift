@@ -38,13 +38,12 @@ extension BiliAPI {
         let account = try await client.appAccount(expectedSessionID: expectedSessionID)
         if account.mid != nil, account.accessKey?.isEmpty != false { throw BiliAPIError.missingAccessKey }
         try Task.checkCancellation()
-        let headers = try await identity.appRequestHeaders(expectedSessionID: account.sessionID)
         let context = session.takeRequest(accountSession: account.sessionID)
         let page: AppRecommendationPage = try await client.getApp(
             path: "x/v2/feed/index",
             params: AppRecommendationProtocol.parameters(for: request, display: await AppRecommendationDisplay.current(),
                 openEvent: context.openEvent, bannerHash: context.bannerHash, network: network.snapshot().queryNetwork),
-            headers: headers, expectedSessionID: account.sessionID, requiresAccountCredential: true
+            expectedSessionID: account.sessionID, requiresAccountCredential: true
         )
         session.recordBanner(page.bannerHash, context: context)
         return appRecommendationBatch(page: page, request: request, filter: filter(), accountSessionID: account.sessionID)

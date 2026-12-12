@@ -160,6 +160,7 @@ extension KeyedDecodingContainer where Key == LiveCodingKey {
     public func liveString(_ names: String...) -> String? {
         for name in names {
             let key = LiveCodingKey(name)
+            guard contains(key), (try? decodeNil(forKey: key)) != true else { continue }
             if let value = try? decode(String.self, forKey: key), !value.isEmpty { return value }
             if let value = try? decode(Int.self, forKey: key) { return String(value) }
         }
@@ -169,6 +170,7 @@ extension KeyedDecodingContainer where Key == LiveCodingKey {
     public func liveInt(_ names: String...) -> Int? {
         for name in names {
             let key = LiveCodingKey(name)
+            guard contains(key), (try? decodeNil(forKey: key)) != true else { continue }
             if let value = try? decode(Int.self, forKey: key) { return value }
             if let value = try? decode(String.self, forKey: key), let integer = Int(value) { return integer }
             if let value = try? decode(Bool.self, forKey: key) { return value ? 1 : 0 }
