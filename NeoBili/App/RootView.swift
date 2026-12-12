@@ -25,6 +25,7 @@ struct RootView: View {
     @AppStorage(AppTheme.storageKey) private var themeID = AppTheme.defaultID
     @State private var search = SearchViewModel()
     @State private var isSearchFocused = false
+    @State private var isMinePresented = false
     @Environment(\.scenePhase) private var scenePhase
     @Namespace private var videoTransition
 
@@ -73,7 +74,7 @@ struct RootView: View {
         }
         .background {
             TabReselectionObserver {
-                guard !nowPlaying.isExpanded, !nowPlaying.isServiceSheetPresented else { return }
+                guard !nowPlaying.isExpanded, !isMinePresented else { return }
                 if displayedTab == .search {
                     isSearchFocused = true
                 } else {
@@ -93,7 +94,7 @@ struct RootView: View {
             OnlinePlaybackOfflineBridge(nowPlaying: nowPlaying, offlineCache: offlineCache)
         }
         .onChange(of: miniPlayerEnabled) { nowPlaying.applyMiniPlayerSetting() }
-        .tabMiniPlayerHost(isActive: { !nowPlaying.isServiceSheetPresented }, transitionNamespace: videoTransition)
+        .tabMiniPlayerHost(isActive: { !isMinePresented }, transitionNamespace: videoTransition)
         // 提示浮层只包住 TabView，不要包住下面那个 fullScreenCover。
         //
         // 浮层内部带一个 `.animation(value:)`，把它套在 cover 外面时，每次提示
@@ -102,9 +103,9 @@ struct RootView: View {
         .actionFeedbackOverlay()
         // 视频页由最外层持有，播放器和整页状态统一由 NowPlayingStore 管理；
         // 视频页退出后由 store 将播放器交给小窗，关闭小窗时才释放。
-        .videoPagePresenter(isActive: { !nowPlaying.isServiceSheetPresented }, namespace: videoTransition)
+        .videoPagePresenter(isActive: { !isMinePresented }, namespace: videoTransition)
         // 「我的」页面由根部统一呈现；各页头像通过环境里的 openMine 打开它。
-        .mineSheetHost()
+        .mineSheetHost(isPresented: $isMinePresented)
         #if PERFORMANCE_DEMO
         .overlay(alignment: .topTrailing) { PerformanceDemoControl(store: nowPlaying) }
         #endif
@@ -118,6 +119,7 @@ struct RootView: View {
         .environment(appUpdate)
         .environment(themeIcon)
         .environment(\.videoTransitionNamespace, videoTransition)
+        .environment(\.isMinePresented, isMinePresented)
         .environment(\.tabContentOpacity, tabContentOpacity)
         .environment(\.hidesPortraitVideos, hidesPortraitVideos)
         .appTextSize()

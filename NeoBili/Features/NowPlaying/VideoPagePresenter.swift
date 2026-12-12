@@ -492,8 +492,11 @@ private struct VideoPageEnvironmentBridge: ViewModifier {
             .environment(\.playbackModePreferences, source.playbackModePreferences)
             .environment(\.commentEmoteStore, source.commentEmoteStore)
             .environment(\.imagePipeline, source.imagePipeline)
+            .environment(\.imageViewerFileAccess, source.imageViewerFileAccess)
+            .environment(\.imageViewerMediaClient, source.imageViewerMediaClient)
             .environment(\.appThemeColor, source.appThemeColor)
             .environment(\.tabContentOpacity, source.tabContentOpacity)
+            .environment(\.isMinePresented, source.isMinePresented)
             .environment(\.openMine, source.openMine)
             .environment(\.mineTransitionNamespace, source.mineTransitionNamespace)
     }

@@ -434,7 +434,7 @@ private final class CommentLabelButton: UIControl {
             // SF Symbol 自带和字体校准过的上下留白与基线偏移，按图片原生尺寸放置，
             // 不再塞进 `pointSize × pointSize` 方框二次缩放。
             let size = image.size
-            let font = title.font ?? UIFont.preferredFont(forTextStyle: .body)
+            let font = title.font ?? AppFont.preferred(.body)
             let metrics = CJKTextMetrics.metrics(for: font)
             let usesCJKBox = metrics.lineHeight >= font.lineHeight
             let lineHeight = usesCJKBox ? metrics.lineHeight : font.lineHeight

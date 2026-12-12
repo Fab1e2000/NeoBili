@@ -607,7 +607,7 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
             owner.frame = CGRect(x: x, y: max(NativeRelatedVideoCard.minimumOwnerY, title.frame.maxY + 4), width: width,
                                  height: max(18, ceil(ownerLineHeight)))
             let metaY = owner.frame.maxY + 1
-            let metaFont = playCountLabel.font ?? .preferredFont(forTextStyle: .caption1)
+            let metaFont = playCountLabel.font ?? AppFont.preferred(.caption1)
             let metaMetrics = CJKTextMetrics.metrics(for: metaFont)
             let usesCJKBox = metaMetrics.lineHeight >= metaFont.lineHeight
             let metaLineHeight = usesCJKBox ? metaMetrics.lineHeight : metaFont.lineHeight

@@ -6,6 +6,7 @@ struct HomeView: View {
     @Environment(NowPlayingStore.self) private var nowPlaying
     @Environment(AccountStore.self) private var account
     @Environment(ActionFeedback.self) private var feedback
+    @Environment(\.isMinePresented) private var isMinePresented
     @Environment(\.tabContentOpacity) private var tabContentOpacity
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -100,7 +101,7 @@ struct HomeView: View {
                 isRefreshing: refresh.isRefreshing,
                 isInteractionEnabled: !(refresh.isRefreshing && refresh.contentOpacity < 1),
                 exposureEnabled: isSelected && scenePhase == .active && !nowPlaying.isExpanded
-                    && !nowPlaying.isServiceSheetPresented && viewModel.sheet == nil
+                    && !isMinePresented && viewModel.sheet == nil
                     && !refresh.isRefreshing && refresh.contentOpacity > 0.99 && tabContentOpacity > 0.99,
                 inlinePlaybackEnabled: isSelected && scenePhase == .active && !nowPlaying.hasMedia
                     && viewModel.sheet == nil && !refresh.isRefreshing && refresh.contentOpacity > 0.99 && tabContentOpacity > 0.99,
@@ -139,7 +140,7 @@ struct HomeView: View {
 
     /// 重复点「推荐」标签：不在顶部时回到顶部，已在顶部时刷新。
     private func scrollToTopOrRefresh() {
-        guard !nowPlaying.isExpanded, !nowPlaying.isServiceSheetPresented,
+        guard !nowPlaying.isExpanded, !isMinePresented,
               shortcutTask == nil, !refresh.isRefreshing else { return }
         if feedController.isAwayFromTop {
             feedController.scrollToTop(animated: true)

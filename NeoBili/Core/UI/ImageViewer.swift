@@ -105,10 +105,26 @@ struct ImageViewerPayload: Identifiable {
 /// 实例本身从不被改写（真正的动作都在 host 各自的盒子上），按非隔离常量处理。
 nonisolated(unsafe) private let unhostedImageViewerAction = EnvironmentAction<ImageViewerPayload> { _ in }
 
+struct ImageViewerMediaClient: Sendable {
+    var saveToPhotos: @MainActor @Sendable (URL?, UIImage?) async -> ImageViewerMediaActions.SaveResult
+    var copyToPasteboard: @MainActor @Sendable (URL?, UIImage?) async -> Bool
+
+    static let live = Self(
+        saveToPhotos: { file, fallback in
+            await ImageViewerMediaActions.saveToPhotos(file: file, fallbackImage: fallback)
+        },
+        copyToPasteboard: { file, fallback in
+            await ImageViewerMediaActions.copyToPasteboard(file: file, fallbackImage: fallback)
+        }
+    )
+}
+
 extension EnvironmentValues {
     /// 打开图片查看器。由最近的一个 `imageViewerHost()` 接住。
     /// 用引用盒子而不是裸闭包，见 `EnvironmentAction` 的说明。
     @Entry var openImageViewer = unhostedImageViewerAction
+    @Entry var imageViewerFileAccess: ImageViewerFileAccess = .live
+    @Entry var imageViewerMediaClient: ImageViewerMediaClient = .live
 }
 
 extension View {
@@ -123,6 +139,8 @@ extension View {
 }
 
 private struct ImageViewerHost: ViewModifier {
+    @Environment(\.imageViewerFileAccess) private var fileAccess
+    @Environment(\.imageViewerMediaClient) private var mediaClient
     @State private var presenter = ImageViewerPresenter()
     @State private var openAction = EnvironmentAction<ImageViewerPayload> { _ in }
 
@@ -130,8 +148,12 @@ private struct ImageViewerHost: ViewModifier {
         content
             .environment(\.openImageViewer, openAction)
             .background {
-                ImageViewerAnchorBridge(presenter: presenter)
-                    .allowsHitTesting(false)
+                ImageViewerAnchorBridge(
+                    presenter: presenter,
+                    fileAccess: fileAccess,
+                    mediaClient: mediaClient
+                )
+                .allowsHitTesting(false)
             }
             .onAppear {
                 openAction.setHandler { [presenter] payload in
@@ -144,13 +166,20 @@ private struct ImageViewerHost: ViewModifier {
 @MainActor
 private final class ImageViewerPresenter {
     weak var anchorController: UIViewController?
+    var fileAccess: ImageViewerFileAccess = .live
+    var mediaClient: ImageViewerMediaClient = .live
 
     func present(_ payload: ImageViewerPayload) {
         guard let host = topmostPresenter() else { return }
         guard !(host is ImageViewerHostingController) else { return }
 
         let session = ImageViewerSession(selection: payload.startIndex)
-        let viewer = ImageViewer(payload: payload, session: session)
+        let viewer = ImageViewer(
+            payload: payload,
+            session: session,
+            fileAccess: fileAccess,
+            mediaClient: mediaClient
+        )
         let controller = ImageViewerHostingController(rootView: viewer, payload: payload, session: session)
         session.dismiss = { [weak controller] in
             controller?.dismiss(animated: true)
@@ -169,17 +198,23 @@ private final class ImageViewerPresenter {
 
 private struct ImageViewerAnchorBridge: UIViewControllerRepresentable {
     let presenter: ImageViewerPresenter
+    let fileAccess: ImageViewerFileAccess
+    let mediaClient: ImageViewerMediaClient
 
     func makeUIViewController(context: Context) -> UIViewController {
         let controller = UIViewController()
         controller.view.isHidden = true
         controller.view.isUserInteractionEnabled = false
         presenter.anchorController = controller
+        presenter.fileAccess = fileAccess
+        presenter.mediaClient = mediaClient
         return controller
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
         presenter.anchorController = uiViewController
+        presenter.fileAccess = fileAccess
+        presenter.mediaClient = mediaClient
     }
 }
 
@@ -216,8 +251,12 @@ private final class ImageViewerHostingController: UIHostingController<ImageViewe
 
         session.onChromeChanged = { [weak self] _ in
             guard let self else { return }
-            UIView.animate(withDuration: 0.22) {
+            if UIAccessibility.isReduceMotionEnabled {
                 self.setNeedsStatusBarAppearanceUpdate()
+            } else {
+                UIView.animate(withDuration: 0.22) {
+                    self.setNeedsStatusBarAppearanceUpdate()
+                }
             }
             self.setNeedsUpdateOfHomeIndicatorAutoHidden()
         }
@@ -275,7 +314,9 @@ private final class ImageViewerHostingController: UIHostingController<ImageViewe
 struct ImageViewer: View {
     let payload: ImageViewerPayload
     let session: ImageViewerSession
+    private let mediaClient: ImageViewerMediaClient
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection: Int
     @State private var model: ImageViewerModel
     @State private var showsChrome = true
@@ -285,12 +326,18 @@ struct ImageViewer: View {
     @State private var toastMessage: String?
     @State private var toastTask: Task<Void, Never>?
 
-    init(payload: ImageViewerPayload, session: ImageViewerSession? = nil) {
+    init(
+        payload: ImageViewerPayload,
+        session: ImageViewerSession? = nil,
+        fileAccess: ImageViewerFileAccess = .live,
+        mediaClient: ImageViewerMediaClient = .live
+    ) {
         self.payload = payload
         let resolvedSession = session ?? ImageViewerSession(selection: payload.startIndex)
         self.session = resolvedSession
+        self.mediaClient = mediaClient
         _selection = State(initialValue: payload.startIndex)
-        _model = State(initialValue: ImageViewerModel(images: payload.images))
+        _model = State(initialValue: ImageViewerModel(images: payload.images, fileAccess: fileAccess))
     }
 
     private var currentFile: URL? {
@@ -338,11 +385,12 @@ struct ImageViewer: View {
                         .padding(.bottom, 86)
                 }
                 .allowsHitTesting(false)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.22), value: showsChrome)
-        .animation(.spring(duration: 0.28), value: toastMessage)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: showsChrome)
+        .animation(reduceMotion ? nil : .spring(duration: 0.28), value: toastMessage)
+        .appTextSize()
         .preferredColorScheme(.dark)
         .environment(\.colorScheme, .dark)
         .task(id: selection) {
@@ -351,6 +399,7 @@ struct ImageViewer: View {
         }
         .sheet(item: $shareRequest) { request in
             ImageShareSheet(source: ImageShareSource(file: request.file, preview: request.preview))
+                .appTextSize()
         }
         .onDisappear {
             shareTask?.cancel()
@@ -549,7 +598,7 @@ struct ImageViewer: View {
             return
         }
 
-        let result = await ImageViewerMediaActions.saveToPhotos(file: targetFile, fallbackImage: fallbackImage)
+        let result = await mediaClient.saveToPhotos(targetFile, fallbackImage)
         switch result {
         case .saved:
             UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -566,7 +615,7 @@ struct ImageViewer: View {
     private func copyImage(at index: Int) async {
         let targetFile = model.originals[index] ?? model.previews[index]
         let fallbackImage = payload.placeholders[index]
-        let copied = await ImageViewerMediaActions.copyToPasteboard(file: targetFile, fallbackImage: fallbackImage)
+        let copied = await mediaClient.copyToPasteboard(targetFile, fallbackImage)
         if copied {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             showToast(String(localized: "已复制图片"))

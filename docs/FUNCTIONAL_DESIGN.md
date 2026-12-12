@@ -24,19 +24,19 @@
 | 01 | 保存并应用设备编号；同一配置重启仍与设备登记对应。 | `DeviceIdentityPreferences` 的自定义值、随机回退和设备缓存键，`DeviceIdentitySettingsView` 负责输入。 |
 | 02 | 建立、恢复并结束账号会话；一次性验证码、安全验证、异步结果与会话标识正确对应。 | `SMSLoginModel` 的登录流程，`AccountStore` 与 `AccountSessionClient` 的恢复、续期、凭据写入和旧会话废弃。 |
 | 03 | 保存最低时长、画幅及推荐过滤规则；输入合法化后冷启动还原。 | `ContentFilterSettingsView` 写入 `VideoDurationFilterSettings` 等偏好；最低时长键为 `neobili.minimumVideoMinutes`，存储单位与消费单位在设置边界转换。 |
-| 04 | 详情直接播放、小窗、默认画质、循环和反转上下滑可独立保存。播放器手势保持三等分，横屏控件避开安全区，滚动列表时关闭播放地址预取。 | `DetailPlaybackSettings`、`PlaybackWindowSettings`、`PlaybackQuality`、`PlaybackModePreferences`、`PlayerGestureSettings`、`PlayerChromeSettings.defaults(for:)` 与 `VideoPreparationCache` 的预取策略。 |
+| 04 | 详情直接播放、小窗、默认画质、播放模式（洗脑循环、自动切集／自动连播、播完暂停）和反转上下滑可独立保存。播放器手势保持三等分，横屏控件避开安全区，滚动列表时关闭播放地址预取。 | `DetailPlaybackSettings`、`PlaybackWindowSettings`、`PlaybackQuality`、`PlaybackModeSettings`、`PlaybackModePreferences`、`PlayerGestureSettings`、`PlayerChromeSettings.defaults(for:)` 与 `VideoPreparationCache` 的预取策略。 |
 | 05 | 保存弹幕字号、透明度、彩色和顶部/底部屏蔽；重开后可独立读取。 | `DanmakuSettings` 独立外观键与 `DanmakuSettingsView` 预览组装。 |
-| 06 | 八色主题与图标同步，系统字号最高到 xxxLarge，动效遵循系统减弱动态效果。字体、语言、标签和推荐来源可分别选择。 | `SettingsCatalog` 页面入口、`MainTabSettings`、`RecommendationSourcePreference`、`AppTheme`、`appTextSize()`、卡片支持阶段与系统动效环境值。 |
+| 06 | 八色主题与图标同步，根页面与全部模态（含全屏图片查看器、分享面板与「我的」全屏页）系统字号最高到 xxxLarge，动效遵循系统减弱动态效果。字体、语言、标签和推荐来源可分别选择。 | `SettingsCatalog` 页面入口、`MainTabSettings`、`RecommendationSourcePreference`、`AppTheme`、`appTextSize()`、`MineSheetHost` 的单向 `isMinePresented` 壳层状态、卡片支持阶段与系统动效环境值。 |
 | 07 | 按偏好过滤列表；最低时长设为 10 分钟时，9 分钟条目隐藏，10 和 11 分钟保留，未知时长处理完后再展示。 | `FilteredVideosMemo` 和 `VideoFiltering` 的留存判定、补查、修订号及列表消费者；搜索入口为 `SearchResultsView`。 |
 | 08 | 展示推荐、搜索、动态和空间可浏览的结果。推荐刷新保留去重的旧卡片并提示上次位置，刷新或分页失败可重试。 | `HomeViewModel`、`SearchViewModel`、`FollowingViewModel`、`SpaceViewModel` 的加载器、游标、去重、搜索历史及刷新提交。 |
 | 09 | 列出推荐和关注的直播间；可从头像或房间卡进入正确房间。 | `LiveFeedModel`、`FollowedLiveDirectory` 的房间标识、分页和关注目录，根路由接收 room ID。 |
 | 10 | 打开正确视频、简介和选集，关联视频及返回保持对应分 P。 | `VideoDetailViewModel` 的详情加载和 `NowPlayingStore` 的路由、选集、`PlaybackNavigationHistory` 以及预取和待呈现状态。 |
 | 11 | 手机点播独立定位；准备好后可拖动及跳章，续播及切清晰度保留对应媒体位置。 | `PlayerViewModel` 管理音视频轨道、时钟和 seek，`PlaybackProgressStore` 存位置，`VideoScrubber` 和 `MPVPlayerSession` 各自消费或执行定位。 |
 | 12 | 手机直播可切清晰度、重连及暂停继续；始终没有点播 seek。 | `LivePlayerModel` 的直播候选与启动策略，`LiveRoomView` 的控件、系统媒体会话和直播源连接。 |
-| 13 | 查看、发送或移除评论及执行互动；请求成功才提交持久变化，临时展示状态可回滚。 | `CommentsViewModel`、`VideoDetailViewModel`、`LiveRoomFollowModel` 的操作、会话校验与差量状态；时间链接转发当前分 P 的定位操作。 |
+| 13 | 查看、发送或移除评论及执行互动；请求成功才提交持久变化，临时展示状态可回滚，同会话内跨页面关注状态实时一致。 | `CommentsViewModel`、`VideoDetailViewModel`、`SpaceViewModel`、`LiveRoomFollowModel` 与 `UserRelationStore` 的按 `mid` 关注同步、`FollowCapsuleButton` 取关二次确认、会话校验与差量状态；时间链接转发当前分 P 的定位操作。 |
 | 14 | 浏览及调整账号资料库；管理收藏夹和稍后再看，删除或撤销只作用于所选条目。 | `LibraryService` 的历史、收藏、稍后再看的读写操作，`LibraryListState`、`HistoryListModel`、`FavoriteFolderListModel`、`WatchLaterModel` 的分页及删除状态。 |
 | 15 | 下载并管理可播放的离线资源；完整下载原子替换，失败重试保留已成功资源。 | `OfflineCacheRepository` 的清单、网络并发/许可、资源准备和恢复，`OfflineCacheTransport` 的后台传输。 |
-| 16 | 用已完成的单集断网打开本地播放；选集、租约、资源清理和离线续播对应同一版本。 | `OfflineCacheService.playback/releasePlayback` 的描述符和租约，`NowPlayingStore.openOffline`、`OfflineVideoPage` 与独立续播命名空间。 |
+| 16 | 用已完成的单集断网打开本地播放；选集、组内自动连播、租约、资源清理和离线续播对应同一版本。 | `OfflineCacheService.playback/releasePlayback` 的描述符和租约，`NowPlayingStore.openOffline`、`VideoPage` 本地模式与独立续播命名空间。 |
 | 17 | 在线与离线点播及直播按当前弹幕设置显示；更改外观只改变后续绘制及可见筛选。 | `DanmakuEngine` 的样式、时轴、轨道和背压，设置预览使用同一绘制器；点播轨与 `LiveDanmakuModel` 的实时连接提供消息。 |
 | 18 | 把实际观看时间同步到当前账号历史；拖动、倍速和离线场景各按规定处理。 | `PlaybackReportingCoordinator`、`PlaybackWatchProgress` 的检查点和通道选择，`LibraryService` 的上报契约。 |
 | 19 | 发现、手动添加并选择电视；最近设备可恢复及删除。 | `CastService.discoverDevices/inspectDevice`、`SSDPDiscovery`、`CastSessionModel` 的发现与最近设备列表。 |
@@ -137,13 +137,13 @@
 | 组合边 | 可观察结果和源码证据 |
 | --- | --- |
 | 03 × 13 | 首页执行拉黑后写入本地推荐黑名单，影响设置展示及后续推荐。见 [HomeViewModel](../NeoBili/Application/Home/HomeViewModel.swift) 的 block。最低时长键只由对应设置写入。 |
-| 04 × 11、04 × 21 | 手机与电视播控都提供修改 Hi-Res 偏好的入口，后续点播、投屏与下载按该偏好请求音质。见 [PlayerControlsOverlay](../NeoBili/Features/Player/PlayerControlsOverlay.swift)、[InlineVideoPlayer](../NeoBili/Features/Player/InlineVideoPlayer.swift)、[OfflineSelectionModel](../NeoBili/Application/OfflineCache/OfflineSelectionModel.swift)。 |
+| 04 × 11、04 × 16、04 × 21 | 手机与电视播控都提供修改 Hi-Res 与播放模式（洗脑循环、自动切集／自动连播、播完暂停）偏好的入口；后续点播、投屏与下载按音质偏好请求轨道，在线点播、多 P 离线与投屏播完决策同步读取播放模式。见 [PlayerControlsOverlay](../NeoBili/Features/Player/PlayerControlsOverlay.swift)、[CastPlaybackOverlay](../NeoBili/Features/Casting/CastPlaybackOverlay.swift)、[NowPlayingStore](../NeoBili/Application/NowPlaying/NowPlayingStore.swift)、[OfflineSelectionModel](../NeoBili/Application/OfflineCache/OfflineSelectionModel.swift)。 |
 | 05 × 17、06 × 22 | 设置整页的验收包括弹幕预览和「关于」的更新红点。前者共用绘制器，后者读取更新仓库。见 [DanmakuSettingsView](../NeoBili/Features/Settings/DanmakuSettingsView.swift)、[SettingsView](../NeoBili/Features/Settings/SettingsView.swift)。 |
-| 08 × 13、09 × 13 | 拉黑、点踩、关注成功会影响发现列表，直播间修改关注会改变已关注主播目录。见 [HomeViewModel](../NeoBili/Application/Home/HomeViewModel.swift)、[LiveRoomFollowModel](../NeoBili/Application/Live/LiveRoomFollowModel.swift)、[FollowedLiveDirectory](../NeoBili/Application/Following/FollowedLiveDirectory.swift)。 |
+| 08 × 13、09 × 13 | 拉黑、点踩、关注成功会影响发现列表；`UserRelationStore` 在当前登录会话内同步视频页、空间页与直播间的关注状态，直播间修改关注还会改变已关注主播目录。见 [HomeViewModel](../NeoBili/Application/Home/HomeViewModel.swift)、[UserRelationStore](../NeoBili/Application/Content/UserRelationStore.swift)、[LiveRoomFollowModel](../NeoBili/Application/Live/LiveRoomFollowModel.swift)、[FollowedLiveDirectory](../NeoBili/Application/Following/FollowedLiveDirectory.swift)。 |
 | 10 × 08、13、14、21 和 12 × 09、13 × 08 | 搜索、社区链接、历史条目都能提交视频路由，动态入口提供评论标识，直播卡片提交房间，投屏状态影响常驻播控。见 [SearchResultsView](../NeoBili/Features/Search/SearchResultsView.swift)、[HistoryView](../NeoBili/Features/Library/HistoryView.swift)、[CommentLinkHost](../NeoBili/Features/VideoDetail/CommentLinkHost.swift)、[MiniPlayerHost](../NeoBili/Features/NowPlaying/MiniPlayerHost.swift)。 |
 | 11 × 13、16、21 和 12 × 21 | 时间链接将新位置发送给当前分 P，离线描述符提供本机轨道。电视交接暂停或恢复手机端，远端点播位置用于手机续播，直播重新接到直播流。见 [NowPlayingStore](../NeoBili/Application/NowPlaying/NowPlayingStore.swift)、[CastSessionModel](../NeoBili/Application/Casting/CastSessionModel.swift)。 |
 | 13 × 14、14 × 13、14 × 18 | 详情收藏夹选择器读取资料库收藏夹，资料库删除改同一账号状态，详情刷新可观察；详情加入收藏或稍后再看后，资料库也能读到新状态。播放上报写入历史，资料库以后读取。见 [VideoDetailViewModel](../NeoBili/Application/VideoDetail/VideoDetailViewModel.swift)、[LibraryService](../NeoBili/Domain/Services/LibraryService.swift)、[PlaybackReportingCoordinator](../NeoBili/Application/Player/PlaybackReportingCoordinator.swift)。 |
-| 15 × 16 | 播放租约影响删除或替换时何时释放旧文件，播放结束后释放。见 [OfflineCacheRepository](../NeoBili/Data/Media/OfflineCacheRepository.swift)、[NowPlayingStore](../NeoBili/Application/NowPlaying/NowPlayingStore.swift)。 |
+| 15 × 16 | 播放租约影响删除或替换时何时释放旧文件，播放结束后释放；多 P 离线自动切集按所属缓存组的条目顺序读取下一集。见 [OfflineCacheRepository](../NeoBili/Data/Media/OfflineCacheRepository.swift)、[NowPlayingStore](../NeoBili/Application/NowPlaying/NowPlayingStore.swift)。 |
 | 19 × 21、20 × 21 | 连接成功才写最近设备，交接更换的是当前活动媒体和会话代次，之后轮询、seek 以新会话为准。见 [CastSessionModel](../NeoBili/Application/Casting/CastSessionModel.swift)。 |
 
 搜索卡片还有独立的播放地址预取任务，受 04 的预取开关控制，归 10 的播放准备。它影响地址请求量，07 的时长判定只读取过滤输入。离线清单和播放均使用相同弹幕 XML 格式，下载完整性由资源清单及格式校验判定。

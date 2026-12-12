@@ -118,7 +118,7 @@ struct VideoActionBar: View {
         }
         .controlSize(.large)
         .sheet(isPresented: $showsShare) {
-            if let shareURL { VideoActionShareSheet(url: shareURL) }
+            if let shareURL { VideoActionShareSheet(url: shareURL).appTextSize() }
         }
     }
 

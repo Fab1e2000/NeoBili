@@ -37,7 +37,7 @@ struct FollowingUpAvatar: View {
         .overlay(alignment: .bottom) {
             if item.up?.liveRoomID != nil {
                 Text("LIVE")
-                    .font(.system(size: 9, weight: .heavy, design: .rounded))
+                    .font(Font(AppFont.uiFont(ofSize: 9, weight: .heavy)))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(themeColor, in: Capsule())

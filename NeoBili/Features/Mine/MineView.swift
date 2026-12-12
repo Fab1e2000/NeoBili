@@ -6,6 +6,7 @@ import SwiftUI
 struct MineView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.isMinePresented) private var isMinePresented
     @Environment(AccountStore.self) private var account
     @Environment(NowPlayingStore.self) private var nowPlaying
     @Environment(AppUpdateStore.self) private var appUpdate: AppUpdateStore?
@@ -80,8 +81,8 @@ struct MineView: View {
         }
         .environment(\.videoTransitionNamespace, videoTransition)
         .actionFeedbackOverlay()
-        .miniPlayerHost(isActive: { nowPlaying.isServiceSheetPresented }, transitionNamespace: videoTransition)
-        .videoPagePresenter(isActive: { nowPlaying.isServiceSheetPresented }, namespace: videoTransition)
+        .miniPlayerHost(isActive: { isMinePresented }, transitionNamespace: videoTransition)
+        .videoPagePresenter(isActive: { isMinePresented }, namespace: videoTransition)
         // 二级及更深子页面或视频页展开时禁用外层「我的」fullScreenCover 的 zoom 退出手势，
         // 让右滑只由内层 NavigationStack 或视频页导航容器负责返回上一级。
         .interactiveDismissDisabled(!path.isEmpty || nowPlaying.isExpanded)

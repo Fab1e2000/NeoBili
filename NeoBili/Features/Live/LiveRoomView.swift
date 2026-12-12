@@ -146,6 +146,7 @@ struct LiveRoomView: View {
         }
         .sheet(isPresented: $isShareSheetPresented) {
             LiveRoomShareSheet(url: shareURL)
+                .appTextSize()
         }
     }
 

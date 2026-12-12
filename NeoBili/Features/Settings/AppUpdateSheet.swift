@@ -45,6 +45,7 @@ struct AppUpdateSheet: View {
         }) { item in
             FileShareSheet(fileURL: item.url)
                 .ignoresSafeArea()
+                .appTextSize()
         }
     }
 

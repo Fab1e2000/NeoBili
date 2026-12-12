@@ -33,7 +33,9 @@ private struct CommentLinkHost: ViewModifier {
                 return .handled
             })
             .sheet(item: $browser) { destination in
-                CommentBrowser(url: destination.url).ignoresSafeArea()
+                CommentBrowser(url: destination.url)
+                    .ignoresSafeArea()
+                    .appTextSize()
             }
             .task(id: shortLink) {
                 guard let original = shortLink else { return }

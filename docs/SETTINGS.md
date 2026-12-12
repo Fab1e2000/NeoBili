@@ -43,10 +43,10 @@
 
 ## 显示与导航
 
-`AppTheme` 提供两排四列的八种主题色，未知 ID 使用樱花粉与主图标。根视图与模态页通过 `.appTextSize()` 跟随系统字号，上限为 `.xxxLarge`。语言由 `AppLanguage` 在启动时确定，
+`AppTheme` 提供两排四列的八种主题色，未知 ID 使用樱花粉与主图标。根视图与全部独立模态页（含全屏图片查看器、系统分享面板与个人页）通过 `.appTextSize()` 跟随系统字号，上限为 `.xxxLarge`，并同步主题色、字体风格与系统减弱动态效果。语言由 `AppLanguage` 在启动时确定，
 修改后重新打开生效；新增界面文字同步维护 String Catalog。
 标签顺序、隐藏与启动页由 `MainTabSettings` 约束，包含默认显示的「缓存」页。主页面标题没有设置项：推荐、搜索、资料库、关注、直播
-均通过 `rootPageChrome` 使用原生 `inlineLarge` 标题，iOS 27 起启用随滚动收起；头像入口放在导航栏右侧。
+均通过 `rootPageChrome` 使用原生 `inlineLarge` 标题，iOS 27 起启用随滚动收起；右上角圆形玻璃头像通过根视图 `mineSheetHost` 以原生 zoom 转场展开全屏「我的」页（二级服务与设置在栈内推入），呈现状态由壳层 `isMinePresented` 单向广播给缩略播放条、视频页宿主与首页曝光，不写入 `NowPlayingStore`。
 字体风格由 `AppFontStyle` 管理，选项为默认字体和宋体，保存到 `neobili.fontStyle`，启动时确定，
 改动后重新打开生效。宋体使用内置的思源宋体（SIL OFL，Regular 与 SemiBold 两个字重，中等及以下用
 Regular，半粗及以上用 SemiBold），同一套字形覆盖拉丁字母与简体汉字，不依赖系统的中文回退。新代码用
