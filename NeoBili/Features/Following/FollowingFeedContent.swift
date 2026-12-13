@@ -94,7 +94,8 @@ struct FollowingFeedContent: View {
             onOpenAuthor: onOpenAuthor.map { open in { open(entry) } },
             onLike: { onLike(entry) },
             onOpenDetail: { onOpenDetail(entry) },
-            showsAuthor: showsAuthor
+            showsAuthor: showsAuthor,
+            videoTransitionPrefix: transitionPrefix
         )
         .videoTransitionSource(transitionPrefix + entry.id, in: dynamicTransition)
     }

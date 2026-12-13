@@ -156,6 +156,7 @@ private struct SpacePage: View {
                 }
                 .appTextSize()
                 .actionFeedbackOverlay()
+                .modalVideoPagePresenter()
                 .navigationTransition(.zoom(sourceID: dynamicTransitionPrefix + entry.id, in: dynamicTransition))
         }
 
@@ -422,7 +423,7 @@ private struct SpacePage: View {
                         dimension: video.dimension,
                         replyCount: video.comment
                     )
-                    nowPlaying.open(route, from: video.bvid)
+                    nowPlaying.open(route, from: "space-video-\(video.bvid)")
                 } label: {
                     VideoListCard(
                         coverURL: URL.biliSecure(video.pic),
@@ -438,7 +439,7 @@ private struct SpacePage: View {
                     WatchLaterMenuButton(aid: video.aid > 0 ? video.aid : nil, bvid: video.bvid)
                 }
                 .videoEntranceIdentity(video.bvid)
-                .videoTransitionSource(video.bvid, in: videoTransition)
+                .videoTransitionSource("space-video-\(video.bvid)", in: videoTransition)
                 .padding(.horizontal, SpaceHeaderLayout.horizontalInset)
                 .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
                 .task(id: viewModel.videoPages.generation) {
@@ -543,7 +544,7 @@ private struct SpacePage: View {
                 dimension: video.dimension,
                 replyCount: entry.commentType == 1 ? entry.commentCount : nil
             ),
-            from: video.bvid
+            from: "\(dynamicTransitionPrefix)\(entry.id)-\(video.bvid)"
         )
     }
 

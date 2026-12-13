@@ -333,4 +333,7 @@ struct VideoZoomRegionAnchor: UIViewRepresentable {
 extension EnvironmentValues {
     @Entry var videoZoomSources: VideoZoomSourceRegistry?
     @Entry var videoZoomDismissPolicy: VideoZoomDismissPolicy?
+    /// 外部原生单元格（如首页 `PersistentFeedHostingCell`）已提供 `VideoZoomSourceContainerView` 时为 `true`，
+    /// 避免在内部再套一层嵌套 `UIHostingController`。
+    @Entry var hasExternalZoomSourceContainer = false
 }

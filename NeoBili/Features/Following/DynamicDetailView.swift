@@ -163,7 +163,7 @@ struct DynamicDetailView: View {
                     dimension: video.dimension,
                     replyCount: entry.commentType == 1 ? entry.commentCount : nil
                 ),
-                from: video.bvid
+                from: "dynamic-detail-\(entry.id)-\(video.bvid)"
             )
         } label: {
             VStack(alignment: .leading, spacing: 8) {
@@ -186,7 +186,7 @@ struct DynamicDetailView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .videoTransitionSource(video.bvid, in: videoTransition)
+        .videoTransitionSource("dynamic-detail-\(entry.id)-\(video.bvid)", in: videoTransition)
     }
 
     // MARK: - 转发 / 评论 / 点赞

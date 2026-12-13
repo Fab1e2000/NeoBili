@@ -7,6 +7,7 @@ struct OfflineCacheView: View {
     @Environment(\.appThemeColor) private var accent
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.videoTransitionNamespace) private var videoTransition
     @Bindable var cache: OfflineCacheStore
     private let groupID: String?
     private let isTabRoot: Bool
@@ -160,29 +161,42 @@ struct OfflineCacheView: View {
                         NavigationLink { OfflineCacheView(cache: cache, groupID: entry.video.groupID) } label: {
                             cachedCard(entries, isGroup: true, isSelected: false)
                         }
+                        .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
+                        .accessibilityLabel(entry.video.groupTitle)
+                        .accessibilityValue("\(entries.count) 项")
+                        .contextMenu {
+                            Button("多选", systemImage: "checkmark.circle") {
+                                isEditing = true
+                                selected = Set(entries.map(\.id))
+                            }
+                            Button("删除整组", systemImage: "trash", role: .destructive) {
+                                askToDelete(entries)
+                            }
+                        }
                     } else {
                         Button {
                             if isEditing { toggleSelection(entries) } else { open(entry) }
                         } label: {
                             cachedCard(entries, isGroup: isGroup, isSelected: isEditing && allSelected)
                         }
-                    }
-                }
-                .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
-                .accessibilityLabel(isGroup ? entry.video.groupTitle : entry.video.displayTitle)
-                .accessibilityValue(isEditing ? (allSelected ? "已选择" : "未选择") : "\(entries.count) 项")
-                .contextMenu {
-                    if !isEditing {
-                        Button("多选", systemImage: "checkmark.circle") {
-                            isEditing = true
-                            selected = Set(entries.map(\.id))
+                        .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
+                        .accessibilityLabel(isGroup ? entry.video.groupTitle : entry.video.displayTitle)
+                        .accessibilityValue(isEditing ? (allSelected ? "已选择" : "未选择") : "\(entries.count) 项")
+                        .contextMenu {
+                            if !isEditing {
+                                Button("多选", systemImage: "checkmark.circle") {
+                                    isEditing = true
+                                    selected = Set(entries.map(\.id))
+                                }
+                            }
+                            if !isGroup {
+                                Button("更换画质", systemImage: "slider.horizontal.3") { changingQuality = entry }
+                            }
+                            Button(isGroup ? "删除整组" : "删除", systemImage: "trash", role: .destructive) {
+                                askToDelete(entries)
+                            }
                         }
-                    }
-                    if !isGroup {
-                        Button("更换画质", systemImage: "slider.horizontal.3") { changingQuality = entry }
-                    }
-                    Button(isGroup ? "删除整组" : "删除", systemImage: "trash", role: .destructive) {
-                        askToDelete(entries)
+                        .videoTransitionSource(isGroup ? "" : "offline-\(entry.id)", in: videoTransition)
                     }
                 }
             }

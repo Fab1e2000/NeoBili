@@ -31,6 +31,7 @@ struct DynamicCard: View {
     /// 进动态详情页：点评论按钮，或者直接点正文、图片。
     let onOpenDetail: () -> Void
     var showsAuthor = true
+    var videoTransitionPrefix = ""
 
     @Environment(\.videoTransitionNamespace) private var videoTransition
     @Environment(\.videoFiltering) private var filtering
@@ -199,7 +200,7 @@ struct DynamicCard: View {
         .contextMenu {
             WatchLaterMenuButton(aid: video.aid > 0 ? video.aid : nil, bvid: video.bvid)
         }
-        .videoTransitionSource(video.bvid, in: videoTransition)
+        .videoTransitionSource("\(videoTransitionPrefix)\(entry.id)-\(video.bvid)", in: videoTransition)
         .padding(.horizontal, DynamicCardLayout.contentInset)
         .padding(.top, 8)
     }

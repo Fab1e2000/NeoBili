@@ -12,6 +12,7 @@ struct DynamicFeedCard: View {
     let onLike: () -> Void
     let onOpenDetail: () -> Void
     var showsAuthor = true
+    var videoTransitionPrefix = ""
 
     @Environment(\.videoPreparation) private var preparation
     @Environment(\.videoFiltering) private var filtering
@@ -39,7 +40,8 @@ struct DynamicFeedCard: View {
             onOpenAuthor: onOpenAuthor,
             onLike: onLike,
             onOpenDetail: onOpenDetail,
-            showsAuthor: showsAuthor
+            showsAuthor: showsAuthor,
+            videoTransitionPrefix: videoTransitionPrefix
         )
         .onScrollVisibilityChange(threshold: 0.1) { visible in
             isVisible = visible

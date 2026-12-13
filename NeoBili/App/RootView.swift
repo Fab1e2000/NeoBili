@@ -103,7 +103,7 @@ struct RootView: View {
         .actionFeedbackOverlay()
         // 视频页由最外层持有，播放器和整页状态统一由 NowPlayingStore 管理；
         // 视频页退出后由 store 将播放器交给小窗，关闭小窗时才释放。
-        .videoPagePresenter(isActive: { !isMinePresented }, namespace: videoTransition)
+        .videoPagePresenter(isActive: { !isMinePresented && nowPlaying.modalVideoPresenters.isEmpty }, namespace: videoTransition)
         // 「我的」页面由根部统一呈现；各页头像通过环境里的 openMine 打开它。
         .mineSheetHost(isPresented: $isMinePresented)
         #if PERFORMANCE_DEMO
@@ -170,7 +170,7 @@ struct RootView: View {
                 .scrollEdgeEffectHidden(true, for: .bottom)
                 .tint(.primary)
         case .following:
-            FollowingView(onOpenLiveRoom: { openLiveRoom($0, sourceID: "following-live") })
+            FollowingView(onOpenLiveRoom: { openLiveRoom($0, sourceID: $1) })
                 .scrollEdgeEffectHidden(true, for: .bottom)
                 .tint(.primary)
         case .watchLater, .favorites, .history:

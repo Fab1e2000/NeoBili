@@ -157,7 +157,7 @@ struct HistoryView: View {
             )
             .videoEntranceIdentity("history:\(item.id)")
         }
-        .videoTransitionSource("history-\(summary?.bvid ?? "")", in: videoTransition)
+        .videoTransitionSource(summary.map { "history-\($0.bvid)" } ?? "", in: videoTransition)
         .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
         .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
         .task {

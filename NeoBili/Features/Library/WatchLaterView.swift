@@ -171,7 +171,7 @@ struct WatchLaterView: View {
                 .videoEntranceIdentity("wl:\(item.id)")
             }
         }
-        .videoTransitionSource("wl-\(summary?.bvid ?? "")", in: videoTransition)
+        .videoTransitionSource(summary.map { "wl-\($0.bvid)" } ?? "", in: videoTransition)
         .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
         .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
         .task {

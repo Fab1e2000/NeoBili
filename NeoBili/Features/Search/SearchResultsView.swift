@@ -36,7 +36,7 @@ struct SearchResultsView: View {
                                     dimension: item.dimension,
                                     replyCount: item.review
                                 ),
-                                from: item.bvid
+                                from: "search-\(item.bvid)"
                             )
                         } label: {
                             VideoListCard(
@@ -54,7 +54,7 @@ struct SearchResultsView: View {
                         }
                         // 与首页完全同款的转场源挂载（紧跟 buttonStyle）。
                         .videoEntranceIdentity(item.bvid)
-                .videoTransitionSource(item.bvid, in: videoTransition)
+                        .videoTransitionSource("search-\(item.bvid)", in: videoTransition)
                         .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
                         .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
                         // 搜索结果里没有 cid，所以预取要先取一次详情再取播放地址。

@@ -22,28 +22,190 @@ private struct MediaTransitionSourceModifier: ViewModifier {
     @Environment(NowPlayingStore.self) private var store: NowPlayingStore?
     @Environment(\.videoZoomSources) private var zoomSources
     @Environment(\.videoTransitionNamespace) private var videoTransitionNamespace
+    @Environment(\.hasExternalZoomSourceContainer) private var hasExternalZoomSourceContainer
 
     @ViewBuilder
     func body(content: Content) -> some View {
         let usesUIKitZoom = zoomSources != nil && namespace == videoTransitionNamespace
-        let anchored = content.background {
-            if let zoomSources {
-                VideoZoomSourceAnchor(id: id, registry: zoomSources)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+        if usesUIKitZoom, let zoomSources {
+            if id.isEmpty {
+                content
+            } else if hasExternalZoomSourceContainer || id == NowPlayingStore.miniPlayerTransitionSourceID {
+                // 首页已由外层 PersistentFeedHostingCell 提供 VideoZoomSourceContainerView；
+                // 迷你播放条位于系统标签栏附件内部，通过锚点向上定位整个附件容器。
+                content.background {
+                    VideoZoomSourceAnchor(id: id, registry: zoomSources)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            } else {
+                // 其他纯 SwiftUI 列表/网格页面没有单元格级别的 UIKit 容器：
+                // 显式用独立 VideoZoomSourceContainerView 包裹整张卡片，让系统原生 `.zoom`
+                // 动画直接以真实卡片画面（而非空白透明背景层）作为起止对象。
+                VideoZoomSourceCardContainer(id: id, registry: zoomSources, content: content)
             }
-        }
-        if usesUIKitZoom {
-            // 视频页/直播间已完全改由外层 UIKit UINavigationController 原生 `.zoom` 驱动，
-            // 不再额外包裹 SwiftUI `.matchedTransitionSource`，避免在来源视图内多出未使用的
-            // PortalGroupMarkerView / MatchedTransitionSourceMarkingView 与系统 zoom 叠加冲突。
-            anchored
         } else {
             // This helper also serves dynamic-detail transitions, whose callers use
             // String IDs. Preserve those identifiers instead of boxing them in Source.
             let source = store?.matchedTransitionSource(for: id) ?? .content(id)
-            anchored.matchedTransitionSource(id: source.nativeID, in: namespace)
+            content.matchedTransitionSource(id: source.nativeID, in: namespace)
         }
+    }
+}
+
+/// 为纯 SwiftUI 页面（搜索、动态、空间、资料库、直播、缓存等）的视频卡片提供独立 UIKit 缩放容器，
+/// 语义与首页 `PersistentFeedHostingCell` 中的 `VideoZoomSourceContainerView` 完全一致。
+private struct VideoZoomSourceCardContainer<Content: View>: UIViewRepresentable {
+    let id: String
+    let registry: VideoZoomSourceRegistry
+    let content: Content
+
+    func makeUIView(context: Context) -> WrapperView {
+        let view = WrapperView(rootView: makeRootView(environment: context.environment))
+        view.bind(id: id, registry: registry)
+        return view
+    }
+
+    func updateUIView(_ uiView: WrapperView, context: Context) {
+        uiView.updateContent(makeRootView(environment: context.environment))
+        uiView.bind(id: id, registry: registry)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: WrapperView, context: Context) -> CGSize? {
+        uiView.updateContent(makeRootView(environment: context.environment))
+        let width: CGFloat = if let proposedWidth = proposal.width, proposedWidth.isFinite {
+            proposedWidth
+        } else {
+            .greatestFiniteMagnitude
+        }
+        let height: CGFloat = if let proposedHeight = proposal.height, proposedHeight.isFinite {
+            proposedHeight
+        } else {
+            .greatestFiniteMagnitude
+        }
+        let fitted = uiView.hostController.sizeThatFits(in: CGSize(width: width, height: height))
+        let resolvedWidth: CGFloat = if let proposedWidth = proposal.width, proposedWidth.isFinite {
+            proposedWidth
+        } else {
+            fitted.width
+        }
+        let resolvedHeight: CGFloat = if let proposedHeight = proposal.height, proposedHeight.isFinite {
+            proposedHeight
+        } else {
+            fitted.height
+        }
+        return CGSize(width: resolvedWidth, height: resolvedHeight)
+    }
+
+    static func dismantleUIView(_ uiView: WrapperView, coordinator: ()) {
+        uiView.unbind()
+    }
+
+    private func makeRootView(environment: EnvironmentValues) -> AnyView {
+        AnyView(
+            content
+                .modifier(VideoZoomCardEnvironmentBridge(source: environment))
+        )
+    }
+
+    final class WrapperView: UIView {
+        let zoomContainer = VideoZoomSourceContainerView()
+        let hostController: UIHostingController<AnyView>
+        private weak var registry: VideoZoomSourceRegistry?
+        private var sourceID: String?
+
+        init(rootView: AnyView) {
+            hostController = UIHostingController(rootView: rootView)
+            super.init(frame: .zero)
+            backgroundColor = .clear
+            zoomContainer.backgroundColor = .clear
+            zoomContainer.homeSuperview = self
+            zoomContainer.frame = bounds
+            zoomContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(zoomContainer)
+
+            hostController.safeAreaRegions = []
+            hostController.view.backgroundColor = .clear
+            hostController.view.frame = zoomContainer.bounds
+            hostController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            zoomContainer.addSubview(hostController.view)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        func updateContent(_ rootView: AnyView) {
+            hostController.rootView = rootView
+        }
+
+        func bind(id: String, registry: VideoZoomSourceRegistry) {
+            if let oldID = sourceID, oldID != id || self.registry !== registry {
+                self.registry?.unregister(zoomContainer, for: oldID)
+            }
+            sourceID = id
+            self.registry = registry
+            zoomContainer.restoreGeometryIfAtHome()
+            if !id.isEmpty {
+                registry.register(zoomContainer, for: id)
+            }
+        }
+
+        func unbind() {
+            if let sourceID {
+                registry?.unregister(zoomContainer, for: sourceID)
+                self.sourceID = nil
+            }
+            registry = nil
+            zoomContainer.restoreToHome(reattachIfNeeded: true)
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil, let sourceID, !sourceID.isEmpty {
+                zoomContainer.restoreGeometryIfAtHome()
+                registry?.register(zoomContainer, for: sourceID)
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            zoomContainer.restoreGeometryIfAtHome()
+            if hostController.view.superview === zoomContainer, hostController.view.frame != zoomContainer.bounds {
+                hostController.view.frame = zoomContainer.bounds
+            }
+        }
+    }
+}
+
+private struct VideoZoomCardEnvironmentBridge: ViewModifier {
+    let source: EnvironmentValues
+
+    func body(content: Content) -> some View {
+        content
+            .environment(source[NowPlayingStore.self])
+            .environment(source[AccountStore.self])
+            .environment(source[ActionFeedback.self])
+            .environment(\.applicationServices, source.applicationServices)
+            .environment(\.applicationStores, source.applicationStores)
+            .environment(\.imagePipeline, source.imagePipeline)
+            .environment(\.appThemeColor, source.appThemeColor)
+            .environment(\.videoTransitionNamespace, source.videoTransitionNamespace)
+            .environment(\.videoZoomSources, source.videoZoomSources)
+            .environment(\.hasExternalZoomSourceContainer, true)
+            .environment(\.videoCardAnimationSource, source.videoCardAnimationSource)
+            .environment(\.videoEntranceID, source.videoEntranceID)
+            .environment(\.videoEntranceClocks, source.videoEntranceClocks)
+            .environment(\.videoEntranceProvided, source.videoEntranceProvided)
+            .environment(\.videoFiltering, source.videoFiltering)
+            .environment(\.hidesPortraitVideos, source.hidesPortraitVideos)
+            .environment(\.colorScheme, source.colorScheme)
+            .environment(\.displayScale, source.displayScale)
+            .environment(\.locale, source.locale)
+            .environment(\.layoutDirection, source.layoutDirection)
+            .appTextSize()
+            .dynamicTypeSize(source.dynamicTypeSize)
     }
 }
 

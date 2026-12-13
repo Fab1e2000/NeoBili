@@ -535,7 +535,7 @@ struct FavoriteFolderView: View {
             )
             .videoEntranceIdentity("favorite:\(media.id)")
         }
-        .videoTransitionSource("fav-\(summary?.bvid ?? "")", in: videoTransition)
+        .videoTransitionSource(summary.map { "fav-\($0.bvid)" } ?? "", in: videoTransition)
         .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
         .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
         .task {

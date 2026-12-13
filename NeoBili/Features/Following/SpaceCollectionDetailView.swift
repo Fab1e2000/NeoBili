@@ -83,7 +83,7 @@ struct SpaceCollectionDetailView: View {
                     VideoDetailRoute(bvid: video.bvid, cover: video.pic, title: video.title,
                                      artist: authorName, aid: video.aid, playbackEntry: .spaceVideo,
                                      dimension: video.dimension),
-                    from: video.bvid
+                    from: "space-collection-\(video.bvid)"
                 )
             } label: {
                 VideoListCard(coverURL: URL.biliSecure(video.pic), title: video.title,
@@ -94,7 +94,7 @@ struct SpaceCollectionDetailView: View {
             .contextMenu {
                 WatchLaterMenuButton(aid: video.aid > 0 ? video.aid : nil, bvid: video.bvid)
             }
-            .videoTransitionSource(video.bvid, in: videoTransition)
+            .videoTransitionSource("space-collection-\(video.bvid)", in: videoTransition)
             .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
             .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
             .task(id: list.generation) {

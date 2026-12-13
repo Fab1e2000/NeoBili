@@ -12,6 +12,27 @@ extension View {
         VideoZoomNavigationHost(isActive: isActive, namespace: namespace, root: self)
             .ignoresSafeArea()
     }
+
+    /// 为独立弹层（如动态详情、推荐页弹出的 UP 主页）挂接独立视频缩放容器，
+    /// 并在生命周期内自动接管当前活跃的视频页呈现权，避免退回到底层主容器导致转场错位。
+    func modalVideoPagePresenter() -> some View {
+        modifier(ModalVideoPagePresenterModifier())
+    }
+}
+
+private struct ModalVideoPagePresenterModifier: ViewModifier {
+    @Environment(NowPlayingStore.self) private var nowPlaying
+    @State private var presenterID = UUID()
+    @Namespace private var videoTransition
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.videoTransitionNamespace, videoTransition)
+            .videoPagePresenter(isActive: { nowPlaying.modalVideoPresenters.last == presenterID }, namespace: videoTransition)
+            .interactiveDismissDisabled(nowPlaying.isExpanded)
+            .onAppear { nowPlaying.registerModalVideoPresenter(presenterID) }
+            .onDisappear { nowPlaying.unregisterModalVideoPresenter(presenterID) }
+    }
 }
 
 private struct VideoZoomNavigationHost<Root: View>: View {

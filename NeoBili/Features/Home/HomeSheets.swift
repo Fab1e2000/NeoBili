@@ -41,6 +41,8 @@ struct RecommendedDynamicSheet: View {
                 }
             }
         }
+        .actionFeedbackOverlay()
+        .modalVideoPagePresenter()
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemBackground))
         .task(id: [id, String(retryGeneration)]) {
@@ -79,6 +81,8 @@ struct RecommendedSpaceSheet: View {
                     }
                 }
         }
+        .actionFeedbackOverlay()
+        .modalVideoPagePresenter()
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
     }

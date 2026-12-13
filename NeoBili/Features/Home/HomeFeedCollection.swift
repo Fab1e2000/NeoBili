@@ -492,6 +492,7 @@ struct HomeFeedCollection: UIViewRepresentable {
                 .environment(environment.feedback)
                 .environment(\.videoTransitionNamespace, environment.namespace)
                 .environment(\.videoZoomSources, environment.zoomSources)
+                .environment(\.hasExternalZoomSourceContainer, true)
                 .environment(\.videoCardAnimationSource, environment.animationSource)
                 .environment(\.hidesPortraitVideos, environment.hidesPortraitVideos)
                 .environment(\.imagePipeline, environment.imagePipeline)

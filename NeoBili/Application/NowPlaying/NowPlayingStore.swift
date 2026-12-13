@@ -116,7 +116,17 @@ final class NowPlayingStore {
         set { presentationState.destination = newValue ? .player : nil }
     }
     private(set) var pendingPresentationID: UUID?
+    private(set) var modalVideoPresenters: [UUID] = []
     private(set) var isMiniPlayerPresented = false
+
+    func registerModalVideoPresenter(_ id: UUID) {
+        guard !modalVideoPresenters.contains(id) else { return }
+        modalVideoPresenters.append(id)
+    }
+
+    func unregisterModalVideoPresenter(_ id: UUID) {
+        modalVideoPresenters.removeAll { $0 == id }
+    }
     /// 视频页缩放退出到底部附件后的短时间内，标签栏收缩时 UIKit 重建玻璃变形的位置会算错，
     /// 缩略播放器整体偏向右下方压住搜索按钮。退出开始时暂停收缩，转场结束 0.5 秒后再恢复。
     private(set) var holdsTabBarMinimize = false

@@ -10,6 +10,7 @@ struct FollowingUpStrip: View {
     let onOpenLive: (FollowedUp) -> Void
     let onOpenAll: () -> Void
 
+    @Environment(\.videoTransitionNamespace) private var videoTransition
     fileprivate static let cellWidth: CGFloat = 64
 
     var body: some View {
@@ -61,6 +62,7 @@ struct FollowingUpStrip: View {
                 .accessibilityAction(.default, select)
                 .accessibilityAction(named: Text("进入直播间")) { onOpenLive(up) }
                 .accessibilityIdentifier("following.avatar.\(up.mid)")
+                .videoTransitionSource(up.liveRoomID != nil ? "following-live-\(up.mid)" : "", in: videoTransition)
         } else {
             button
                 .accessibilityLabel(item.title)

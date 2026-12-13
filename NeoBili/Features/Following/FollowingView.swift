@@ -9,7 +9,7 @@ enum FollowingRoute: Hashable {
 
 /// 「关注」Tab：标题下方是横向头像条，下面是动态流。
 struct FollowingView: View {
-    var onOpenLiveRoom: (LiveRoom) -> Void = { _ in }
+    var onOpenLiveRoom: (LiveRoom, String) -> Void = { _, _ in }
 
     @Environment(\.applicationServices) private var services
     @Environment(\.applicationStores) private var stores
@@ -23,7 +23,7 @@ struct FollowingView: View {
 
 private struct FollowingPage: View {
     private let services: ApplicationServices
-    private let onOpenLiveRoom: (LiveRoom) -> Void
+    private let onOpenLiveRoom: (LiveRoom, String) -> Void
 
     @Environment(NowPlayingStore.self) private var nowPlaying
     @Environment(AccountStore.self) private var account
@@ -68,7 +68,7 @@ private struct FollowingPage: View {
         let generation: Int
     }
 
-    init(services: ApplicationServices, stores: ApplicationStores, onOpenLiveRoom: @escaping (LiveRoom) -> Void) {
+    init(services: ApplicationServices, stores: ApplicationStores, onOpenLiveRoom: @escaping (LiveRoom, String) -> Void) {
         self.services = services
         self.onOpenLiveRoom = onOpenLiveRoom
         _viewModel = State(initialValue: FollowingViewModel(services: services, readStore: stores.followingRead,
@@ -114,6 +114,7 @@ private struct FollowingPage: View {
                 }
                 .appTextSize()
                 .actionFeedbackOverlay()
+                .modalVideoPagePresenter()
                 .navigationTransition(.zoom(sourceID: dynamicTransitionPrefix + entry.id, in: dynamicTransition))
             }
             .imageViewerHost()
@@ -147,7 +148,7 @@ private struct FollowingPage: View {
                             feedback.show(String(localized: "这位 UP 主当前未开播"))
                             return
                         }
-                        onOpenLiveRoom(room)
+                        onOpenLiveRoom(room, "following-live-\(up.mid)")
                     },
                     onOpenAll: { path.append(.allFollowings) }
                 )
@@ -386,7 +387,7 @@ private struct FollowingPage: View {
                 dimension: video.dimension,
                 replyCount: entry.commentType == 1 ? entry.commentCount : nil
             ),
-            from: video.bvid
+            from: "\(dynamicTransitionPrefix)\(entry.id)-\(video.bvid)"
         )
     }
 
