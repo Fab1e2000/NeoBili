@@ -250,33 +250,137 @@ struct PausedVideoCollapseScroll: UIViewRepresentable {
     }
 }
 
-/// A native clipping viewport with no user scrolling of its own. Its content
-/// occupies exactly one viewport; the taller page canvas overflows upwards.
-/// A tiny programmatic travel drives UIKit's native `.soft` `topEdgeEffect`
-/// directly behind the floating section bar while keeping inner pages stationary.
-struct VideoScrollCanvas<Content: View>: View {
+/// 用原生 UIKit `UIScrollView` 驱动顶部 `.soft` `UIScrollEdgeEffect`，
+/// 并以纯 `frame.origin.y` 抵消外层偏移（不对内层 SwiftUI 容器施加 UIKit `transform`），
+/// 避免滚动后底部 36pt 发生裁切和命中坐标系偏移。
+struct VideoScrollCanvas<Content: View>: UIViewControllerRepresentable {
     let height: CGFloat
     let topEdge: VideoTopScrollEdgeCoordinator
     let content: Content
 
-    var body: some View {
-        ScrollView(.vertical) {
-            VStack(spacing: 0) {
-                Color.clear
-                    .containerRelativeFrame([.horizontal, .vertical])
-                    .overlay(alignment: .bottom) {
-                        content.frame(height: height)
-                    }
-                    .contentShape(.interaction, Rectangle())
-                Color.clear.frame(height: VideoTopScrollEdgeCoordinator.travel)
-            }
-            .background(VideoOuterScrollProbe(edge: topEdge))
+    struct HostedRoot: View {
+        let content: Content
+        let environment: EnvironmentValues
+
+        var body: some View {
+            content.environment(\.self, environment)
         }
-        .scrollDisabled(true)
-        .scrollIndicators(.hidden)
-        .scrollEdgeEffectStyle(.soft, for: .top)
-        .scrollEdgeEffectHidden(true, for: .bottom)
-        .contentMargins(0, for: .scrollContent)
+    }
+
+    func makeUIViewController(context: Context) -> CanvasController {
+        CanvasController(
+            rootView: HostedRoot(content: content, environment: context.environment),
+            contentHeight: height,
+            topEdge: topEdge
+        )
+    }
+
+    func updateUIViewController(_ controller: CanvasController, context: Context) {
+        controller.update(
+            rootView: HostedRoot(content: content, environment: context.environment),
+            contentHeight: height,
+            topEdge: topEdge
+        )
+    }
+
+    static func dismantleUIViewController(_ controller: CanvasController, coordinator: ()) {
+        controller.detach()
+    }
+
+    @MainActor
+    final class CanvasController: UIViewController {
+        private let scrollView = UIScrollView()
+        private let host: UIHostingController<HostedRoot>
+        private var contentHeight: CGFloat
+        private var topEdge: VideoTopScrollEdgeCoordinator
+
+        init(rootView: HostedRoot, contentHeight: CGFloat, topEdge: VideoTopScrollEdgeCoordinator) {
+            self.host = UIHostingController(rootView: rootView)
+            self.contentHeight = contentHeight
+            self.topEdge = topEdge
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .clear
+
+            scrollView.backgroundColor = .clear
+            scrollView.isScrollEnabled = false
+            scrollView.showsVerticalScrollIndicator = false
+            scrollView.showsHorizontalScrollIndicator = false
+            scrollView.contentInsetAdjustmentBehavior = .never
+            scrollView.scrollsToTop = false
+            scrollView.bounces = false
+            scrollView.topEdgeEffect.style = .soft
+            scrollView.topEdgeEffect.isHidden = false
+            scrollView.bottomEdgeEffect.isHidden = true
+            view.addSubview(scrollView)
+
+            addChild(host)
+            // 外层视频页已经自行计量底部设备安全区，这里只保留键盘安全区供评论输入栏顶起。
+            host.safeAreaRegions = [.keyboard]
+            host.view.backgroundColor = .clear
+            scrollView.addSubview(host.view)
+            host.didMove(toParent: self)
+
+            bindTopEdge()
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            let bounds = view.bounds
+            if scrollView.frame != bounds {
+                scrollView.frame = bounds
+            }
+            let targetContentSize = CGSize(width: bounds.width,
+                                           height: bounds.height + VideoTopScrollEdgeCoordinator.travel)
+            if scrollView.contentSize != targetContentSize {
+                scrollView.contentSize = targetContentSize
+            }
+            layoutHostedContent()
+        }
+
+        func update(rootView: HostedRoot, contentHeight: CGFloat, topEdge: VideoTopScrollEdgeCoordinator) {
+            host.rootView = rootView
+            let heightChanged = abs(self.contentHeight - contentHeight) > 0.25
+            self.contentHeight = contentHeight
+            if self.topEdge !== topEdge {
+                self.topEdge.detachOuterScrollView(scrollView)
+                self.topEdge = topEdge
+                bindTopEdge()
+            }
+            if heightChanged {
+                layoutHostedContent()
+            }
+        }
+
+        func detach() {
+            topEdge.detachOuterScrollView(scrollView)
+        }
+
+        private func bindTopEdge() {
+            topEdge.setOuterScrollView(scrollView) { [weak self] in
+                self?.layoutHostedContent()
+            }
+        }
+
+        private func layoutHostedContent() {
+            let bounds = scrollView.bounds
+            guard bounds.width > 0, bounds.height > 0 else { return }
+            let resolvedHeight = max(0, contentHeight)
+            let frame = CGRect(
+                x: 0,
+                y: bounds.height - resolvedHeight + scrollView.contentOffset.y,
+                width: bounds.width,
+                height: resolvedHeight
+            )
+            if host.view.frame != frame {
+                host.view.frame = frame
+            }
+        }
     }
 }
 
@@ -289,7 +393,7 @@ final class VideoTopScrollEdgeCoordinator {
     static let travel: CGFloat = 36
 
     private weak var outerScrollView: UIScrollView?
-    private weak var compensatedView: UIView?
+    private var syncContentFrame: (() -> Void)?
     private weak var barContainer: UIView?
     private let interaction = UIScrollEdgeElementContainerInteraction()
     private var offsetObservation: NSKeyValueObservation?
@@ -297,13 +401,15 @@ final class VideoTopScrollEdgeCoordinator {
     private var targetOffset: CGFloat = 0
     private var isApplying = false
 
-    func setOuterScrollView(_ scrollView: UIScrollView?) {
-        guard outerScrollView !== scrollView else {
+    func setOuterScrollView(_ scrollView: UIScrollView?, onOffsetChange: (() -> Void)? = nil) {
+        if outerScrollView === scrollView {
+            syncContentFrame = onOffsetChange
             reapplyOffset(animated: false)
             return
         }
         disconnectOuter()
         outerScrollView = scrollView
+        syncContentFrame = onOffsetChange
         guard let scrollView else { return }
         scrollView.scrollsToTop = false
         scrollView.bounces = false
@@ -324,14 +430,9 @@ final class VideoTopScrollEdgeCoordinator {
         reapplyOffset(animated: false)
     }
 
-    func setCompensatedView(_ view: UIView?) {
-        guard compensatedView !== view else {
-            syncCompensatedTransform()
-            return
-        }
-        compensatedView?.transform = .identity
-        compensatedView = view
-        syncCompensatedTransform()
+    func detachOuterScrollView(_ scrollView: UIScrollView) {
+        guard outerScrollView === scrollView else { return }
+        disconnectOuter()
     }
 
     func setBarContainer(_ view: UIView?) {
@@ -369,7 +470,8 @@ final class VideoTopScrollEdgeCoordinator {
         if let outerScrollView, outerScrollView.contentOffset.y != 0 {
             outerScrollView.contentOffset = CGPoint(x: outerScrollView.contentOffset.x, y: 0)
         }
-        compensatedView?.transform = .identity
+        syncContentFrame?()
+        syncContentFrame = nil
         outerScrollView = nil
     }
 
@@ -380,7 +482,7 @@ final class VideoTopScrollEdgeCoordinator {
         if abs(view.contentOffset.y - desired) > 0.5, maxOffset > 0 {
             reapplyOffset(animated: false)
         } else {
-            syncCompensatedTransform()
+            syncContentFrame?()
         }
     }
 
@@ -393,145 +495,13 @@ final class VideoTopScrollEdgeCoordinator {
             if abs(outerScrollView.contentOffset.y - desired) > 0.25 {
                 outerScrollView.contentOffset = CGPoint(x: outerScrollView.contentOffset.x, y: desired)
             }
-            self.syncCompensatedTransform()
+            self.syncContentFrame?()
             self.isApplying = false
         }
         if animated {
             UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut], animations: apply)
         } else {
             apply()
-        }
-    }
-
-    private func syncCompensatedTransform() {
-        guard let compensatedView else { return }
-        let actualY = outerScrollView?.contentOffset.y ?? 0
-        let target = abs(actualY) > 0.01 ? CGAffineTransform(translationX: 0, y: actualY) : .identity
-        if compensatedView.transform != target {
-            compensatedView.transform = target
-        }
-    }
-}
-
-private struct VideoOuterScrollProbe: UIViewRepresentable {
-    let edge: VideoTopScrollEdgeCoordinator
-
-    func makeUIView(context: Context) -> ProbeView { ProbeView(edge: edge) }
-    func updateUIView(_ view: ProbeView, context: Context) { view.update(edge: edge) }
-    static func dismantleUIView(_ view: ProbeView, coordinator: ()) { view.detach() }
-
-    final class ProbeView: UIView {
-        private var edge: VideoTopScrollEdgeCoordinator
-        private weak var attached: UIScrollView?
-
-        init(edge: VideoTopScrollEdgeCoordinator) {
-            self.edge = edge
-            super.init(frame: .zero)
-            isUserInteractionEnabled = false
-            backgroundColor = .clear
-        }
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        func update(edge: VideoTopScrollEdgeCoordinator) {
-            if self.edge !== edge {
-                detach()
-                self.edge = edge
-            }
-            attachIfNeeded()
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            if window == nil { detach() } else { attachIfNeeded() }
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            attachIfNeeded()
-        }
-
-        private func attachIfNeeded() {
-            guard window != nil else { return }
-            var cursor = superview
-            while let current = cursor {
-                if let scroll = current as? UIScrollView {
-                    if attached !== scroll {
-                        attached = scroll
-                        edge.setOuterScrollView(scroll)
-                    }
-                    return
-                }
-                cursor = current.superview
-            }
-        }
-
-        func detach() {
-            if attached != nil {
-                edge.setOuterScrollView(nil)
-                attached = nil
-            }
-        }
-    }
-}
-
-/// 绑定水平分页容器视图，使其在原生顶边模糊驱动外层滚动偏移时保持屏幕坐标不动。
-struct VideoSectionPagerProbe: UIViewRepresentable {
-    let edge: VideoTopScrollEdgeCoordinator
-
-    func makeUIView(context: Context) -> ProbeView { ProbeView(edge: edge) }
-    func updateUIView(_ view: ProbeView, context: Context) { view.update(edge: edge) }
-    static func dismantleUIView(_ view: ProbeView, coordinator: ()) { view.detach() }
-
-    final class ProbeView: UIView {
-        private var edge: VideoTopScrollEdgeCoordinator
-        private weak var attached: UIScrollView?
-
-        init(edge: VideoTopScrollEdgeCoordinator) {
-            self.edge = edge
-            super.init(frame: .zero)
-            isUserInteractionEnabled = false
-            backgroundColor = .clear
-        }
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        func update(edge: VideoTopScrollEdgeCoordinator) {
-            if self.edge !== edge {
-                detach()
-                self.edge = edge
-            }
-            attachIfNeeded()
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            if window == nil { detach() } else { attachIfNeeded() }
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            attachIfNeeded()
-        }
-
-        private func attachIfNeeded() {
-            guard window != nil else { return }
-            var cursor = superview
-            while let current = cursor {
-                if let scroll = current as? UIScrollView {
-                    if attached !== scroll {
-                        attached = scroll
-                        edge.setCompensatedView(scroll)
-                    }
-                    return
-                }
-                cursor = current.superview
-            }
-        }
-
-        func detach() {
-            if attached != nil {
-                edge.setCompensatedView(nil)
-                attached = nil
-            }
         }
     }
 }

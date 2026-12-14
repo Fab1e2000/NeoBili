@@ -522,7 +522,6 @@ struct VideoPage: View {
     private var sectionPages: some View {
         let selection = Binding(get: { store.section }, set: { store.section = $0 })
         return VideoSectionPager(selection: selection, showsComments: store.offline == nil,
-            topEdge: collapseMotion.topScrollEdge,
             description: descriptionSection.environment(\.commentTimeJump, commentTimeJump),
             comments: VisibleCommentsPage(selected: store.section == .comments,
                                           entranceComplete: !store.awaitsPageEntrance) {
@@ -1077,7 +1076,6 @@ private struct VideoSectionCanvas<Content: View>: View {
 struct VideoSectionPager<Description: View, Comments: View>: View {
     @Binding var selection: VideoPageSection
     let showsComments: Bool
-    let topEdge: VideoTopScrollEdgeCoordinator
     let description: Description
     let comments: Comments
 
@@ -1092,7 +1090,6 @@ struct VideoSectionPager<Description: View, Comments: View>: View {
                 }
             }
             .scrollTargetLayout()
-            .background(VideoSectionPagerProbe(edge: topEdge))
         }
         .defaultScrollAnchor(showsComments && selection == .comments ? .trailing : .leading, for: .initialOffset)
         .scrollPosition(id: Binding(get: { selection }, set: {

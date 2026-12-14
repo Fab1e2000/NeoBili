@@ -75,9 +75,14 @@ private struct CommentComposerHost: ViewModifier {
             }
             .environment(\.replyToComment, replyAction)
             .onAppear {
-                scrollEdge.onDismissTap = { [focusRequest = $focusRequest] in
+                scrollEdge.onDismissTap = { [focusRequest = $focusRequest, scrollEdge] in
+                    scrollEdge.setEditing(false)
                     focusRequest.wrappedValue.send(false)
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 }
+            }
+            .onDisappear {
+                scrollEdge.setEditing(false)
             }
             // 处理闭包记着当前的草稿和楼层；换视频（换评论模型、换草稿）或换楼层时重新装一次。
             // 旧草稿被旧闭包持有，新草稿不会和它撞上同一个对象标识。
@@ -133,7 +138,10 @@ private struct CommentComposerHost: ViewModifier {
         if usesNativeScrollEdge {
             NativeCommentInputBar(content: bar, scrollEdge: scrollEdge)
         } else {
-            bar
+            bar.background {
+                CommentInputBarAnchorProbe(scrollEdge: scrollEdge)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
@@ -246,19 +254,25 @@ private struct CommentInputBar: View {
                             .focused($focused)
                             .accessibilityLabel(destination == nil ? "评论内容" : "回复内容")
                     } else {
-                        Button(action: onRequireLogin) {
-                            Text("登录后发表评论")
-                                .font(.app(.body))
-                                .foregroundStyle(.tertiary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("登录后发表评论")
+                        Text("登录后发表评论")
+                            .font(.app(.body))
+                            .foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityLabel("登录后发表评论")
+                            .accessibilityAddTraits(.isButton)
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, minHeight: 48)
+                .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .onTapGesture {
+                    if isLoggedIn {
+                        if !focused { focused = true }
+                    } else {
+                        onRequireLogin()
+                    }
+                }
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .glassEffectID("composer", in: glassNamespace)
 
@@ -346,6 +360,7 @@ private struct NativeCommentInputBar: UIViewControllerRepresentable {
 
     func updateUIViewController(_ host: UIHostingController<Root>, context: Context) {
         host.rootView = makeRoot(environment: context.environment)
+        context.coordinator.syncDismissShield()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiViewController host: UIHostingController<Root>, context: Context) -> CGSize? {
@@ -367,7 +382,7 @@ private struct NativeCommentInputBar: UIViewControllerRepresentable {
     }
 }
 
-/// 连接评论输入栏与其所属滚动列表：维护底部柔化滚动边缘，并在编辑态挂载仅限列表范围的轻点收键盘手势。
+/// 连接评论输入栏与其所属滚动列表：维护底部柔化滚动边缘，并在编辑态拦截输入栏外全部点击以收起键盘。
 @MainActor
 final class CommentComposerScrollEdge {
     var usesEdgeInteraction = false
@@ -377,29 +392,31 @@ final class CommentComposerScrollEdge {
     private let interaction = UIScrollEdgeElementContainerInteraction()
     private var previousEdge: (style: UIScrollEdgeEffect.Style, isHidden: Bool)?
     private var isEditing = false
-    private lazy var dismissTap: UITapGestureRecognizer = {
-        let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleDismissTap))
-        recognizer.cancelsTouchesInView = true
-        recognizer.isEnabled = false
-        return recognizer
+    private lazy var dismissShield: ComposerDismissShieldView = {
+        let view = ComposerDismissShieldView(frame: .zero)
+        view.onDismiss = { [weak self] in self?.handleDismissTap() }
+        return view
     }()
 
     func setEditing(_ editing: Bool) {
-        guard isEditing != editing else { return }
-        isEditing = editing
-        dismissTap.isEnabled = editing
+        if isEditing != editing {
+            isEditing = editing
+        }
+        syncDismissShield()
     }
 
     func setContainer(_ view: UIView) {
         disconnectEdge()
         container = view
         connectEdge()
+        syncDismissShield()
     }
 
     func removeContainer(_ view: UIView) {
         guard container === view else { return }
         disconnectEdge()
         container = nil
+        syncDismissShield()
     }
 
     func setCollection(_ view: UICollectionView) {
@@ -413,19 +430,13 @@ final class CommentComposerScrollEdge {
     func setScrollView(_ view: UIScrollView) {
         guard scrollView !== view else { return }
         disconnectEdge()
-        dismissTap.view?.removeGestureRecognizer(dismissTap)
         scrollView = view
-        view.addGestureRecognizer(dismissTap)
-        dismissTap.isEnabled = isEditing
         connectEdge()
     }
 
     func removeScrollView(_ view: UIScrollView) {
         guard scrollView === view else { return }
         disconnectEdge()
-        if dismissTap.view === view {
-            view.removeGestureRecognizer(dismissTap)
-        }
         scrollView = nil
     }
 
@@ -450,8 +461,110 @@ final class CommentComposerScrollEdge {
         previousEdge = nil
     }
 
-    @objc private func handleDismissTap() {
+    func syncDismissShield() {
+        guard isEditing, let container, let host = shieldHostView(for: container) else {
+            dismissShield.inputContainer = nil
+            dismissShield.removeFromSuperview()
+            return
+        }
+        dismissShield.inputContainer = container
+        if dismissShield.superview !== host {
+            dismissShield.removeFromSuperview()
+            dismissShield.frame = host.bounds
+            host.addSubview(dismissShield)
+        } else {
+            dismissShield.frame = host.bounds
+            host.bringSubviewToFront(dismissShield)
+        }
+    }
+
+    private func shieldHostView(for container: UIView) -> UIView? {
+        guard let window = container.window else { return nil }
+        // 挂在当前页面或弹层对应的顶层 window 子视图上：既能完整拦截视频区、顶栏和评论列表，
+        // 又不遮挡系统键盘及挂在 window 最上层的编辑菜单/系统弹窗。
+        var cursor: UIView = container
+        while let parent = cursor.superview, parent !== window {
+            cursor = parent
+        }
+        return cursor
+    }
+
+    private func handleDismissTap() {
         onDismissTap?()
+    }
+}
+
+final class ComposerDismissShieldView: UIView {
+    weak var inputContainer: UIView?
+    var onDismiss: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleDismiss))
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        addGestureRecognizer(tap)
+        addGestureRecognizer(pan)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if let container = inputContainer, container.window != nil {
+            let pointInContainer = convert(point, to: container)
+            if container.bounds.insetBy(dx: 0, dy: -8).contains(pointInContainer) {
+                return nil
+            }
+        }
+        return super.hitTest(point, with: event)
+    }
+
+    @objc private func handleDismiss() {
+        onDismiss?()
+    }
+
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        if gesture.state == .began {
+            onDismiss?()
+        }
+    }
+}
+
+/// 纯 SwiftUI 评论输入栏（如动态详情）的宿主锚点：把输入栏实际区域提供给收起遮罩。
+private struct CommentInputBarAnchorProbe: UIViewRepresentable {
+    let scrollEdge: CommentComposerScrollEdge
+
+    func makeUIView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.scrollEdge = scrollEdge
+        return view
+    }
+
+    func updateUIView(_ view: AnchorView, context: Context) {
+        view.scrollEdge = scrollEdge
+        scrollEdge.setContainer(view)
+    }
+
+    static func dismantleUIView(_ view: AnchorView, coordinator: ()) {
+        view.scrollEdge?.removeContainer(view)
+        view.scrollEdge = nil
+    }
+
+    final class AnchorView: UIView {
+        weak var scrollEdge: CommentComposerScrollEdge?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                scrollEdge?.setContainer(self)
+            } else {
+                scrollEdge?.removeContainer(self)
+            }
+        }
     }
 }
 
