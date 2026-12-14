@@ -48,6 +48,7 @@ struct CommentThreadView: View {
 
     @State private var projection = CommentThreadRows()
     @Environment(\.dismiss) private var dismiss
+    @Environment(NowPlayingStore.self) private var nowPlaying
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -71,6 +72,7 @@ struct CommentThreadView: View {
             .commentMenuHost(viewModel: viewModel, nativeList: true)
             .background(Color(uiColor: .systemBackground))
             .commentComposer(viewModel: viewModel, root: root, usesNativeScrollEdge: true)
+            .commentLinkHost(beforeOpeningVideo: { dismiss() })
             .commentAuthorHost()
             .navigationTitle("回复")
             .navigationBarTitleDisplayMode(.inline)
@@ -81,13 +83,16 @@ struct CommentThreadView: View {
                 }
             }
             .imageViewerHost()
-            .commentLinkHost(beforeOpeningVideo: { dismiss() })
         }
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemBackground))
         .task { await viewModel.loadRepliesIfNeeded(for: root) }
         .onChange(of: viewModel.deletedIDs.contains(root.id), initial: true) { _, deleted in
             if deleted { dismiss() }
+        }
+        .onChange(of: nowPlaying.descriptionScroll.id) { dismiss() }
+        .onChange(of: nowPlaying.livePlayer.map(ObjectIdentifier.init)) { _, live in
+            if live != nil { dismiss() }
         }
         .commentActionFeedback(viewModel, using: feedback)
         .actionFeedbackOverlay()

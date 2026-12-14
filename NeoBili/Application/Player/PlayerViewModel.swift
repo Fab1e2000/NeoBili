@@ -211,6 +211,7 @@ final class PlayerViewModel {
         }
     }
     private var hasPreparedInitialSource = false
+    private let explicitStartTime: TimeInterval?
     private var lastSavedPosition: TimeInterval
     private let systemMediaSessionID = UUID()
 
@@ -242,6 +243,7 @@ final class PlayerViewModel {
         cid: Int,
         offline: OfflinePlaybackDescriptor? = nil,
         aid: Int = 0, playbackEntry: PlaybackEntry = .other, playbackSession: String? = nil,
+        initialStartTime: TimeInterval? = nil,
         configuration: VideoPlaybackConfiguration = .fastStart,
         playbackURLLoader: PlaybackURLLoader? = nil,
         qualityPlaybackURLLoader: QualityPlaybackURLLoader? = nil,
@@ -317,10 +319,12 @@ final class PlayerViewModel {
             playbackEntry: playbackEntry, playbackSession: watchPlaybackSession, aid: aid,
             clock: watchProgressClock, progressSender: watchProgressSender, reportSender: watchReportSender)
         self.progressStore = progressStore
-        let savedPosition = progressStore.resumePosition(bvid: bvid, cid: cid)
-        self.currentTime = savedPosition
-        self.resumeState = PlaybackResumeState(position: savedPosition)
-        self.lastSavedPosition = savedPosition
+        let explicitStart = initialStartTime.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        self.explicitStartTime = explicitStart
+        let initialPosition = explicitStart ?? progressStore.resumePosition(bvid: bvid, cid: cid)
+        self.currentTime = initialPosition
+        self.resumeState = PlaybackResumeState(position: initialPosition)
+        self.lastSavedPosition = initialPosition
         let session = MPVPlayerSession(configuration: configuration)
         self.session = session
 
@@ -406,7 +410,9 @@ final class PlayerViewModel {
             apply(selection)
             duration = source.duration
             if !hasPreparedInitialSource {
-                if !resumeState.hasUpdatedPosition {
+                if let explicitStartTime {
+                    currentTime = duration > 0 ? min(max(0, explicitStartTime), max(0, duration - 1)) : max(0, explicitStartTime)
+                } else if !resumeState.hasUpdatedPosition {
                     currentTime = progressStore.resumePosition(bvid: bvid, cid: cid, duration: duration)
                 }
                 hasPreparedInitialSource = true

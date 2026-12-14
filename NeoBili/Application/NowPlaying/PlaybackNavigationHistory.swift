@@ -9,6 +9,8 @@ struct PlaybackNavigationHistory {
         var snapshot = route
         snapshot.dimension = route.dimension(for: activeCid, detail: detail)
         snapshot.cid = activeCid ?? route.cid
+        snapshot.initialPart = nil
+        snapshot.initialStartTime = nil
         if let detail {
             if snapshot.aid == nil, detail.aid > 0 { snapshot.aid = detail.aid }
             if snapshot.cover == nil, !detail.pic.isEmpty { snapshot.cover = detail.pic }

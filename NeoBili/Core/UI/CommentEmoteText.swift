@@ -249,6 +249,7 @@ final class CommentEmoteStore {
 struct CommentEmoteText: View {
     let message: String
     let emotes: [String: CommentEmote]
+    var links: [String: CommentJumpLink] = [:]
     let font: Font
     /// 表情随这套文字样式的档位一起缩放。`Font` 本身查不回样式信息，
     /// 所以单独传一份进来。
@@ -310,7 +311,7 @@ struct CommentEmoteText: View {
         // 一次组合只求一次字号；每个表情不再反复创建 UIFontMetrics / traits。
         let scaledFont = emotes.isEmpty ? nil : Self.scaledFont(textStyle: textStyle, typeSize: typeSize)
         guard let store else {
-            let text = CommentLinks.attributed(message, metadata: [:], includesTimes: timeJump != nil)
+            let text = CommentLinks.attributed(message, metadata: links, includesTimes: timeJump != nil)
             return (Text(text), false)
         }
         var hasMissingImages = false
@@ -321,7 +322,7 @@ struct CommentEmoteText: View {
             switch segment {
             case .text(let value):
                 interpolation.appendInterpolation(
-                    Text(CommentLinks.attributed(value, metadata: [:], includesTimes: timeJump != nil))
+                    Text(CommentLinks.attributed(value, metadata: links, includesTimes: timeJump != nil))
                 )
             case .emote(let literal, let emote):
                 guard let url = emote.secureURL, let font = scaledFont else {

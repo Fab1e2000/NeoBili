@@ -128,6 +128,7 @@ private struct SpacePage: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         .environment(\.videoFiltering, viewModel.filtering)
         .imageViewerHost()
+        .commentLinkHost(fallback: .externalSafari)
         .task { await viewModel.loadVideosIfNeeded() }
         .task(id: followContext) { await viewModel.loadCard(followContext) }
         .onChange(of: followContext) { _, context in viewModel.setFollowContext(context) }

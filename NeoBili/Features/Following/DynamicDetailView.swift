@@ -75,6 +75,7 @@ struct DynamicDetailView: View {
             .imageViewerHost()
             .leftEdgeTapDeadZone()
             .commentComposer(viewModel: comments, enabled: entry.hasComments)
+            .commentLinkHost(fallback: .externalSafari)
             .commentAuthorHost()
             .environment(\.commentBottomInset, 0)
             .task {
@@ -120,6 +121,7 @@ struct DynamicDetailView: View {
                 CommentEmoteText(
                     message: entry.text,
                     emotes: entry.emotes,
+                    links: entry.links,
                     font: .app(.body),
                     textStyle: .body
                 )

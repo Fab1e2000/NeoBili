@@ -78,6 +78,12 @@ public struct CommentMember: Decodable, Hashable, Sendable {
 
     public var secureAvatarURL: URL? { URL.biliSecure(avatar) }
 
+    public init(mid: Int?, uname: String, avatar: String) {
+        self.mid = mid.flatMap { $0 > 0 ? $0 : nil }
+        self.uname = uname
+        self.avatar = avatar
+    }
+
     private enum CodingKeys: String, CodingKey { case mid, uname, avatar }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -141,16 +147,31 @@ public struct CommentContent: Decodable, Hashable, Sendable {
 public struct CommentJumpLink: Decodable, Hashable, Sendable {
     public let title: String?
     public let appURLSchema: String?
+    public let url: String?
 
     enum CodingKeys: String, CodingKey {
         case title
         case appURLSchema = "appUrlSchema"
+        case appURLSchemaSnake = "app_url_schema"
+        case url
+        case pcURL = "pc_url"
+    }
+
+    public init(title: String? = nil, appURLSchema: String? = nil, url: String? = nil) {
+        self.title = title
+        self.appURLSchema = appURLSchema
+        self.url = url
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         title = (try? c.decode(String.self, forKey: .title)).map(CommentTextEntities.decode)
-        appURLSchema = try? c.decode(String.self, forKey: .appURLSchema)
+        let camel = try? c.decode(String.self, forKey: .appURLSchema)
+        let snake = try? c.decode(String.self, forKey: .appURLSchemaSnake)
+        appURLSchema = [camel, snake].compactMap { $0 }.first { !$0.isEmpty }
+        let direct = try? c.decode(String.self, forKey: .url)
+        let pc = try? c.decode(String.self, forKey: .pcURL)
+        url = [direct, pc].compactMap { $0 }.first { !$0.isEmpty }
     }
 }
 

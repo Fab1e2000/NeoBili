@@ -143,6 +143,7 @@ final class NowPlayingStore {
 
     var isDescriptionExpanded = false
     private(set) var selectedCid: Int?
+    private var pendingStartTime: TimeInterval?
 
     /// 两个列表各自的滚动位置，切换视频页内容时回到原处。
     var descriptionScroll = VideoDescriptionScrollState()
@@ -232,7 +233,13 @@ final class NowPlayingStore {
 
     /// 正在播放的分P。入口已经给了 cid 时立刻有值，播放器不必等详情接口。
     var activeCid: Int? {
-        selectedCid ?? detailViewModel?.detail?.cid
+        if let selectedCid { return selectedCid }
+        guard let detail = detailViewModel?.detail else { return nil }
+        if let part = route?.initialPart,
+           let matched = detail.pages.first(where: { $0.page == part }) {
+            return matched.cid
+        }
+        return detail.cid
     }
 
     /// DASH 编码尺寸可能尚未计入旋转。等待换片时优先采用分 P 元数据或解码画幅。
@@ -262,6 +269,7 @@ final class NowPlayingStore {
         isVideoPageInteractionInProgress = false
         dismissalPlaybackPhase = nil
         if route?.bvid == newRoute.bvid {
+            applyInPlaceNavigation(from: newRoute)
             requestPageExpansion(from: sourceID)
             return
         }
@@ -272,13 +280,16 @@ final class NowPlayingStore {
         requestPageExpansion(from: sourceID)
     }
 
-    /// 评论视频链接保留返回路径；同一视频不重建播放会话。
+    /// 评论视频链接保留返回路径；同一视频不重建播放会话，但支持定位分 P 或起播时间。
     func openCommentVideo(_ newRoute: VideoDetailRoute) {
         guard isExpanded, route != nil, livePlayer == nil else {
             open(newRoute, from: "comment-link")
             return
         }
-        guard route?.bvid != newRoute.bvid else { return }
+        if route?.bvid == newRoute.bvid {
+            applyInPlaceNavigation(from: newRoute)
+            return
+        }
         if let route { history.record(route, activeCid: activeCid, detail: detailViewModel?.detail) }
         start(newRoute)
     }
@@ -439,6 +450,7 @@ final class NowPlayingStore {
         detailViewModel = nil
         commentsViewModel = nil
         route = nil
+        pendingStartTime = nil
         history.reset()
         visitedBvids.removeAll()
         isExpanded = false
@@ -482,10 +494,49 @@ final class NowPlayingStore {
     // MARK: - 分P
 
     func selectPart(cid: Int) {
+        selectPart(cid: cid, preservesPendingStartTime: false)
+    }
+
+    private func selectPart(cid: Int, preservesPendingStartTime: Bool) {
         guard selectedCid != cid else { return }
+        if !preservesPendingStartTime { pendingStartTime = nil }
         previousAspectRatio = nil
         selectedCid = cid
         startPlayerIfPossible()
+    }
+
+    private func resolvedCid(for target: VideoDetailRoute, in detail: VideoDetail?) -> Int? {
+        if let cid = target.cid { return cid }
+        if let part = target.initialPart,
+           let matched = detail?.pages.first(where: { $0.page == part }) {
+            return matched.cid
+        }
+        return nil
+    }
+
+    private func applyInPlaceNavigation(from target: VideoDetailRoute) {
+        if let detail = detailViewModel?.detail {
+            if let targetCid = resolvedCid(for: target, in: detail), targetCid != activeCid {
+                pendingStartTime = target.initialStartTime
+                selectPart(cid: targetCid, preservesPendingStartTime: true)
+                return
+            }
+        } else if target.cid != nil || target.initialPart != nil {
+            route?.initialPart = target.initialPart
+            if let cid = target.cid { selectedCid = cid }
+        }
+        guard let seekTime = target.initialStartTime else { return }
+        if let player, player.hasRenderedFirstFrame, !player.isLoading {
+            let clamped = player.duration.isFinite && player.duration > 0
+                ? min(max(0, seekTime), max(0, player.duration - 1))
+                : max(0, seekTime)
+            Task { [weak self, weak player] in
+                guard let self, let player, self.player === player else { return }
+                await player.seek(to: clamped)
+            }
+        } else {
+            pendingStartTime = seekTime
+        }
     }
 
     // MARK: - 内部
@@ -510,7 +561,8 @@ final class NowPlayingStore {
         route = newRoute
         visitedBvids.insert(newRoute.bvid)
         hasRequestedPlayback = forceAutoPlay || DetailPlaybackSettings.isAutoPlayEnabled(in: defaults)
-        selectedCid = newRoute.cid
+        selectedCid = newRoute.cid ?? resolvedCid(for: newRoute, in: cached)
+        pendingStartTime = newRoute.initialStartTime
         // 页内切换视频时保留用户当前停留在「简介」或「评论」的状态；外部首次打开才回到「简介」。
         if !replacesVideo {
             section = .description
@@ -562,9 +614,13 @@ final class NowPlayingStore {
             defer {
                 if self.detailViewModel === viewModel { self.detailLoadTask = nil }
             }
-            guard viewModel.detail != nil else {
+            guard let detail = viewModel.detail else {
                 if viewModel.errorMessage != nil { self.previousAspectRatio = nil }
                 return
+            }
+            if self.selectedCid == nil, let route = self.route,
+               let targetCid = self.resolvedCid(for: route, in: detail) {
+                self.selectedCid = targetCid
             }
             self.startPlayerIfPossible()
             self.refreshSystemMediaMetadata()
@@ -588,10 +644,13 @@ final class NowPlayingStore {
         playerLoadTask?.cancel()
         playerLoadTask = nil
         player?.stop()
+        let startTime = pendingStartTime
+        pendingStartTime = nil
         let newPlayer = PlayerViewModel(
             bvid: route.bvid,
             cid: cid,
             aid: route.aid ?? detailViewModel?.detail?.aid ?? 0, playbackEntry: route.playbackEntry,
+            initialStartTime: startTime,
             configuration: playbackConfiguration, danmakuLoader: dependencies.loadDanmaku, dependencies: dependencies
         )
         newPlayer.onPlaybackEnded = { [weak self, weak newPlayer] in

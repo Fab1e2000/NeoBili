@@ -163,16 +163,6 @@ struct VideoPage: View {
         }
     }
 
-    private func handleIntroductionLink(_ url: URL) {
-        if let seconds = CommentTimeLinks.seconds(from: url) {
-            jumpToPlaybackTime(seconds, store: store)
-        } else if let route = CommentLinks.videoRoute(url) {
-            store.open(route, from: "intro-\(route.bvid)")
-        } else {
-            UIApplication.shared.open(url)
-        }
-    }
-
     /// 视频页上弹出的面板：合集、分 P、发弹幕、收藏夹。单独拆出来以减轻主体的类型推断负担。
     private func withSheets<Content: View>(_ content: Content) -> some View {
         content
@@ -533,7 +523,7 @@ struct VideoPage: View {
         let selection = Binding(get: { store.section }, set: { store.section = $0 })
         return VideoSectionPager(selection: selection, showsComments: store.offline == nil,
             topEdge: collapseMotion.topScrollEdge,
-            description: descriptionSection,
+            description: descriptionSection.environment(\.commentTimeJump, commentTimeJump),
             comments: VisibleCommentsPage(selected: store.section == .comments,
                                           entranceComplete: !store.awaitsPageEntrance) {
                 commentsSection
@@ -648,7 +638,6 @@ struct VideoPage: View {
             onCopyBvid: { _ in
                 feedback.show(String(localized: "已复制 BV 号"))
             },
-            onOpenLink: handleIntroductionLink,
             actionBar: actionBar).make(detail)
     }
 

@@ -18,6 +18,10 @@ struct VideoDetailRoute: Hashable {
     var dimension: VideoDimension?
     /// 列表卡片或相关推荐已带出的评论总数，进场首帧即可显示，详情/评论返回后再刷新。
     var replyCount: Int?
+    /// 链接指定的 1-based 分 P 序号（如 `?p=2`），待详情返回后映射到对应分 P 的 `cid`。
+    var initialPart: Int?
+    /// 链接指定的起播时间（秒，如 `?t=` 或 `?start_progress=`），优先于本地续播进度。
+    var initialStartTime: TimeInterval?
 
     init(
         bvid: String,
@@ -26,7 +30,9 @@ struct VideoDetailRoute: Hashable {
         title: String? = nil,
         artist: String? = nil,
         aid: Int? = nil, playbackEntry: PlaybackEntry = .other, dimension: VideoDimension? = nil,
-        replyCount: Int? = nil
+        replyCount: Int? = nil,
+        initialPart: Int? = nil,
+        initialStartTime: TimeInterval? = nil
     ) {
         self.bvid = bvid
         self.aid = aid
@@ -37,6 +43,8 @@ struct VideoDetailRoute: Hashable {
         self.artist = artist
         self.dimension = dimension
         self.replyCount = replyCount.flatMap { $0 > 0 ? $0 : nil }
+        self.initialPart = initialPart.flatMap { $0 > 0 ? $0 : nil }
+        self.initialStartTime = initialStartTime.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
     }
 
     init(video: VideoSummary, playbackEntry: PlaybackEntry? = nil, includesCid: Bool = true) {

@@ -118,6 +118,7 @@ private struct FollowingPage: View {
                 .navigationTransition(.zoom(sourceID: dynamicTransitionPrefix + entry.id, in: dynamicTransition))
             }
             .imageViewerHost()
+            .commentLinkHost(fallback: .externalSafari)
             // 关注流滚动时底部标签栏始终保留；进入子页面后由子页面自行隐藏。
             .tabBarMinimizeBehavior(.never)
             .onAppear {

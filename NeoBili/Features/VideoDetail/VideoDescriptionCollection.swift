@@ -398,7 +398,14 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             cell.accessibilityIdentifier = "description.\(component.id)"
             cell.clipsToBounds = true
             if let native = cell as? IntroductionCollectionCell, let introduction = component.introduction {
-                native.configure(introduction, typeSize: environment.dynamicTypeSize, bottomSpacing: component.bottomSpacing)
+                native.configure(introduction, typeSize: environment.dynamicTypeSize, bottomSpacing: component.bottomSpacing,
+                                 fallbackOpenLink: { [weak self] url in
+                                     if let seconds = CommentTimeLinks.seconds(from: url) {
+                                         self?.environment.commentTimeJump?(seconds)
+                                     } else {
+                                         self?.environment.openURL(url)
+                                     }
+                                 })
                 return
             }
             cell.contentConfiguration = UIHostingConfiguration {
@@ -714,7 +721,8 @@ final class IntroductionCollectionCell: UICollectionViewCell {
         clipsToBounds = true
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func configure(_ card: VideoIntroductionCard, typeSize: DynamicTypeSize, bottomSpacing: CGFloat) {
+    func configure(_ card: VideoIntroductionCard, typeSize: DynamicTypeSize, bottomSpacing: CGFloat,
+                   fallbackOpenLink: ((URL) -> Void)? = nil) {
         let spacingChanged = self.bottomSpacing != bottomSpacing
         self.bottomSpacing = bottomSpacing
         let contentChanged = introductionView.configure(title: card.title,
@@ -722,7 +730,7 @@ final class IntroductionCollectionCell: UICollectionViewCell {
             bvid: card.bvid,
             description: card.desc, expanded: card.isExpanded, typeSize: typeSize)
         introductionView.onCopyBvid = card.onCopyBvid
-        introductionView.onOpenLink = card.onOpenLink
+        introductionView.onOpenLink = card.onOpenLink ?? fallbackOpenLink
         introductionView.onToggle = { [weak self] in
             card.isExpanded.toggle()
             guard let self else { return }
@@ -816,6 +824,7 @@ struct VideoDescriptionContent: View {
                                    consume: consume, canConsume: canConsume)
             // 列表延伸到顶部栏下方；固定顶部预留与可见裁切窗口由页面滚动协调器同步。
             .ignoresSafeArea(.container, edges: .top)
+            .commentLinkHost(fallback: .externalSafari)
             .resolvePortraitVideos(all)
             .environment(\.videoPreparation, store.preparationCache)
     }

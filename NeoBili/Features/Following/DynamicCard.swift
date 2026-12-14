@@ -134,6 +134,7 @@ struct DynamicCard: View {
             CommentEmoteText(
                 message: entry.text,
                 emotes: entry.emotes,
+                links: entry.links,
                 font: .app(.subheadline),
                 textStyle: .subheadline
             )

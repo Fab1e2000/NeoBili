@@ -51,6 +51,7 @@ private struct VideoZoomNavigationHost<Root: View>: View {
         VideoZoomNavigationContainer(
             shouldPresent: shouldPresent,
             isLive: nowPlaying.livePlayer != nil,
+            livePlayerID: nowPlaying.livePlayer.map(ObjectIdentifier.init),
             nowPlaying: nowPlaying,
             zoomSources: zoomSources,
             namespace: namespace,
@@ -62,6 +63,7 @@ private struct VideoZoomNavigationHost<Root: View>: View {
 private struct VideoZoomNavigationContainer<Root: View>: UIViewControllerRepresentable {
     let shouldPresent: Bool
     let isLive: Bool
+    let livePlayerID: ObjectIdentifier?
     let nowPlaying: NowPlayingStore
     let zoomSources: VideoZoomSourceRegistry
     let namespace: Namespace.ID
@@ -83,7 +85,8 @@ private struct VideoZoomNavigationContainer<Root: View>: UIViewControllerReprese
         context.coordinator.update(
             environment: context.environment,
             shouldPresent: shouldPresent,
-            isLive: isLive
+            isLive: isLive,
+            livePlayerID: livePlayerID
         )
         return nav
     }
@@ -93,7 +96,8 @@ private struct VideoZoomNavigationContainer<Root: View>: UIViewControllerReprese
         context.coordinator.update(
             environment: context.environment,
             shouldPresent: shouldPresent,
-            isLive: isLive
+            isLive: isLive,
+            livePlayerID: livePlayerID
         )
     }
 
@@ -180,6 +184,9 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     private var latestEnvironment = EnvironmentValues()
     private var desiredPresentation = false
     private var desiredIsLive = false
+    private var desiredLivePlayerID: ObjectIdentifier?
+    private var activeControllerIsLive = false
+    private var activeLivePlayerID: ObjectIdentifier?
     private var interactionGeneration = 0
 
     init(nowPlaying: NowPlayingStore, zoomSources: VideoZoomSourceRegistry, namespace: Namespace.ID) {
@@ -197,10 +204,11 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         }
     }
 
-    func update(environment: EnvironmentValues, shouldPresent: Bool, isLive: Bool) {
+    func update(environment: EnvironmentValues, shouldPresent: Bool, isLive: Bool, livePlayerID: ObjectIdentifier?) {
         latestEnvironment = environment
         desiredPresentation = shouldPresent
         desiredIsLive = isLive
+        desiredLivePlayerID = livePlayerID
         if let nav = navigationController {
             syncPresentationIfNeeded(in: nav)
         }
@@ -209,12 +217,16 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     func syncPresentationIfNeeded(in nav: UINavigationController) {
         if desiredPresentation {
             if let existing = activeVideoController {
-                if nav.viewControllers.contains(where: { $0 === existing }) {
-                    return
-                }
-                if !existing.hasCommittedDismissal,
-                   nav.transitionCoordinator?.viewController(forKey: .from) === existing {
-                    return
+                let matchesContent = activeControllerIsLive == desiredIsLive
+                    && (!desiredIsLive || activeLivePlayerID == desiredLivePlayerID)
+                if matchesContent {
+                    if nav.viewControllers.contains(where: { $0 === existing }) {
+                        return
+                    }
+                    if !existing.hasCommittedDismissal,
+                       nav.transitionCoordinator?.viewController(forKey: .from) === existing {
+                        return
+                    }
                 }
             }
             // 对齐 NeoMusic：退出缩放已提交并在收尾（transitionCoordinator 未归零）时
@@ -302,6 +314,8 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         }
 
         activeVideoController = controller
+        activeControllerIsLive = isLive
+        activeLivePlayerID = isLive ? nowPlaying.livePlayer.map(ObjectIdentifier.init) : nil
         hasActiveVideoSession = true
         if let root {
             nav.setViewControllers([root, controller], animated: true)

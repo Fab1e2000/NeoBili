@@ -32,6 +32,8 @@ public struct DynamicEntry: Identifiable, Hashable, Sendable {
     public let commentType: Int
     public var publishedTimestamp: Int = 0
     public var vote: DynamicVote? = nil
+    /// 动态正文里的富文本链接与 @ 提及，键是正文里出现的字面量。
+    public var links: [String: CommentJumpLink] = [:]
 
     public var secureAvatarURL: URL? { URL.biliSecure(authorFace) }
     public var hasComments: Bool { commentOid > 0 && commentType > 0 }
@@ -220,6 +222,8 @@ public struct DynamicItem: Decodable, Sendable {
             /// `[UPOWER_1150976664_戳手手]`）。和评论共用 `CommentEmote`，
             /// 这样两边可以用同一个 `CommentEmoteText` 去画。
             public let emotes: [String: CommentEmote]
+            /// 富文本节点中的链接与 @ 提及，复用评论链接结构。
+            public let links: [String: CommentJumpLink]
 
             enum CodingKeys: String, CodingKey {
                 case text
@@ -228,21 +232,42 @@ public struct DynamicItem: Decodable, Sendable {
 
             public init(from decoder: Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
-                text = container.flexibleString(forKey: .text)
-                // 正文本身仍然是纯文本，表情要靠这张富文本节点表去换图。
-                // 这张表解不动时按原样显示方括号文字，和网页端未登录时一致。
+                let body = container.flexibleString(forKey: .text)
+                text = body
+                // 正文本身仍然是纯文本，表情和富文本链接要靠节点表补齐。
+                // 这张表解不动时按原样显示原文，和网页端未登录时一致。
                 let nodes = (try? container.decodeIfPresent(
                     LenientList<RichTextNode>.self, forKey: .richTextNodes
                 ))??.elements ?? []
                 emotes = Dictionary(nodes.compactMap(\.asEmote)) { first, _ in first }
+                links = Dictionary(nodes.compactMap { $0.asLink(in: body ?? "") }) { first, _ in first }
             }
         }
 
-        /// 富文本节点。这里只关心表情那一种，其余（@某人、话题、链接）
-        /// 的文字已经在 `text` 里了，不必重复处理。
+        /// 富文本节点：提取表情、站内/网页链接和 @ 提及。
         public struct RichTextNode: Decodable, Sendable {
+            public let type: String?
             public let text: String?
+            public let origText: String?
+            public let jumpURL: String?
+            public let rid: String?
             public let emoji: Emoji?
+
+            enum CodingKeys: String, CodingKey {
+                case type, text, rid, emoji
+                case origText = "orig_text"
+                case jumpURL = "jump_url"
+            }
+
+            public init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                type = container.flexibleString(forKey: .type)
+                text = container.flexibleString(forKey: .text)
+                origText = container.flexibleString(forKey: .origText)
+                jumpURL = container.flexibleString(forKey: .jumpURL)
+                rid = container.flexibleString(forKey: .rid)
+                emoji = try? container.decodeIfPresent(Emoji.self, forKey: .emoji)
+            }
 
             public struct Emoji: Decodable, Sendable {
                 public let iconURL: String?
@@ -260,6 +285,26 @@ public struct DynamicItem: Decodable, Sendable {
                       let icon = emoji?.iconURL, !icon.isEmpty
                 else { return nil }
                 return (text, CommentEmote(url: icon, meta: .init(size: emoji?.size)))
+            }
+
+            public func asLink(in body: String) -> (String, CommentJumpLink)? {
+                let token: String? = {
+                    if let origText, !origText.isEmpty, body.contains(origText) { return origText }
+                    if let text, !text.isEmpty, body.contains(text) { return text }
+                    return nil
+                }()
+                guard let token else { return nil }
+                let displayTitle = text.flatMap { $0.isEmpty ? nil : $0 } ?? token
+                if type == "RICH_TEXT_NODE_TYPE_AT", let rid, let mid = Int(rid), mid > 0 {
+                    return (token, CommentJumpLink(title: displayTitle, appURLSchema: "bilibili://space/\(mid)"))
+                }
+                if let jumpURL, !jumpURL.isEmpty {
+                    return (token, CommentJumpLink(title: displayTitle, url: jumpURL))
+                }
+                if type == "RICH_TEXT_NODE_TYPE_BV", let rid, !rid.isEmpty {
+                    return (token, CommentJumpLink(title: displayTitle, url: "https://www.bilibili.com/video/\(rid)"))
+                }
+                return nil
             }
         }
     }
@@ -398,9 +443,11 @@ public struct DynamicItem: Decodable, Sendable {
         let dynamic = modules?.dynamic
         let opus = dynamic?.major?.opus
         let body = dynamic?.desc?.text ?? opus?.summary?.text ?? ""
-        // 标题和正文各自带一份表情表，合起来给整条动态用。
+        // 标题和正文各自带一份表情表和链接表，合起来给整条动态用。
         let emotes = (dynamic?.desc?.emotes ?? [:])
             .merging(opus?.summary?.emotes ?? [:]) { existing, _ in existing }
+        let links = (dynamic?.desc?.links ?? [:])
+            .merging(opus?.summary?.links ?? [:]) { existing, _ in existing }
         let text = [opus?.title, body]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
@@ -431,7 +478,8 @@ public struct DynamicItem: Decodable, Sendable {
             commentOid: basic?.commentIdStr ?? 0,
             commentType: basic?.commentType ?? 0,
             publishedTimestamp: author?.pubTs ?? 0,
-            vote: dynamic?.additional?.vote
+            vote: dynamic?.additional?.vote,
+            links: links
         )
     }
 }
