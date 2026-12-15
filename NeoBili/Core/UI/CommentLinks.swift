@@ -6,6 +6,7 @@ enum BiliLinkDestination: Equatable {
     case space(mid: Int)
     case live(roomID: Int)
     case dynamic(id: String)
+    case search(keyword: String)
 }
 
 /// Link ranges are selected before replacing titles, so URL timestamps and title
@@ -83,6 +84,7 @@ enum CommentLinks {
         if let mid = spaceMid(url) { return .space(mid: mid) }
         if let roomID = liveRoomID(url) { return .live(roomID: roomID) }
         if let dynamicID = dynamicID(url) { return .dynamic(id: dynamicID) }
+        if let keyword = searchKeyword(url) { return .search(keyword: keyword) }
         return nil
     }
 
@@ -207,6 +209,37 @@ enum CommentLinks {
         return nil
     }
 
+    static func searchKeyword(_ url: URL) -> String? {
+        let scheme = url.scheme?.lowercased() ?? ""
+        let host = url.host?.lowercased() ?? ""
+        let segments = normalizedPathSegments(url)
+
+        let isSearchURL: Bool
+        if scheme == "bilibili" {
+            isSearchURL = host == "search"
+        } else if ["http", "https"].contains(scheme) {
+            if host == "search.bilibili.com" {
+                isSearchURL = true
+            } else if bilibiliWebHosts.contains(host),
+                      segments.first?.lowercased() == "search" {
+                isSearchURL = true
+            } else {
+                isSearchURL = false
+            }
+        } else {
+            isSearchURL = false
+        }
+
+        guard isSearchURL,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+
+        let rawKeyword = formDecodedQueryValue(named: ["keyword", "q", "query", "search_word"], in: components)
+        let keyword = rawKeyword?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return keyword.isEmpty ? nil : keyword
+    }
+
     private static func normalizedPathSegments(_ url: URL) -> [String] {
         url.pathComponents
             .filter { $0 != "/" && !$0.isEmpty }
@@ -257,6 +290,16 @@ enum CommentLinks {
     private static func queryValue(named names: [String], in items: [URLQueryItem]) -> String? {
         let lowerNames = Set(names.map { $0.lowercased() })
         return items.first(where: { lowerNames.contains($0.name.lowercased()) })?.value
+    }
+
+    /// 兼容表单编码（`+` 表示空格、`%2B` 表示字面 `+`）与标准百分号编码。
+    private static func formDecodedQueryValue(named names: [String], in components: URLComponents) -> String? {
+        let lowerNames = Set(names.map { $0.lowercased() })
+        if let encodedItems = components.percentEncodedQueryItems,
+           let raw = encodedItems.first(where: { lowerNames.contains($0.name.lowercased()) })?.value {
+            return raw.replacingOccurrences(of: "+", with: "%20").removingPercentEncoding ?? raw
+        }
+        return components.queryItems.flatMap { queryValue(named: names, in: $0) }
     }
 
     private static func parseStartTime(from query: [URLQueryItem]) -> TimeInterval? {

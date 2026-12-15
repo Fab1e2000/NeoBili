@@ -68,6 +68,34 @@ final class LinkRoutingTests: XCTestCase {
         XCTAssertEqual(CommentLinks.destination(URL(string: "bilibili://opus/detail/987654321012345678")!), .dynamic(id: "987654321012345678"))
         XCTAssertEqual(CommentLinks.destination(URL(string: "bilibili://following/detail/987654321012345678")!), .dynamic(id: "987654321012345678"))
 
+        XCTAssertEqual(
+            CommentLinks.destination(URL(string: "https://search.bilibili.com/all?from_source=webcommentline_search&keyword=%E4%B8%A2%E4%BA%BA%E7%9A%84%E5%AE%B6%E4%BC%99")!),
+            .search(keyword: "丢人的家伙")
+        )
+        XCTAssertEqual(
+            CommentLinks.destination(URL(string: "https://search.bilibili.com/video?keyword=C%2B%2B+tutorial")!),
+            .search(keyword: "C++ tutorial")
+        )
+        XCTAssertEqual(
+            CommentLinks.destination(URL(string: "https://m.bilibili.com/search?keyword=%E4%B8%A2%E4%BA%BA%E7%9A%84%E5%AE%B6%E4%BC%99")!),
+            .search(keyword: "丢人的家伙")
+        )
+        XCTAssertEqual(
+            CommentLinks.destination(URL(string: "https://www.bilibili.com/search?keyword=hello%20world")!),
+            .search(keyword: "hello world")
+        )
+        XCTAssertEqual(
+            CommentLinks.destination(URL(string: "bilibili://search?keyword=%E4%B8%A2%E4%BA%BA%E7%9A%84%E5%AE%B6%E4%BC%99")!),
+            .search(keyword: "丢人的家伙")
+        )
+        XCTAssertEqual(
+            CommentLinks.destination(URL(string: "bilibili://search?keyword=丢人的家伙")!),
+            .search(keyword: "丢人的家伙")
+        )
+        XCTAssertNil(CommentLinks.destination(URL(string: "https://search.bilibili.com/all?keyword=%20%20")!))
+        XCTAssertNil(CommentLinks.destination(URL(string: "https://search.bilibili.com/all")!))
+        XCTAssertNil(CommentLinks.destination(URL(string: "https://example.com/search?keyword=test")!))
+
         XCTAssertNil(CommentLinks.destination(URL(string: "https://example.com/video/BV1GJ411x7h7")!))
         XCTAssertTrue(CommentLinks.isShortLink(URL(string: "http://b23.tv/abc1234")!))
         XCTAssertTrue(CommentLinks.isShortLink(URL(string: "https://bili2233.cn/xyz9876")!))
@@ -81,6 +109,13 @@ final class LinkRoutingTests: XCTestCase {
         XCTAssertEqual(commentLinks.count, 1)
         XCTAssertEqual(commentLinks[0].title, "测试视频")
         XCTAssertEqual(CommentLinks.videoRoute(commentLinks[0].url)?.initialPart, 2)
+
+        let searchJumpJSON = #"{"title":"丢人的家伙","app_url_schema":"","pc_url":"//search.bilibili.com/all?from_source=webcommentline_search&keyword=%E4%B8%A2%E4%BA%BA%E7%9A%84%E5%AE%B6%E4%BC%99"}"#
+        let searchJump = try JSONDecoder().decode(CommentJumpLink.self, from: Data(searchJumpJSON.utf8))
+        let searchCommentLinks = CommentLinks.links(in: "丢人的家伙", metadata: ["丢人的家伙": searchJump], includesTimes: false)
+        XCTAssertEqual(searchCommentLinks.count, 1)
+        XCTAssertEqual(searchCommentLinks[0].title, "丢人的家伙")
+        XCTAssertEqual(CommentLinks.destination(searchCommentLinks[0].url), .search(keyword: "丢人的家伙"))
 
         let dynamicJSON = """
         {

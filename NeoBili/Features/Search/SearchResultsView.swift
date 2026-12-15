@@ -7,6 +7,7 @@ import SwiftUI
 struct SearchResultsView: View {
     /// 和搜索入口共用视图模型，保留查询与结果状态。
     let viewModel: SearchViewModel
+    var onOpenVideo: (() -> Void)? = nil
 
     @Environment(\.videoPreparation) private var preparation
     @Environment(NowPlayingStore.self) private var nowPlaying
@@ -38,6 +39,7 @@ struct SearchResultsView: View {
                                 ),
                                 from: "search-\(item.bvid)"
                             )
+                            onOpenVideo?()
                         } label: {
                             VideoListCard(
                                 coverURL: item.secureCoverURL,

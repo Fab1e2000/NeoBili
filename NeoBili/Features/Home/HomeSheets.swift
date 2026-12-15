@@ -110,6 +110,36 @@ struct RecommendedSpaceSheet: View {
     }
 }
 
+/// 评论、简介或动态里的搜索链接通过独立导航栈的 sheet 呈现，看完关闭回到原页面。
+struct RecommendedSearchSheet: View {
+    let keyword: String
+    var hostsVideoPresentation = true
+    @Environment(NowPlayingStore.self) private var nowPlaying
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VideoTagSearchPage(keyword: keyword, onOpenVideo: hostsVideoPresentation ? nil : { dismiss() })
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("关闭", systemImage: "xmark") { dismiss() }
+                            .labelStyle(.iconOnly)
+                    }
+                }
+        }
+        .actionFeedbackOverlay()
+        .modifier(OptionalModalVideoPresenter(enabled: hostsVideoPresentation))
+        .onChange(of: nowPlaying.descriptionScroll.id) {
+            if !hostsVideoPresentation { dismiss() }
+        }
+        .onChange(of: nowPlaying.livePlayer.map(ObjectIdentifier.init)) { _, live in
+            if !hostsVideoPresentation, live != nil { dismiss() }
+        }
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
+    }
+}
+
 private struct OptionalModalVideoPresenter: ViewModifier {
     let enabled: Bool
 

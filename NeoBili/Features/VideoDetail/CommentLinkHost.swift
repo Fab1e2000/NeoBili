@@ -27,6 +27,7 @@ private struct CommentLinkHost: ViewModifier {
     @State private var browser: BrowserDestination?
     @State private var spaceSheet: SpaceSheetDestination?
     @State private var dynamicSheet: DynamicSheetDestination?
+    @State private var searchSheet: SearchSheetDestination?
     @State private var shortLink: ShortLinkRequest?
 
     func body(content: Content) -> some View {
@@ -57,6 +58,10 @@ private struct CommentLinkHost: ViewModifier {
             }
             .sheet(item: $dynamicSheet) { destination in
                 RecommendedDynamicSheet(id: destination.dynamicID, hostsVideoPresentation: destination.hostsVideoPresentation)
+                    .appTextSize()
+            }
+            .sheet(item: $searchSheet) { destination in
+                RecommendedSearchSheet(keyword: destination.keyword, hostsVideoPresentation: destination.hostsVideoPresentation)
                     .appTextSize()
             }
             .task(id: shortLink?.id) {
@@ -94,6 +99,8 @@ private struct CommentLinkHost: ViewModifier {
             store.openLive(room, from: "link-live-\(roomID)")
         case .dynamic(let id):
             dynamicSheet = DynamicSheetDestination(dynamicID: id, hostsVideoPresentation: !store.isExpanded)
+        case .search(let keyword):
+            searchSheet = SearchSheetDestination(keyword: keyword, hostsVideoPresentation: !store.isExpanded)
         }
     }
 
@@ -130,6 +137,12 @@ private struct SpaceSheetDestination: Identifiable {
 private struct DynamicSheetDestination: Identifiable {
     let id = UUID()
     let dynamicID: String
+    let hostsVideoPresentation: Bool
+}
+
+private struct SearchSheetDestination: Identifiable {
+    let id = UUID()
+    let keyword: String
     let hostsVideoPresentation: Bool
 }
 

@@ -42,19 +42,21 @@ struct VideoTagSearchRoute: Hashable {
 
 struct VideoTagSearchPage: View {
     let keyword: String
+    var onOpenVideo: (() -> Void)? = nil
     @State private var search = SearchViewModel()
     @State private var initialKeyword: String?
 
     var body: some View {
         Group {
             if search.hasSubmittedSearch {
-                SearchResultsView(viewModel: search)
+                SearchResultsView(viewModel: search, onOpenVideo: onOpenVideo)
+                    .background(Color(uiColor: .systemGroupedBackground))
             } else {
                 ContentUnavailableView("搜索视频", systemImage: "magnifyingglass",
                                        description: Text("输入关键词开始搜索"))
             }
         }
-        .background(Color(uiColor: .systemBackground))
+        .background(Color(uiColor: search.hasSubmittedSearch ? .systemGroupedBackground : .systemBackground))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)
