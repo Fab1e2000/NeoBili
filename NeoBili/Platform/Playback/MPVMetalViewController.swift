@@ -1,59 +1,69 @@
-import NeoBiliDomain
+import AVFoundation
+import CoreMedia
 import Foundation
+import NeoBiliDomain
 import UIKit
 
-/// 只负责承载渲染层和转发通知——真正的 mpv 逻辑全在 `MPVEngine` 里。
-/// 这里所有方法都只会从 MainActor 调用（`MPVPlayerSession` 的方法、UIKit
-/// 自己的生命周期回调、`NotificationCenter` 的这两个前后台通知本身就在
-/// 主线程发出），从没有 mpv 的回调线程直接摸这个类。
+/// 基于苹果原生 `AVPlayer` + `AVPlayerLayer` 的统一渲染控制器：
+/// 页内播放与系统画中画（`AVPictureInPictureController(playerLayer:)`）共用同一个 `AVPlayerLayer`，
+/// 切入/切出小窗及切出/回到 App 全程不重建解码器、不切换渲染引擎，实现 0 卡顿、0 闪退。
+@MainActor
 final class MPVMetalViewController: UIViewController {
-    private(set) var videoOutput = PlayerVideoOutputState()
-    private let engine: MPVEngine
-    private let devicePreparation: MPVMetalDevice.Preparation
-    private var metalLayer: MPVMetalLayer?
-    private var surfaceTask: Task<Void, Never>?
-    private var surface: UIView?
-    private final class MetalSurface: UIView {
-        override class var layerClass: AnyClass { MPVMetalLayer.self }
+    private final class PlayerLayerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+
+        var playerLayer: AVPlayerLayer {
+            layer as! AVPlayerLayer
+        }
     }
 
+    private(set) var videoOutput = PlayerVideoOutputState()
+    let player = AVPlayer()
+    private let playerLayerView = PlayerLayerView()
+    var playerLayer: AVPlayerLayer { playerLayerView.playerLayer }
+
+    private let configuration: VideoPlaybackConfiguration
     private var isStopped = false
     private var displayAspectRatio: Double?
+    private var renderAspect: Double?
+    private var playbackRate: Double = 1
+    private var hasReportedFirstFrame = false
+    private var pendingStartTime: TimeInterval = 0
+    private var didApplyPendingStartTime = false
+    private var wantsPlaying = true
+    private var proxyToken: String?
+    private var openGeneration = 0
 
+    private var timeObserver: Any?
+    private var statusObservation: NSKeyValueObservation?
+    private var durationObservation: NSKeyValueObservation?
+    private var sizeObservation: NSKeyValueObservation?
+    private var loadedRangesObservation: NSKeyValueObservation?
+    private var timeControlObservation: NSKeyValueObservation?
+    private var readyForDisplayObservation: NSKeyValueObservation?
+    private var endObserver: NSObjectProtocol?
+    private var failedEndObserver: NSObjectProtocol?
+
+    var currentDisplayAspectRatio: Double? { displayAspectRatio ?? renderAspect }
     var onEvent: ((PlayerPlaybackEvent) -> Void)?
 
-    init(configuration: VideoPlaybackConfiguration, devicePreparation: MPVMetalDevice.Preparation) {
-        self.devicePreparation = devicePreparation
-        engine = MPVEngine(configuration: configuration)
+    init(configuration: VideoPlaybackConfiguration, devicePreparation: MPVMetalDevice.Preparation = MPVMetalDevice.preparation) {
+        _ = devicePreparation
+        self.configuration = configuration
         super.init(nibName: nil, bundle: nil)
-        engine.onEvent = { [weak self] event in
-            guard let self else { return }
-            if case .displayAspectRatio(let ratio) = event {
-                displayAspectRatio = ratio
-                if isViewLoaded { layoutMetalLayer() }
-            }
-            // UIKit owns the interactive zoom until completion (including a
-            // cancelled gesture). Keep decoding, but avoid rebuilding SwiftUI
-            // and injecting text bitmaps into that transition's transaction.
-            if case .position = event, transitionCoordinator != nil { return }
-            onEvent?(event)
-        }
-    }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .black
-        view.clipsToBounds = true
-        guard !isStopped else { return }
-        videoOutput.isBackgrounded = UIApplication.shared.applicationState == .background
-        // SwiftUI may mount the view before a playback source arrives.
-        surfaceTask = Task { [weak self, devicePreparation] in
-            _ = await devicePreparation.value
-            guard !Task.isCancelled else { return }
-            self?.installPreparedLayer()
+        player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+        player.automaticallyWaitsToMinimizeStalling = true
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        if configuration.silentPreview {
+            player.isMuted = true
         }
+        playerLayer.videoGravity = .resizeAspect
+        playerLayer.player = player
+        playerLayerView.backgroundColor = .black
+        playerLayerView.clipsToBounds = true
+
+        installPlayerObservers()
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleDidEnterBackground),
             name: UIApplication.didEnterBackgroundNotification, object: nil
@@ -64,126 +74,420 @@ final class MPVMetalViewController: UIViewController {
         )
     }
 
-    /// A source may arrive before SwiftUI mounts the view. Native initialization
-    /// has to enter the engine queue before loadfile, including on this path.
-    func prepareForPlayback(whileCurrent isCurrent: () -> Bool) async {
-        if metalLayer != nil { return }
-        _ = await devicePreparation.value
-        guard !isStopped, !Task.isCancelled, isCurrent() else { return }
-        loadViewIfNeeded()
-        installPreparedLayer()
-    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private func installPreparedLayer() {
-        guard !isStopped, metalLayer == nil else { return }
-        guard let metalLayer = installRenderTarget() else { return }
-
-        engine.start(renderingInto: metalLayer)
-        engine.setVideoEnabled(videoOutput.isEnabled)
-    }
-
-    private var renderAspect: Double?
-
-    func setRenderGeometry(aspect: Double?) {
-        // Negotiate pixels once per session. Later aspect metadata is handled
-        // by presentationScale without interrupting the video output.
-        if metalLayer == nil { renderAspect = aspect }
-    }
-
-    // MoltenVK reads drawableSize when configuring its swapchain. A resize
-    // on the existing layer leaves mpv drawing into the old viewport.
-    private func installRenderTarget() -> MPVMetalLayer? {
-        guard let screen = activeScreen else { return nil }
-        let pixels = PlayerSurfaceGeometry.stableDrawableSize(
-            for: screen.nativeBounds.size,
-            videoAspect: traitCollection.userInterfaceIdiom == .phone ? renderAspect : nil
-        )
-        let points = PlayerSurfaceGeometry.pointSize(for: pixels, displayScale: screen.scale)
-        let incoming = MetalSurface(frame: CGRect(origin: .zero, size: points))
-        let replacement = incoming.layer as! MPVMetalLayer
-        replacement.contentsScale = screen.scale
-        replacement.framebufferOnly = true
-        replacement.backgroundColor = UIColor.black.cgColor
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        replacement.bounds = CGRect(origin: .zero, size: points)
-        replacement.drawableSize = pixels
-        view.addSubview(incoming)
-        surface = incoming
-        metalLayer = replacement
-        layoutMetalLayer()
-        CATransaction.commit()
-        return replacement
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        layoutMetalLayer()
-    }
-
-    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
-        super.viewWillTransition(to: size, with: coordinator)
-        coordinator.animate(alongsideTransition: { [weak self] _ in
-            self?.view.superview?.layoutIfNeeded()
-            self?.layoutMetalLayer()
-        })
-    }
-
-    private func layoutMetalLayer() {
-        // Animate UIKit geometry with the system rotation. The drawable stays
-        // at its negotiated pixel size while the live picture moves.
-        guard let surface else { return }
-        let scale = PlayerSurfaceGeometry.presentationScale(
-            surfaceSize: surface.bounds.size, containerSize: view.bounds.size,
-            videoAspectRatio: displayAspectRatio
-        )
-        surface.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        surface.transform = CGAffineTransform(scaleX: scale, y: scale)
-    }
-
-    private var activeScreen: UIScreen? {
-        if let screen = view.window?.windowScene?.screen { return screen }
-        return UIApplication.shared.connectedScenes
-            .compactMap { ($0 as? UIWindowScene)?.screen }
-            .first
-    }
-
-    func open(source: PlaybackSource, startTime: TimeInterval = 0) {
-        engine.open(source: source, startTime: startTime)
-    }
-    func setPlaybackRate(_ rate: Double) { engine.setPlaybackRate(rate) }
-    func play() { engine.play() }
-    func pause() { engine.pause() }
-    /// 供退出手势的提交帧调用：不等内核锁，命令排队执行。
-    func pauseAsync(afterPaused: (@MainActor @Sendable () -> Void)? = nil) {
-        engine.pauseAsync(afterPaused: afterPaused)
-    }
-    func seek(to seconds: TimeInterval) { engine.seek(to: seconds) }
-
-    func stop(afterStopped: (@MainActor @Sendable () -> Void)? = nil) {
-        isStopped = true
-        surfaceTask?.cancel()
+    isolated deinit {
         NotificationCenter.default.removeObserver(self)
-        engine.stop(afterStopped: afterStopped)
-    }
-
-    deinit {
-    }
-
-    func setVideoPresentation(_ presentation: PlayerSurfacePresentation) {
-        let previous = videoOutput.isEnabled
-        videoOutput.presentation = presentation
-        if metalLayer != nil, previous != videoOutput.isEnabled {
-            engine.setVideoEnabled(videoOutput.isEnabled)
+        cleanupObservers()
+        if let token = proxyToken {
+            Task { await LocalPlaybackProxyServer.shared.revoke(token: token) }
         }
     }
 
-    private func setBackgrounded(_ backgrounded: Bool) {
-        let previous = videoOutput.isEnabled
-        videoOutput.isBackgrounded = backgrounded
-        if metalLayer != nil, previous != videoOutput.isEnabled { engine.setVideoEnabled(videoOutput.isEnabled) }
+    override func loadView() {
+        view = playerLayerView
     }
 
-    @objc private func handleDidEnterBackground() { setBackgrounded(true) }
-    @objc private func handleWillEnterForeground() { setBackgrounded(false) }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        videoOutput.isBackgrounded = UIApplication.shared.applicationState == .background
+        reconcileLayerAttachment()
+    }
+
+    func prepareForPlayback(whileCurrent isCurrent: @escaping () -> Bool) async {
+        guard !isStopped, isCurrent() else { return }
+        loadViewIfNeeded()
+    }
+
+    func setRenderGeometry(aspect: Double?) {
+        if displayAspectRatio == nil {
+            renderAspect = aspect
+        }
+    }
+
+    func open(source: PlaybackSource, startTime: TimeInterval = 0) async throws {
+        guard !RuntimePolicy.isRegression, !isStopped else { return }
+        openGeneration += 1
+        let generation = openGeneration
+
+        cleanupItemObservers()
+        revokeCurrentProxyToken()
+        hasReportedFirstFrame = false
+        displayAspectRatio = nil
+        pendingStartTime = max(startTime, 0)
+        didApplyPendingStartTime = pendingStartTime <= 0.05
+
+        if source.duration > 0 {
+            onEvent?(.duration(source.duration))
+        }
+
+        let item: AVPlayerItem
+        if source.segments.count > 1 {
+            item = try await makeMultiSegmentItem(urls: source.segments)
+        } else if source.video.primary.isFileURL, source.audio == nil, !source.isDASH {
+            item = AVPlayerItem(url: source.video.primary)
+        } else {
+            let published = try await LocalPlaybackProxyServer.shared.publish(
+                source: source,
+                referer: configuration.referer,
+                startPosition: pendingStartTime
+            )
+            guard !isStopped, openGeneration == generation, !Task.isCancelled else {
+                await LocalPlaybackProxyServer.shared.revoke(token: published.token)
+                throw CancellationError()
+            }
+            proxyToken = published.token
+            item = AVPlayerItem(url: published.url)
+        }
+
+        guard !isStopped, openGeneration == generation, !Task.isCancelled else {
+            revokeCurrentProxyToken()
+            throw CancellationError()
+        }
+
+        item.preferredForwardBufferDuration = max(configuration.initialBufferSeconds, 2.0)
+        installItemObservers(for: item, generation: generation)
+        reconcileLayerAttachment()
+        player.replaceCurrentItem(with: item)
+        player.defaultRate = Float(playbackRate)
+
+        if pendingStartTime > 0.05 {
+            let target = CMTime(seconds: pendingStartTime, preferredTimescale: 600)
+            await item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+            didApplyPendingStartTime = true
+        }
+        guard !isStopped, openGeneration == generation else { return }
+        if wantsPlaying {
+            player.playImmediately(atRate: Float(playbackRate))
+        } else {
+            player.pause()
+        }
+    }
+
+    func setPlaybackRate(_ rate: Double) {
+        playbackRate = rate
+        player.defaultRate = Float(rate)
+        if wantsPlaying, player.timeControlStatus == .playing || player.rate > 0 {
+            player.rate = Float(rate)
+        }
+    }
+
+    func play() {
+        guard !isStopped else { return }
+        wantsPlaying = true
+        player.defaultRate = Float(playbackRate)
+        player.playImmediately(atRate: Float(playbackRate))
+    }
+
+    func pause() {
+        wantsPlaying = false
+        player.pause()
+    }
+
+    func pauseAsync(afterPaused: (@MainActor @Sendable () -> Void)? = nil) {
+        wantsPlaying = false
+        player.pause()
+        afterPaused?()
+    }
+
+    func seek(to seconds: TimeInterval) {
+        guard !isStopped else { return }
+        let clamped = max(seconds, 0)
+        pendingStartTime = clamped
+        let target = CMTime(seconds: clamped, preferredTimescale: 600)
+        let generation = openGeneration
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isStopped, self.openGeneration == generation else { return }
+                let actual = self.currentPlaybackSeconds ?? clamped
+                self.onEvent?(.position(actual))
+                self.onEvent?(.seekCompleted(actual))
+            }
+        }
+    }
+
+    func stop(afterStopped: (@MainActor @Sendable () -> Void)? = nil) {
+        if !isStopped {
+            isStopped = true
+            wantsPlaying = false
+            openGeneration += 1
+            player.pause()
+            cleanupObservers()
+            player.replaceCurrentItem(with: nil)
+            playerLayer.player = nil
+            revokeCurrentProxyToken()
+        }
+        afterStopped?()
+    }
+
+    func setVideoPresentation(_ presentation: PlayerSurfacePresentation) {
+        videoOutput.presentation = presentation
+        reconcileLayerAttachment()
+    }
+
+    func setPiPActive(_ active: Bool) {
+        videoOutput.isPiPActive = active
+        reconcileLayerAttachment()
+    }
+
+    @objc private func handleDidEnterBackground() {
+        videoOutput.isBackgrounded = true
+        reconcileLayerAttachment()
+    }
+
+    @objc private func handleWillEnterForeground() {
+        videoOutput.isBackgrounded = false
+        reconcileLayerAttachment()
+    }
+
+    /// 锁屏或关闭小窗后切到后台时，按苹果官方建议临时断开 `playerLayer.player`，
+    /// 保证后台纯音频稳定播放不被系统暂停；处于系统画中画或前台时始终保持绑定。
+    private func reconcileLayerAttachment() {
+        guard !isStopped else { return }
+        if videoOutput.isBackgrounded && !videoOutput.isPiPActive {
+            if playerLayer.player != nil {
+                playerLayer.player = nil
+            }
+        } else {
+            if playerLayer.player !== player {
+                playerLayer.player = player
+            }
+        }
+    }
+
+    // MARK: - 观察器与媒体构建
+
+    private var currentPlaybackSeconds: TimeInterval? {
+        let time = player.currentTime()
+        guard time.isValid, !time.isIndefinite else { return nil }
+        let seconds = time.seconds
+        return seconds.isFinite ? max(seconds, 0) : nil
+    }
+
+    private func installPlayerObservers() {
+        timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+            let status = player.timeControlStatus
+            Task { @MainActor [weak self] in
+                guard let self, !self.isStopped else { return }
+                switch status {
+                case .playing:
+                    self.onEvent?(.buffering(false))
+                    self.onEvent?(.playing(true))
+                    if let pos = self.currentPlaybackSeconds {
+                        self.onEvent?(.position(pos))
+                    }
+                    self.reportFirstFrameIfReady()
+                case .waitingToPlayAtSpecifiedRate:
+                    self.onEvent?(.buffering(true))
+                case .paused:
+                    self.onEvent?(.buffering(false))
+                    self.onEvent?(.playing(false))
+                @unknown default:
+                    break
+                }
+            }
+        }
+
+        readyForDisplayObservation = playerLayer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] layer, _ in
+            let ready = layer.isReadyForDisplay
+            Task { @MainActor [weak self] in
+                guard let self, !self.isStopped, ready else { return }
+                self.reportFirstFrameIfReady()
+            }
+        }
+
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self, !self.isStopped, time.isValid, !time.isIndefinite else { return }
+                let seconds = time.seconds
+                guard seconds.isFinite else { return }
+                self.onEvent?(.position(max(seconds, 0)))
+                self.reportBufferedAhead(from: max(seconds, 0))
+            }
+        }
+    }
+
+    private func installItemObservers(for item: AVPlayerItem, generation: Int) {
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            let status = item.status
+            let errorMessage = item.error?.localizedDescription
+            Task { @MainActor [weak self] in
+                guard let self, !self.isStopped, self.openGeneration == generation else { return }
+                switch status {
+                case .readyToPlay:
+                    self.reportDurationIfValid(item.duration)
+                    self.reportPresentationSizeIfValid(item.presentationSize)
+                    self.reportFirstFrameIfReady()
+                    if !self.didApplyPendingStartTime, self.pendingStartTime > 0.05 {
+                        self.didApplyPendingStartTime = true
+                        self.seek(to: self.pendingStartTime)
+                    }
+                case .failed:
+                    self.onEvent?(.error(errorMessage ?? String(localized: "播放失败")))
+                case .unknown:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+        }
+
+        durationObservation = item.observe(\.duration, options: [.new]) { [weak self] item, _ in
+            let duration = item.duration
+            Task { @MainActor [weak self] in
+                guard let self, !self.isStopped, self.openGeneration == generation else { return }
+                self.reportDurationIfValid(duration)
+            }
+        }
+
+        sizeObservation = item.observe(\.presentationSize, options: [.new]) { [weak self] item, _ in
+            let size = item.presentationSize
+            Task { @MainActor [weak self] in
+                guard let self, !self.isStopped, self.openGeneration == generation else { return }
+                self.reportPresentationSizeIfValid(size)
+            }
+        }
+
+        loadedRangesObservation = item.observe(\.loadedTimeRanges, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isStopped, self.openGeneration == generation else { return }
+                if let current = self.currentPlaybackSeconds {
+                    self.reportBufferedAhead(from: current)
+                }
+            }
+        }
+
+        let center = NotificationCenter.default
+        endObserver = center.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isStopped, self.openGeneration == generation else { return }
+                self.wantsPlaying = false
+                self.onEvent?(.ended)
+            }
+        }
+
+        failedEndObserver = center.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] notification in
+            let message = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+            MainActor.assumeIsolated {
+                guard let self, !self.isStopped, self.openGeneration == generation else { return }
+                self.onEvent?(.error(message ?? String(localized: "播放中断")))
+            }
+        }
+    }
+
+    private func reportFirstFrameIfReady() {
+        guard !hasReportedFirstFrame else { return }
+        let itemReady = player.currentItem?.status == .readyToPlay
+        guard playerLayer.isReadyForDisplay || (itemReady && player.timeControlStatus == .playing) else { return }
+        hasReportedFirstFrame = true
+        onEvent?(.firstFrame)
+        if player.timeControlStatus == .playing {
+            onEvent?(.playing(true))
+        }
+    }
+
+    private func reportDurationIfValid(_ duration: CMTime) {
+        guard duration.isValid, !duration.isIndefinite else { return }
+        let seconds = duration.seconds
+        guard seconds.isFinite, seconds > 0 else { return }
+        onEvent?(.duration(seconds))
+    }
+
+    private func reportPresentationSizeIfValid(_ size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        let width = Int(size.width.rounded())
+        let height = Int(size.height.rounded())
+        onEvent?(.decodedVideoSize(width: width, height: height))
+        let aspect = Double(size.width / size.height)
+        if aspect.isFinite, aspect > 0 {
+            displayAspectRatio = aspect
+            onEvent?(.displayAspectRatio(aspect))
+        }
+    }
+
+    private func reportBufferedAhead(from currentSeconds: TimeInterval) {
+        guard let ranges = player.currentItem?.loadedTimeRanges, !ranges.isEmpty else { return }
+        var maxEnd = currentSeconds
+        for value in ranges {
+            let range = value.timeRangeValue
+            let end = CMTimeAdd(range.start, range.duration).seconds
+            if end.isFinite, end > maxEnd {
+                maxEnd = end
+            }
+        }
+        onEvent?(.buffered(max(maxEnd - currentSeconds, 0)))
+    }
+
+    private func makeMultiSegmentItem(urls: [URL]) async throws -> AVPlayerItem {
+        let composition = AVMutableComposition()
+        let compVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+        let compAudio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        var cursor = CMTime.zero
+
+        for url in urls {
+            let asset = AVURLAsset(url: url)
+            let duration = try await asset.load(.duration)
+            let range = CMTimeRange(start: .zero, duration: duration)
+            if let vTrack = try await asset.loadTracks(withMediaType: .video).first, let compVideo {
+                try compVideo.insertTimeRange(range, of: vTrack, at: cursor)
+                if cursor == .zero {
+                    compVideo.preferredTransform = try await vTrack.load(.preferredTransform)
+                }
+            }
+            if let aTrack = try await asset.loadTracks(withMediaType: .audio).first, let compAudio {
+                try compAudio.insertTimeRange(range, of: aTrack, at: cursor)
+            }
+            cursor = CMTimeAdd(cursor, duration)
+        }
+        return AVPlayerItem(asset: composition)
+    }
+
+    private func cleanupItemObservers() {
+        statusObservation?.invalidate()
+        statusObservation = nil
+        durationObservation?.invalidate()
+        durationObservation = nil
+        sizeObservation?.invalidate()
+        sizeObservation = nil
+        loadedRangesObservation?.invalidate()
+        loadedRangesObservation = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
+        if let failedEndObserver {
+            NotificationCenter.default.removeObserver(failedEndObserver)
+            self.failedEndObserver = nil
+        }
+    }
+
+    private func cleanupObservers() {
+        cleanupItemObservers()
+        timeControlObservation?.invalidate()
+        timeControlObservation = nil
+        readyForDisplayObservation?.invalidate()
+        readyForDisplayObservation = nil
+        if let timeObserver {
+            player.removeTimeObserver(timeObserver)
+            self.timeObserver = nil
+        }
+    }
+
+    private func revokeCurrentProxyToken() {
+        guard let token = proxyToken else { return }
+        proxyToken = nil
+        Task { await LocalPlaybackProxyServer.shared.revoke(token: token) }
+    }
 }

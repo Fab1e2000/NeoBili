@@ -81,7 +81,6 @@ struct MineView: View {
         }
         .environment(\.videoTransitionNamespace, videoTransition)
         .actionFeedbackOverlay()
-        .miniPlayerHost(isActive: { isMinePresented }, transitionNamespace: videoTransition)
         .videoPagePresenter(isActive: { isMinePresented && nowPlaying.modalVideoPresenters.isEmpty }, namespace: videoTransition)
         // 二级及更深子页面或视频页展开时禁用外层「我的」fullScreenCover 的 zoom 退出手势，
         // 让右滑只由内层 NavigationStack 或视频页导航容器负责返回上一级。

@@ -215,7 +215,7 @@ final class PerformanceDemo {
                 try await Task.sleep(for: .seconds(2))
                 store.dismissVideoPage()
                 try await Task.sleep(for: .seconds(2))
-                guard store.isMiniPlayerPresented else { throw DemoError.failed("缩略播放器未出现") }
+                guard store.isMiniPlayerPresented else { throw DemoError.failed("小窗播放未出现") }
                 try await self.hold("缩略音频 A", seconds: 40)
                 // Diagnostic-only control reproduces the previous invisible video workload.
                 store.activeSession?.viewController.setVideoPresentation(.page)

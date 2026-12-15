@@ -18,7 +18,7 @@ struct PlaybackSettingsView: View {
             }
             Section("播放方式") {
                 Toggle("详情页直接播放", isOn: $detailAutoPlay)
-                Toggle("缩略播放器", isOn: $miniPlayerEnabled)
+                Toggle("小窗播放", isOn: $miniPlayerEnabled)
             }
             Section("手势") {
                 Toggle("反转上下滑", isOn: $reversed)

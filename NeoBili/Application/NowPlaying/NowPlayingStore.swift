@@ -17,7 +17,7 @@ private final class TransitionSourceSlot {
 }
 
 /// 视频、直播及详情页面的持久状态。
-/// 开启缩略播放器时，退出详情后继续播放；关闭时在退出转场完成后释放。
+/// 开启小窗播放时，播放中退出详情自动进入系统画中画；关闭、暂停或未开播退出时在转场完成后释放。
 @MainActor
 @Observable
 final class NowPlayingStore {
@@ -115,7 +115,10 @@ final class NowPlayingStore {
         get { presentationState.destination != nil }
         set { presentationState.destination = newValue ? .player : nil }
     }
-    private(set) var pendingPresentationID: UUID?
+    @ObservationIgnored weak var pipCoordinator: SystemPiPCoordinator?
+    @ObservationIgnored weak var castSession: CastSessionModel?
+    var settingsDefaults: UserDefaults { defaults }
+
     private(set) var modalVideoPresenters: [UUID] = []
     private(set) var isMiniPlayerPresented = false
 
@@ -127,13 +130,22 @@ final class NowPlayingStore {
     func unregisterModalVideoPresenter(_ id: UUID) {
         modalVideoPresenters.removeAll { $0 == id }
     }
-    /// 视频页缩放退出到底部附件后的短时间内，标签栏收缩时 UIKit 重建玻璃变形的位置会算错，
-    /// 缩略播放器整体偏向右下方压住搜索按钮。退出开始时暂停收缩，转场结束 0.5 秒后再恢复。
-    private(set) var holdsTabBarMinimize = false
-    @ObservationIgnored private var minimizeReleaseTask: Task<Void, Never>?
+
     private(set) var isVideoPageDismissalInProgress = false
     private(set) var isVideoPageInteractionInProgress = false
     private(set) var dismissalPlaybackPhase: InlineVideoPlaybackPhase?
+
+    private var isCastingActive: Bool { castSession?.isCastModeActive == true }
+
+    private var shouldKeepSessionOnDismiss: Bool {
+        PiPPolicy.inAppDismissMode(
+            miniPlayerEnabled: PlaybackWindowSettings.isEnabled(in: defaults),
+            hasMedia: hasMedia,
+            isPlaying: isPlaying || dismissalPlaybackPhase == .playing,
+            isLive: livePlayer != nil,
+            isCasting: isCastingActive
+        ) != nil
+    }
 
     var section: VideoPageSection = .description
     private(set) var awaitsPageEntrance = false
@@ -150,8 +162,6 @@ final class NowPlayingStore {
     /// 评论集合视图的实际滚动偏移。逐帧写入，放在不参与观察的盒子里，
     /// 避免滚动本身触发整页 body 重算。
     @ObservationIgnored private(set) var commentScrollBox = CommentScrollBox()
-
-    static let miniPlayerTransitionSourceID = "neobili.mini-player"
 
     /// Keep the entry identity for diagnostics; only the matching source moves.
     var transitionSourceID: String { presentationState.entrySourceID }
@@ -170,25 +180,10 @@ final class NowPlayingStore {
         return slot.source
     }
 
-    /// 进场直接从点击的卡片原地 zoom 展开；进入完成后，若开启缩略播放器则由
-    /// `videoPageDidAppear` 将退场目标切到底部迷你播放条。
+    /// 进场直接从点击的卡片原地 zoom 展开；如果当前有活跃的系统画中画，先以程序方式平滑收起。
     private func requestPageExpansion(from cardID: String) {
+        pipCoordinator?.stopProgrammatically(resumingForegroundPage: true)
         presentationState.prepareSource(cardID)
-        if cardID == Self.miniPlayerTransitionSourceID && !isExpanded {
-            isMiniPlayerPresented = true
-            activeSession?.surfacePresentation = .mini
-            pendingPresentationID = UUID()
-        } else {
-            pendingPresentationID = nil
-            activeSession?.surfacePresentation = .page
-            isMiniPlayerPresented = false
-            isExpanded = true
-        }
-    }
-
-    func miniPlayerSourceDidLayout(request: UUID) {
-        guard pendingPresentationID == request, hasMedia else { return }
-        pendingPresentationID = nil
         activeSession?.surfacePresentation = .page
         isMiniPlayerPresented = false
         isExpanded = true
@@ -353,8 +348,7 @@ final class NowPlayingStore {
               !isVideoPageDismissalInProgress else { return }
         awaitsPageEntrance = false
         entranceAspectRatio = nil
-        presentationState.completeEntrance(returningTo: PlaybackWindowSettings.isEnabled(in: defaults)
-            ? Self.miniPlayerTransitionSourceID : presentationState.entrySourceID)
+        presentationState.completeEntrance(returningTo: presentationState.entrySourceID)
     }
 
     /// UIKit begins the interactive transition before SwiftUI changes its binding.
@@ -375,6 +369,9 @@ final class NowPlayingStore {
         if cancelled, hasMedia {
             let wasDismissing = isVideoPageDismissalInProgress
             let resume = wasDismissing && dismissalPlaybackPhase == .playing
+            if wasDismissing {
+                pipCoordinator?.stopProgrammatically(resumingForegroundPage: true)
+            }
             isExpanded = true
             isMiniPlayerPresented = false
             isVideoPageDismissalInProgress = false
@@ -390,7 +387,8 @@ final class NowPlayingStore {
         }
     }
 
-    /// 小窗已提前位于停靠点，原生 zoom 退出时可以直接找到稳定的目标。
+    /// 退出播放页：播放中且开启小窗（或正在投屏）时保持会话并在转场结束后拉起系统画中画；
+    /// 否则立即暂停并在转场结束后释放会话。
     func dismissVideoPage() {
         guard !isVideoPageDismissalInProgress else { return }
         player?.savePlaybackProgress()
@@ -401,32 +399,57 @@ final class NowPlayingStore {
             isLoading: isLoading
         )
         isVideoPageDismissalInProgress = true
-        minimizeReleaseTask?.cancel()
-        holdsTabBarMinimize = true
-        let keepsMiniPlayer = PlaybackWindowSettings.isEnabled(in: defaults)
-        if !keepsMiniPlayer {
+        let keepsSession = shouldKeepSessionOnDismiss
+        if !keepsSession {
             livePlayer?.pause()
             player?.pause()
         }
-        // 缩放退出完成前，视频像素仍留在原页面，底部缩略图提供转场目标。
-        isMiniPlayerPresented = keepsMiniPlayer
+        isMiniPlayerPresented = keepsSession
         isExpanded = false
+        // 提交退出的同一帧立即启动系统画中画，与页面退场动画并行，避免等退场结束造成明显延迟。
+        if keepsSession {
+            pipCoordinator?.startInAppPiPIfNeeded()
+        }
     }
 
-    func expandMiniPlayer() {
-        pendingPresentationID = nil
+    func expandFromPiP() {
         guard hasMedia else { return }
         isVideoPageDismissalInProgress = false
         isVideoPageInteractionInProgress = false
         dismissalPlaybackPhase = nil
-        presentationState.prepareSource(Self.miniPlayerTransitionSourceID)
+        presentationState.prepareSource(presentationState.entrySourceID)
         activeSession?.surfacePresentation = .page
         isMiniPlayerPresented = false
         isExpanded = true
     }
 
+    func expandMiniPlayer() {
+        pipCoordinator?.stopProgrammatically(resumingForegroundPage: true)
+        expandFromPiP()
+    }
+
+    func pipDidBecomeActive() {
+        isMiniPlayerPresented = true
+        activeSession?.surfacePresentation = .mini
+    }
+
+    func pipDidBecomeInactive() {
+        if isExpanded {
+            activeSession?.surfacePresentation = .page
+            isMiniPlayerPresented = false
+        } else {
+            isMiniPlayerPresented = false
+        }
+    }
+
     func applyMiniPlayerSetting() {
-        if !PlaybackWindowSettings.isEnabled(in: defaults), !isExpanded, !isVideoPageDismissalInProgress { close() }
+        pipCoordinator?.syncState()
+        if !PlaybackWindowSettings.isEnabled(in: defaults),
+           !isExpanded,
+           !isVideoPageDismissalInProgress,
+           !isCastingActive {
+            close()
+        }
     }
 
     /// 关闭视频页并彻底停止播放。
@@ -435,12 +458,10 @@ final class NowPlayingStore {
     }
 
     private func close(cancellingOfflineOpen: Bool) {
+        pipCoordinator?.stopProgrammatically()
         releaseOffline(cancellingPendingOpen: cancellingOfflineOpen)
         awaitsPageEntrance = false
         entranceAspectRatio = nil
-        minimizeReleaseTask?.cancel()
-        holdsTabBarMinimize = false
-        pendingPresentationID = nil
         livePlayer?.stop()
         livePlayer = nil
         cancelLoads()
@@ -460,23 +481,13 @@ final class NowPlayingStore {
         dismissalPlaybackPhase = nil
     }
 
-    private func releaseTabBarMinimize(after delay: Duration) {
-        minimizeReleaseTask?.cancel()
-        minimizeReleaseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            self?.holdsTabBarMinimize = false
-        }
-    }
-
-    /// Called by fullScreenCover's onDismiss after the system animation ends.
+    /// Called after the system dismissal animation ends.
     /// The old dismissal callback may arrive after the user has tapped another
     /// card. In that case `open` has made the new page expanded again, so the
     /// stale callback must not tear down the new route and player.
     func finishDismissal() {
-        guard !isExpanded, pendingPresentationID == nil else { return }
-        releaseTabBarMinimize(after: .milliseconds(500))
-        guard PlaybackWindowSettings.isEnabled(in: defaults) else {
+        guard !isExpanded else { return }
+        guard shouldKeepSessionOnDismiss else {
             close(cancellingOfflineOpen: false)
             return
         }
@@ -486,6 +497,8 @@ final class NowPlayingStore {
         if hasMedia {
             activeSession?.surfacePresentation = .mini
             isMiniPlayerPresented = true
+            pipCoordinator?.startInAppPiPIfNeeded()
+            pipCoordinator?.ensureMediaParkedIfNeeded()
         } else {
             close()
         }

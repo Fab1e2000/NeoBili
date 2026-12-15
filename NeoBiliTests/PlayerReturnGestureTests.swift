@@ -273,7 +273,6 @@ final class PlayerReturnGestureTests: XCTestCase {
                     HomeView(isSelected: true, viewModel: viewModel)
                 }
             }
-            .tabMiniPlayerHost(isActive: { true }, transitionNamespace: ns)
             .videoPagePresenter(isActive: { true }, namespace: ns)
             .environment(\.videoTransitionNamespace, ns)
         }
@@ -359,13 +358,13 @@ final class PlayerReturnGestureTests: XCTestCase {
         )
         for _ in 0..<40 {
             if nav.viewControllers.count == 2,
-               store.activeTransitionSourceID == NowPlayingStore.miniPlayerTransitionSourceID {
+               store.activeTransitionSourceID == first.bvid {
                 break
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertEqual(nav.viewControllers.count, 2)
-        XCTAssertEqual(store.activeTransitionSourceID, NowPlayingStore.miniPlayerTransitionSourceID)
+        XCTAssertEqual(store.activeTransitionSourceID, first.bvid)
 
         store.dismissVideoPage()
         for _ in 0..<40 {

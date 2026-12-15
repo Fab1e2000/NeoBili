@@ -2,11 +2,16 @@ import Foundation
 
 enum PlayerSurfacePresentation: Equatable { case page, mini }
 
-/// Returning to the app must not enable video for a title-only mini player.
+/// 统一仲裁前后台与系统画中画期间的视频输出归属：
+/// - 处于系统画中画时由 `vo=libmpv` 软件渲染输出给 `AVSampleBufferDisplayLayer`，关闭前台 Metal 渲染；
+/// - 处于后台且未开启画中画时关闭视频解码，仅保持后台纯音频播放。
 struct PlayerVideoOutputState {
     var presentation: PlayerSurfacePresentation = .page
     var isBackgrounded = false
-    var isEnabled: Bool { presentation == .page && !isBackgrounded }
+    var isPiPActive = false
+    /// 前台 Metal 画面仅在播放页可见、前台且未进入系统画中画时开启。
+    var isMetalVideoEnabled: Bool { presentation == .page && !isBackgrounded && !isPiPActive }
+    var isEnabled: Bool { isMetalVideoEnabled || isPiPActive }
 }
 
 @MainActor

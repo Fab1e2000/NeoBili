@@ -2864,6 +2864,16 @@
         }
       }
     },
+    "小窗播放": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Picture in Picture"
+          }
+        }
+      }
+    },
     "尚无卡顿记录": {
       "localizations": {
         "en": {

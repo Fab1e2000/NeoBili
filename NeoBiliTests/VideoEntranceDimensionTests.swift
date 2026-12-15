@@ -64,7 +64,6 @@ final class VideoEntranceDimensionTests: XCTestCase {
         defer { store.close() }
 
         store.open(.init(bvid: "portrait", dimension: .init(width: 9, height: 16)), from: "card")
-        if let request = store.pendingPresentationID { store.miniPlayerSourceDidLayout(request: request) }
         store.videoPageDidAppear()
         for bvid in ["unknown-1", "unknown-2"] {
             store.openCommentVideo(.init(bvid: bvid))

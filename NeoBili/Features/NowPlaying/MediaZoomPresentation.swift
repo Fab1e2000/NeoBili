@@ -30,9 +30,8 @@ private struct MediaTransitionSourceModifier: ViewModifier {
         if usesUIKitZoom, let zoomSources {
             if id.isEmpty {
                 content
-            } else if hasExternalZoomSourceContainer || id == NowPlayingStore.miniPlayerTransitionSourceID {
-                // 首页已由外层 PersistentFeedHostingCell 提供 VideoZoomSourceContainerView；
-                // 迷你播放条位于系统标签栏附件内部，通过锚点向上定位整个附件容器。
+            } else if hasExternalZoomSourceContainer {
+                // 首页已由外层 PersistentFeedHostingCell 提供 VideoZoomSourceContainerView。
                 content.background {
                     VideoZoomSourceAnchor(id: id, registry: zoomSources)
                         .allowsHitTesting(false)

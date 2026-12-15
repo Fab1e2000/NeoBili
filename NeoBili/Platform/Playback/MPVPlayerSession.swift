@@ -1,10 +1,14 @@
-import NeoBiliDomain
+import AVFoundation
 import Foundation
+import NeoBiliDomain
 import UIKit
 
 @MainActor
 final class MPVPlayerSession {
     let viewController: MPVMetalViewController
+    var playerLayer: AVPlayerLayer { viewController.playerLayer }
+    var avPlayer: AVPlayer { viewController.player }
+
     /// 先切换渲染归属，再切换界面，旧页面的延迟布局不能抢回小窗画面。
     let surfaceOwnership = PlayerSurfaceOwnership()
     var surfacePresentation: PlayerSurfacePresentation {
@@ -14,6 +18,7 @@ final class MPVPlayerSession {
             viewController.setVideoPresentation(newValue)
         }
     }
+
     var onEvent: ((PlayerPlaybackEvent) -> Void)? {
         didSet {
             guard onEvent != nil else { viewController.onEvent = nil; return }
@@ -64,17 +69,16 @@ final class MPVPlayerSession {
         pendingPlaybackIntent = nil
         playTask?.cancel()
         let preparation = requestAudioFocus()
-        // Device and audio preparation run concurrently; UIKit may mount the
-        // lightweight host immediately, independently of either system operation.
-        await viewController.prepareForPlayback { openingID == id }
+        await viewController.prepareForPlayback { [weak self] in self?.openingID == id }
         if let preparation { await preparation.value }
         guard !isStopped, openingID == id else { throw CancellationError() }
-        openingID = nil
         if Task.isCancelled {
             releaseAudioFocus()
             throw CancellationError()
         }
-        viewController.open(source: source, startTime: pendingSeek ?? startTime)
+        try await viewController.open(source: source, startTime: pendingSeek ?? startTime)
+        guard !isStopped, openingID == id else { return }
+        openingID = nil
         viewController.setPlaybackRate(playbackRate)
         if let pendingPlaybackIntent {
             if pendingPlaybackIntent { viewController.play() } else { viewController.pause() }
@@ -84,7 +88,7 @@ final class MPVPlayerSession {
     func setPlaybackRate(_ rate: Double) {
         guard !isStopped, PlaybackSpeed.options.contains(rate) else { return }
         playbackRate = rate
-        if viewController.isViewLoaded { viewController.setPlaybackRate(rate) }
+        viewController.setPlaybackRate(rate)
     }
 
     func play() {
@@ -110,8 +114,6 @@ final class MPVPlayerSession {
         releaseAudioFocus()
     }
 
-    /// 退出手势的提交帧上异步暂停：UIKit 的 zoom 退出动画正要开始，这里
-    /// 不能让主线程同步等内核锁。
     func pauseAsync() {
         guard !isStopped else { return }
         if openingID != nil { pendingPlaybackIntent = false }
@@ -136,6 +138,13 @@ final class MPVPlayerSession {
         requestsAudio = false
         let audioSession = audioSession, owner = audioOwner
         viewController.stop { audioSession.release(owner); afterStopped?() }
+    }
+
+    var displayAspectRatio: Double? { viewController.currentDisplayAspectRatio }
+
+    func setPiPActive(_ active: Bool) {
+        guard !isStopped else { return }
+        viewController.setPiPActive(active)
     }
 
     func refreshAudioFocusIfNeeded() {

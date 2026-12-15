@@ -1,0 +1,881 @@
+import Foundation
+import NeoBiliData
+import NeoBiliDomain
+import Network
+import Synchronization
+
+/// 仅供本机 `AVPlayer` 使用的纯回环（`127.0.0.1`）轻量媒体代理：
+/// 1. 将 B 站分离的 DASH `.m4s`（在线与离线缓存）通过 `sidx` 零转码封装为 HLS v7 fMP4 播放列表；
+/// 2. 向上游 CDN 注入 `Referer` / `User-Agent`，完整透传 HTTP Range 实现秒级拖动；
+/// 3. 重写 B 站直播 `.m3u8`（含 fMP4 直播的 `#EXT-X-MAP` 与 `#EXT-X-KEY`），让 `AVPlayer` 直播原生 HLS。
+actor LocalPlaybackProxyServer {
+    static let shared = LocalPlaybackProxyServer()
+
+    struct PublishedPlayback: Sendable {
+        let token: String
+        let url: URL
+    }
+
+    private enum Route: Sendable {
+        case dashHLS(
+            masterPlaylist: Data,
+            videoPlaylist: Data,
+            audioPlaylist: Data?,
+            videoURL: URL,
+            audioURL: URL?,
+            videoInitRange: Range<UInt64>,
+            headers: [String: String]
+        )
+        case remoteMedia(url: URL, headers: [String: String], mimeType: String, isHLS: Bool)
+        case remoteDualTrackFallback(videoURL: URL, audioURL: URL?, headers: [String: String], startPosition: TimeInterval)
+    }
+
+    private struct ByteRange: Equatable, Sendable {
+        let start: Int64
+        let end: Int64
+        var length: Int64 { end - start + 1 }
+    }
+
+    private struct ParsedHTTPRequest: Sendable {
+        let method: String
+        let path: String
+        let headers: [String: String]
+    }
+
+    private final class ConnectionBox: @unchecked Sendable {
+        let connection: NWConnection
+        init(_ connection: NWConnection) { self.connection = connection }
+    }
+
+    private let queue = DispatchQueue(label: "com.elsterlee.NeoBili.playback-proxy", qos: .userInitiated)
+    private let upstreamSession: URLSession
+    private var listener: NWListener?
+    private var port: UInt16?
+    private var routes: [String: Route] = [:]
+    private var activeConnections: [UUID: Task<Void, Never>] = [:]
+
+    init(upstreamSession: URLSession? = nil) {
+        if let upstreamSession {
+            self.upstreamSession = upstreamSession
+        } else {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 15
+            config.timeoutIntervalForResource = 0
+            config.httpMaximumConnectionsPerHost = 8
+            self.upstreamSession = URLSession(configuration: config)
+        }
+    }
+
+    // MARK: - 路由发布与回收
+
+    func publish(
+        source: PlaybackSource,
+        referer: String,
+        startPosition: TimeInterval = 0
+    ) async throws -> PublishedPlayback {
+        let headers = [
+            "Referer": referer,
+            "User-Agent": BiliHeaders.userAgent
+        ]
+        let boundPort = try await ensureStarted()
+        let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+
+        let videoURL = source.video.primary
+        let audioURL = source.audio?.primary
+        let isHLS = Self.isLikelyHLS(videoURL)
+
+        if isHLS {
+            routes[token] = .remoteMedia(
+                url: videoURL,
+                headers: headers,
+                mimeType: "application/vnd.apple.mpegurl",
+                isHLS: true
+            )
+            let url = URL(string: "http://127.0.0.1:\(boundPort)/p/\(token)/live.m3u8")!
+            return PublishedPlayback(token: token, url: url)
+        }
+
+        if source.isDASH || audioURL != nil {
+            if let dashRoute = try await buildDASHRoute(videoURL: videoURL, audioURL: audioURL, headers: headers) {
+                routes[token] = dashRoute
+                let url = URL(string: "http://127.0.0.1:\(boundPort)/p/\(token)/master.m3u8")!
+                return PublishedPlayback(token: token, url: url)
+            }
+            // 极少数不含 sidx 的双轨流回退到无损实时混流。
+            routes[token] = .remoteDualTrackFallback(
+                videoURL: videoURL,
+                audioURL: audioURL,
+                headers: headers,
+                startPosition: startPosition
+            )
+            let url = URL(string: "http://127.0.0.1:\(boundPort)/p/\(token)/dash.mp4")!
+            return PublishedPlayback(token: token, url: url)
+        }
+
+        // 单轨合并 MP4（在线 durl）
+        routes[token] = .remoteMedia(
+            url: videoURL,
+            headers: headers,
+            mimeType: "video/mp4",
+            isHLS: false
+        )
+        let url = URL(string: "http://127.0.0.1:\(boundPort)/p/\(token)/media.mp4")!
+        return PublishedPlayback(token: token, url: url)
+    }
+
+    func revoke(token: String) {
+        routes.removeValue(forKey: token)
+    }
+
+    private func buildDASHRoute(
+        videoURL: URL,
+        audioURL: URL?,
+        headers: [String: String]
+    ) async throws -> Route? {
+        async let videoIndexTask = fetchSegmentIndex(for: videoURL, headers: headers)
+        async let audioIndexTask: MP4SegmentIndex? = {
+            guard let audioURL else { return nil }
+            return try await fetchSegmentIndex(for: audioURL, headers: headers)
+        }()
+
+        guard let videoIndex = try await videoIndexTask else { return nil }
+        let audioIndex = try await audioIndexTask
+        if audioURL != nil, audioIndex == nil {
+            return nil
+        }
+
+        let videoPlaylist = Data(MP4SegmentIndexParser.makeHLSMediaPlaylist(index: videoIndex, mediaURI: "video.m4s").utf8)
+        let audioPlaylist = audioIndex.map {
+            Data(MP4SegmentIndexParser.makeHLSMediaPlaylist(index: $0, mediaURI: "audio.m4s").utf8)
+        }
+        let masterPlaylist = Data(MP4SegmentIndexParser.makeHLSMasterPlaylist(hasAudio: audioPlaylist != nil).utf8)
+
+        return .dashHLS(
+            masterPlaylist: masterPlaylist,
+            videoPlaylist: videoPlaylist,
+            audioPlaylist: audioPlaylist,
+            videoURL: videoURL,
+            audioURL: audioURL,
+            videoInitRange: videoIndex.initOffset..<(videoIndex.initOffset + videoIndex.initSize),
+            headers: headers
+        )
+    }
+
+    private func fetchSegmentIndex(for url: URL, headers: [String: String]) async throws -> MP4SegmentIndex? {
+        var probeSize = 65_536
+        for _ in 0..<3 {
+            let data = try await readPrefixBytes(from: url, count: probeSize, headers: headers)
+            guard !data.isEmpty else { return nil }
+            switch MP4SegmentIndexParser.parse(headerData: data) {
+            case .parsed(let index):
+                return index
+            case .needsMoreBytes(let required):
+                guard required > data.count else { return nil }
+                probeSize = required
+            case .unavailable:
+                return nil
+            }
+        }
+        return nil
+    }
+
+    private func readPrefixBytes(from url: URL, count: Int, headers: [String: String]) async throws -> Data {
+        if url.isFileURL {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            return (try handle.read(upToCount: count)) ?? Data()
+        }
+        var request = URLRequest(url: url)
+        request.setValue("bytes=0-\(max(count - 1, 0))", forHTTPHeaderField: "Range")
+        for (key, value) in headers {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        let (data, response) = try await upstreamSession.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw PlayerSessionError.playbackFailed("HTTP \(http.statusCode)")
+        }
+        return data
+    }
+
+    // MARK: - 监听器生命周期
+
+    private func ensureStarted() async throws -> UInt16 {
+        if let port, listener != nil {
+            return port
+        }
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let newListener = try NWListener(using: parameters)
+
+        let boundPort: UInt16 = try await withCheckedThrowingContinuation { continuation in
+            let resumed = Atomic(false)
+            let claim: @Sendable () -> Bool = { !resumed.exchange(true, ordering: .sequentiallyConsistent) }
+            newListener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if claim() {
+                        if let rawPort = newListener.port?.rawValue, rawPort > 0 {
+                            continuation.resume(returning: rawPort)
+                        } else {
+                            continuation.resume(throwing: PlayerSessionError.playbackFailed("本地播放代理分配端口失败"))
+                        }
+                    }
+                case .failed(let error):
+                    if claim() {
+                        continuation.resume(throwing: error)
+                    }
+                case .cancelled:
+                    if claim() {
+                        continuation.resume(throwing: CancellationError())
+                    }
+                default:
+                    break
+                }
+            }
+            let session = upstreamSession
+            newListener.newConnectionHandler = { [weak self, weak newListener] connection in
+                let box = ConnectionBox(connection)
+                Task { [weak self, weak newListener] in
+                    guard let self, let newListener else {
+                        box.connection.cancel()
+                        return
+                    }
+                    await self.startConnection(box, from: newListener, upstreamSession: session)
+                }
+            }
+            newListener.start(queue: queue)
+        }
+        listener = newListener
+        port = boundPort
+        return boundPort
+    }
+
+    private func startConnection(_ box: ConnectionBox, from source: NWListener, upstreamSession: URLSession) {
+        guard listener === source else { box.connection.cancel(); return }
+        let id = UUID()
+        activeConnections[id] = Task.detached(priority: .userInitiated) { [weak self] in
+            let connection = box.connection
+            await withTaskCancellationHandler {
+                guard !Task.isCancelled else { return }
+                connection.start(queue: DispatchQueue.global(qos: .userInitiated))
+                await Self.handleConnection(connection, server: self, upstreamSession: upstreamSession)
+            } onCancel: {
+                box.connection.cancel()
+            }
+            connection.cancel()
+            await self?.removeConnection(id)
+        }
+    }
+
+    private func removeConnection(_ id: UUID) {
+        activeConnections.removeValue(forKey: id)
+    }
+
+    private func route(for token: String) -> Route? {
+        routes[token]
+    }
+
+    // MARK: - HTTP 请求分发
+
+    private static func handleConnection(
+        _ connection: NWConnection,
+        server: LocalPlaybackProxyServer?,
+        upstreamSession: URLSession
+    ) async {
+        guard let rawRequest = await readHTTPRequestHeader(from: connection),
+              let request = parseHTTPRequest(rawRequest) else {
+            return
+        }
+        let method = request.method.uppercased()
+        guard method == "GET" || method == "HEAD" else {
+            await sendSimpleResponse(connection, status: "405 Method Not Allowed")
+            return
+        }
+        let isHead = (method == "HEAD")
+        guard let components = URLComponents(string: request.path) else {
+            await sendSimpleResponse(connection, status: "400 Bad Request")
+            return
+        }
+        let parts = components.path.split(separator: "/").map(String.init)
+        guard parts.count >= 3, parts[0] == "p" else {
+            await sendSimpleResponse(connection, status: "404 Not Found")
+            return
+        }
+        let token = parts[1]
+        let leaf = parts[2]
+        guard let route = await server?.route(for: token) else {
+            await sendSimpleResponse(connection, status: "404 Not Found")
+            return
+        }
+
+        let hostHeader = request.headers["host"]
+        let proxyPrefix = hostHeader.map { "http://\($0)/p/\(token)" } ?? "/p/\(token)"
+
+        switch route {
+        case .dashHLS(let master, let videoM3U8, let audioM3U8, let videoURL, let audioURL, let videoInitRange, let headers):
+            switch leaf {
+            case "master.m3u8":
+                await sendStaticData(connection, data: master, contentType: "application/vnd.apple.mpegurl", isHead: isHead)
+            case "video.m3u8":
+                await sendStaticData(connection, data: videoM3U8, contentType: "application/vnd.apple.mpegurl", isHead: isHead)
+            case "audio.m3u8":
+                if let audioM3U8 {
+                    await sendStaticData(connection, data: audioM3U8, contentType: "application/vnd.apple.mpegurl", isHead: isHead)
+                } else {
+                    await sendSimpleResponse(connection, status: "404 Not Found")
+                }
+            case "video.m4s":
+                await serveMediaResource(
+                    connection: connection,
+                    url: videoURL,
+                    headers: headers,
+                    mimeType: "video/mp4",
+                    rangeHeader: request.headers["range"],
+                    isHead: isHead,
+                    patchHEV1InitRange: videoInitRange,
+                    upstreamSession: upstreamSession
+                )
+            case "audio.m4s":
+                if let audioURL {
+                    await serveMediaResource(
+                        connection: connection,
+                        url: audioURL,
+                        headers: headers,
+                        mimeType: "audio/mp4",
+                        rangeHeader: request.headers["range"],
+                        isHead: isHead,
+                        patchHEV1InitRange: nil,
+                        upstreamSession: upstreamSession
+                    )
+                } else {
+                    await sendSimpleResponse(connection, status: "404 Not Found")
+                }
+            default:
+                await sendSimpleResponse(connection, status: "404 Not Found")
+            }
+
+        case .remoteMedia(let remoteURL, let headers, let mimeType, let isHLS):
+            if leaf == "seg",
+               let encoded = components.queryItems?.first(where: { $0.name == "u" })?.value,
+               let targetURL = decodeBase64URL(encoded) {
+                let targetIsHLS = isLikelyHLS(targetURL)
+                await serveRemote(
+                    connection: connection,
+                    url: targetURL,
+                    headers: headers,
+                    defaultMimeType: guessMimeType(for: targetURL),
+                    isHLS: targetIsHLS,
+                    proxyPrefix: proxyPrefix,
+                    rangeHeader: request.headers["range"],
+                    isHead: isHead,
+                    patchHEV1InitRange: nil,
+                    upstreamSession: upstreamSession
+                )
+            } else {
+                await serveRemote(
+                    connection: connection,
+                    url: remoteURL,
+                    headers: headers,
+                    defaultMimeType: mimeType,
+                    isHLS: isHLS,
+                    proxyPrefix: proxyPrefix,
+                    rangeHeader: request.headers["range"],
+                    isHead: isHead,
+                    patchHEV1InitRange: nil,
+                    upstreamSession: upstreamSession
+                )
+            }
+
+        case .remoteDualTrackFallback(let videoURL, let audioURL, let headers, let startPosition):
+            await serveRemuxedDualTrack(
+                connection: connection,
+                videoURL: videoURL,
+                audioURL: audioURL,
+                headers: headers,
+                startPosition: startPosition,
+                isHead: isHead
+            )
+        }
+    }
+
+    private static func serveMediaResource(
+        connection: NWConnection,
+        url: URL,
+        headers: [String: String],
+        mimeType: String,
+        rangeHeader: String?,
+        isHead: Bool,
+        patchHEV1InitRange: Range<UInt64>?,
+        upstreamSession: URLSession
+    ) async {
+        if url.isFileURL {
+            await serveLocalFile(
+                connection: connection,
+                fileURL: url,
+                mimeType: mimeType,
+                rangeHeader: rangeHeader,
+                isHead: isHead,
+                patchHEV1InitRange: patchHEV1InitRange
+            )
+        } else {
+            await serveRemote(
+                connection: connection,
+                url: url,
+                headers: headers,
+                defaultMimeType: mimeType,
+                isHLS: false,
+                proxyPrefix: "",
+                rangeHeader: rangeHeader,
+                isHead: isHead,
+                patchHEV1InitRange: patchHEV1InitRange,
+                upstreamSession: upstreamSession
+            )
+        }
+    }
+
+    private static func serveLocalFile(
+        connection: NWConnection,
+        fileURL: URL,
+        mimeType: String,
+        rangeHeader: String?,
+        isHead: Bool,
+        patchHEV1InitRange: Range<UInt64>?
+    ) async {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+              let fileSize = (attrs[.size] as? NSNumber)?.int64Value,
+              fileSize > 0 else {
+            await sendSimpleResponse(connection, status: "404 Not Found")
+            return
+        }
+
+        let range: ByteRange
+        let isPartial: Bool
+        if let rangeHeader {
+            guard let parsed = parseByteRange(rangeHeader, totalLength: fileSize) else {
+                await sendSimpleResponse(
+                    connection,
+                    status: "416 Range Not Satisfiable",
+                    extraHeaders: ["Content-Range: bytes */\(fileSize)"]
+                )
+                return
+            }
+            range = parsed
+            isPartial = true
+        } else {
+            range = ByteRange(start: 0, end: fileSize - 1)
+            isPartial = false
+        }
+
+        var headerLines = [
+            isPartial ? "HTTP/1.1 206 Partial Content" : "HTTP/1.1 200 OK",
+            "Content-Type: \(mimeType)",
+            "Accept-Ranges: bytes",
+            "Content-Length: \(range.length)",
+            "Connection: close"
+        ]
+        if isPartial {
+            headerLines.append("Content-Range: bytes \(range.start)-\(range.end)/\(fileSize)")
+        }
+        let headerData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+        guard await send(connection, data: headerData), !isHead else { return }
+
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return }
+        defer { try? handle.close() }
+        do {
+            try handle.seek(toOffset: UInt64(range.start))
+            // 若本次请求正好是 init 分片，小体积直接读出并按需修正 hev1 -> hvc1。
+            if let initRange = patchHEV1InitRange,
+               UInt64(range.start) == initRange.lowerBound,
+               UInt64(range.end + 1) == initRange.upperBound,
+               range.length <= 262_144 {
+                if var data = try handle.read(upToCount: Int(range.length)), !data.isEmpty {
+                    patchHEV1ToHVC1IfNeeded(&data)
+                    _ = await send(connection, data: data)
+                }
+                return
+            }
+            var remaining = range.length
+            let chunkSize = 65_536
+            while remaining > 0, !Task.isCancelled {
+                let toRead = Int(min(Int64(chunkSize), remaining))
+                guard let chunk = try handle.read(upToCount: toRead), !chunk.isEmpty else { break }
+                guard await send(connection, data: chunk) else { break }
+                remaining -= Int64(chunk.count)
+            }
+        } catch {
+            return
+        }
+    }
+
+    private static func serveRemote(
+        connection: NWConnection,
+        url: URL,
+        headers: [String: String],
+        defaultMimeType: String,
+        isHLS: Bool,
+        proxyPrefix: String,
+        rangeHeader: String?,
+        isHead: Bool,
+        patchHEV1InitRange: Range<UInt64>?,
+        upstreamSession: URLSession
+    ) async {
+        var req = URLRequest(url: url)
+        req.httpMethod = (isHead && !isHLS) ? "HEAD" : "GET"
+        for (key, value) in headers {
+            req.setValue(value, forHTTPHeaderField: key)
+        }
+        if let rangeHeader, !isHLS {
+            req.setValue(rangeHeader, forHTTPHeaderField: "Range")
+        }
+
+        if isHLS {
+            do {
+                let (data, response) = try await upstreamSession.data(for: req)
+                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    await sendSimpleResponse(connection, status: "502 Bad Gateway")
+                    return
+                }
+                let baseURL = http.url ?? url
+                let rawText = String(decoding: data, as: UTF8.self)
+                let rewritten = rewriteHLSPlaylist(rawText, baseURL: baseURL, proxyPrefix: proxyPrefix)
+                await sendStaticData(
+                    connection,
+                    data: Data(rewritten.utf8),
+                    contentType: "application/vnd.apple.mpegurl",
+                    isHead: isHead
+                )
+            } catch {
+                await sendSimpleResponse(connection, status: "502 Bad Gateway")
+            }
+            return
+        }
+
+        // 若是 init 分片的小请求，直接读取并按需修正 hev1 -> hvc1。
+        let isInitPatchCandidate: Bool = {
+            guard let initRange = patchHEV1InitRange, let rangeHeader else { return false }
+            let expected = "bytes=\(initRange.lowerBound)-\(initRange.upperBound - 1)"
+            return rangeHeader.trimmingCharacters(in: .whitespaces).lowercased() == expected
+                && (initRange.upperBound - initRange.lowerBound) <= 262_144
+        }()
+
+        if isInitPatchCandidate && !isHead {
+            do {
+                let (rawData, response) = try await upstreamSession.data(for: req)
+                guard let http = response as? HTTPURLResponse else {
+                    await sendSimpleResponse(connection, status: "502 Bad Gateway")
+                    return
+                }
+                var data = rawData
+                if (200...299).contains(http.statusCode) {
+                    patchHEV1ToHVC1IfNeeded(&data)
+                }
+                var headerLines = [
+                    "HTTP/1.1 \(http.statusCode) \(HTTPURLResponse.localizedString(forStatusCode: http.statusCode))",
+                    "Content-Type: \(http.value(forHTTPHeaderField: "Content-Type") ?? defaultMimeType)",
+                    "Accept-Ranges: bytes",
+                    "Content-Length: \(data.count)",
+                    "Connection: close"
+                ]
+                if let cr = http.value(forHTTPHeaderField: "Content-Range") {
+                    headerLines.append("Content-Range: \(cr)")
+                }
+                let head = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+                guard await send(connection, data: head) else { return }
+                _ = await send(connection, data: data)
+            } catch {
+                await sendSimpleResponse(connection, status: "502 Bad Gateway")
+            }
+            return
+        }
+
+        do {
+            let (bytes, response) = try await upstreamSession.bytes(for: req)
+            guard let http = response as? HTTPURLResponse else {
+                await sendSimpleResponse(connection, status: "502 Bad Gateway")
+                return
+            }
+            let statusLine = "HTTP/1.1 \(http.statusCode) \(HTTPURLResponse.localizedString(forStatusCode: http.statusCode))"
+            var headerLines = [
+                statusLine,
+                "Content-Type: \(http.value(forHTTPHeaderField: "Content-Type") ?? defaultMimeType)",
+                "Accept-Ranges: bytes",
+                "Connection: close"
+            ]
+            if let cl = http.value(forHTTPHeaderField: "Content-Length") {
+                headerLines.append("Content-Length: \(cl)")
+            }
+            if let cr = http.value(forHTTPHeaderField: "Content-Range") {
+                headerLines.append("Content-Range: \(cr)")
+            }
+            let headerData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+            guard await send(connection, data: headerData), !isHead else { return }
+
+            var buffer = Data()
+            buffer.reserveCapacity(65_536)
+            for try await byte in bytes {
+                if Task.isCancelled { break }
+                buffer.append(byte)
+                if buffer.count >= 65_536 {
+                    guard await send(connection, data: buffer) else { return }
+                    buffer.removeAll(keepingCapacity: true)
+                }
+            }
+            if !buffer.isEmpty, !Task.isCancelled {
+                _ = await send(connection, data: buffer)
+            }
+        } catch {
+            await sendSimpleResponse(connection, status: "502 Bad Gateway")
+        }
+    }
+
+    private static func serveRemuxedDualTrack(
+        connection: NWConnection,
+        videoURL: URL,
+        audioURL: URL?,
+        headers: [String: String],
+        startPosition: TimeInterval,
+        isHead: Bool
+    ) async {
+        let header = [
+            "HTTP/1.1 200 OK",
+            "Content-Type: video/mp4",
+            "Transfer-Encoding: chunked",
+            "Cache-Control: no-cache",
+            "Connection: close"
+        ].joined(separator: "\r\n") + "\r\n\r\n"
+        guard await send(connection, data: Data(header.utf8)), !isHead else { return }
+
+        let cancelled = Atomic(false)
+        let sendFailed = Atomic(false)
+        let result: Result<Void, Error> = await withTaskCancellationHandler {
+            await Task.detached(priority: .userInitiated) {
+                Result {
+                    try DASHCastRemuxer.stream(
+                        videoURL: videoURL,
+                        audioURL: audioURL,
+                        headers: headers,
+                        startPosition: startPosition,
+                        isCancelled: { cancelled.load(ordering: .acquiring) || sendFailed.load(ordering: .acquiring) },
+                        onChunk: { chunk in
+                            guard !cancelled.load(ordering: .acquiring),
+                                  !sendFailed.load(ordering: .acquiring) else { return false }
+                            let framed = encodeChunked(chunk)
+                            let ok = sendSynchronously(connection, data: framed)
+                            if !ok { sendFailed.store(true, ordering: .releasing) }
+                            return ok
+                        }
+                    )
+                }
+            }.value
+        } onCancel: {
+            cancelled.store(true, ordering: .releasing)
+            connection.cancel()
+        }
+        if case .success = result, !cancelled.load(ordering: .acquiring), !sendFailed.load(ordering: .acquiring) {
+            _ = await send(connection, data: Data("0\r\n\r\n".utf8))
+        }
+    }
+
+    // MARK: - HLS 重写与 HEV1 兼容补丁
+
+    /// 重写直播 `.m3u8`：同时改写独立分片/子列表行，以及 `#EXT-X-MAP:URI="..."`、`#EXT-X-KEY:URI="..."` 中的 URI。
+    static func rewriteHLSPlaylist(_ content: String, baseURL: URL, proxyPrefix: String) -> String {
+        let lines = content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        var output: [String] = []
+        output.reserveCapacity(lines.count)
+        for rawLine in lines {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty {
+                output.append("")
+            } else if line.hasPrefix("#") {
+                if line.contains("URI=\"") {
+                    output.append(rewriteURIAttribute(in: line, baseURL: baseURL, proxyPrefix: proxyPrefix))
+                } else {
+                    output.append(line)
+                }
+            } else if let resolved = URL(string: line, relativeTo: baseURL)?.absoluteURL {
+                output.append("\(proxyPrefix)/seg?u=\(encodeBase64URL(resolved.absoluteString))")
+            } else {
+                output.append(line)
+            }
+        }
+        return output.joined(separator: "\n") + "\n"
+    }
+
+    private static func rewriteURIAttribute(in line: String, baseURL: URL, proxyPrefix: String) -> String {
+        guard let uriRange = line.range(of: "URI=\"") else { return line }
+        let valueStart = uriRange.upperBound
+        guard let closingQuote = line[valueStart...].firstIndex(of: "\"") else { return line }
+        let rawURI = String(line[valueStart..<closingQuote])
+        guard let resolved = URL(string: rawURI, relativeTo: baseURL)?.absoluteURL else { return line }
+        let proxied = "\(proxyPrefix)/seg?u=\(encodeBase64URL(resolved.absoluteString))"
+        return String(line[..<valueStart]) + proxied + String(line[closingQuote...])
+    }
+
+    /// 苹果 `AVPlayer` 在 HLS fMP4 中要求 HEVC 采样项标记为 `hvc1`；
+    /// B 站部分 HEVC DASH 轨道在 init 段的 `stsd` 中写的是 `hev1`（但已含 `hvcC`），此处原地替换为 `hvc1`。
+    static func patchHEV1ToHVC1IfNeeded(_ data: inout Data) {
+        let needle = Data("hev1".utf8)
+        let replacement = Data("hvc1".utf8)
+        guard data.count >= 16 else { return }
+        var searchStart = data.startIndex
+        while let range = data.range(of: needle, options: [], in: searchStart..<data.endIndex) {
+            // 仅在 box size 字段后（有效 4 字节对齐的 box type 位）替换，避免误伤无关字节。
+            if range.lowerBound >= data.startIndex + 4 {
+                data.replaceSubrange(range, with: replacement)
+            }
+            searchStart = range.upperBound
+        }
+    }
+
+    // MARK: - HTTP 辅助工具
+
+    private static func isLikelyHLS(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if ext == "m3u8" || ext == "m3u" { return true }
+        return url.absoluteString.lowercased().contains(".m3u8")
+    }
+
+    private static func guessMimeType(for url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "m3u8", "m3u": return "application/vnd.apple.mpegurl"
+        case "ts": return "video/mp2t"
+        case "m4s", "mp4": return "video/mp4"
+        default: return "application/octet-stream"
+        }
+    }
+
+    private static func parseByteRange(_ header: String, totalLength: Int64) -> ByteRange? {
+        let trimmed = header.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard trimmed.hasPrefix("bytes=") else { return nil }
+        let spec = trimmed.dropFirst("bytes=".count).split(separator: ",").first.map(String.init) ?? ""
+        let parts = spec.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2 else { return nil }
+        if parts[0].isEmpty {
+            guard let suffix = Int64(parts[1]), suffix > 0 else { return nil }
+            let start = max(0, totalLength - suffix)
+            return ByteRange(start: start, end: totalLength - 1)
+        }
+        guard let start = Int64(parts[0]), start >= 0, start < totalLength else { return nil }
+        let end: Int64
+        if parts[1].isEmpty {
+            end = totalLength - 1
+        } else {
+            guard let parsedEnd = Int64(parts[1]), parsedEnd >= start else { return nil }
+            end = min(parsedEnd, totalLength - 1)
+        }
+        return ByteRange(start: start, end: end)
+    }
+
+    private static func parseHTTPRequest(_ raw: String) -> ParsedHTTPRequest? {
+        let lines = raw.components(separatedBy: "\r\n")
+        guard let firstLine = lines.first else { return nil }
+        let tokens = firstLine.split(separator: " ")
+        guard tokens.count >= 2 else { return nil }
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() where !line.isEmpty {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            headers[key] = val
+        }
+        return ParsedHTTPRequest(method: String(tokens[0]), path: String(tokens[1]), headers: headers)
+    }
+
+    private static func readHTTPRequestHeader(from connection: NWConnection) async -> String? {
+        var accumulated = Data()
+        let delimiter = Data("\r\n\r\n".utf8)
+        while accumulated.count < 32_768 {
+            let chunk: Data? = await withCheckedContinuation { continuation in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, isComplete, error in
+                    if let data, !data.isEmpty {
+                        continuation.resume(returning: data)
+                    } else if isComplete || error != nil {
+                        continuation.resume(returning: nil)
+                    } else {
+                        continuation.resume(returning: Data())
+                    }
+                }
+            }
+            guard let chunk else { break }
+            accumulated.append(chunk)
+            if let range = accumulated.range(of: delimiter) {
+                return String(decoding: accumulated[..<range.lowerBound], as: UTF8.self)
+            }
+        }
+        return nil
+    }
+
+    private static func sendStaticData(
+        _ connection: NWConnection,
+        data: Data,
+        contentType: String,
+        isHead: Bool
+    ) async {
+        let header = [
+            "HTTP/1.1 200 OK",
+            "Content-Type: \(contentType)",
+            "Content-Length: \(data.count)",
+            "Cache-Control: no-cache",
+            "Connection: close"
+        ].joined(separator: "\r\n") + "\r\n\r\n"
+        guard await send(connection, data: Data(header.utf8)), !isHead else { return }
+        _ = await send(connection, data: data)
+    }
+
+    private static func sendSimpleResponse(
+        _ connection: NWConnection,
+        status: String,
+        extraHeaders: [String] = []
+    ) async {
+        let lines = ["HTTP/1.1 \(status)", "Content-Length: 0", "Connection: close"] + extraHeaders
+        _ = await send(connection, data: Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8))
+    }
+
+    private static func send(_ connection: NWConnection, data: Data) async -> Bool {
+        await withCheckedContinuation { continuation in
+            connection.send(content: data, completion: .contentProcessed { error in
+                continuation.resume(returning: error == nil)
+            })
+        }
+    }
+
+    private static func sendSynchronously(_ connection: NWConnection, data: Data) -> Bool {
+        let semaphore = DispatchSemaphore(value: 0)
+        let ok = Atomic(false)
+        connection.send(content: data, completion: .contentProcessed { error in
+            ok.store(error == nil, ordering: .releasing)
+            semaphore.signal()
+        })
+        semaphore.wait()
+        return ok.load(ordering: .acquiring)
+    }
+
+    private static func encodeChunked(_ data: Data) -> Data {
+        var framed = Data("\(String(data.count, radix: 16))\r\n".utf8)
+        framed.append(data)
+        framed.append(Data("\r\n".utf8))
+        return framed
+    }
+
+    private static func encodeBase64URL(_ string: String) -> String {
+        Data(string.utf8)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private static func decodeBase64URL(_ encoded: String) -> URL? {
+        var base64 = encoded
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let rem = base64.count % 4
+        if rem != 0 {
+            base64.append(String(repeating: "=", count: 4 - rem))
+        }
+        guard let data = Data(base64Encoded: base64),
+              let string = String(data: data, encoding: .utf8) else { return nil }
+        return URL(string: string)
+    }
+}
