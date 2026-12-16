@@ -1,21 +1,18 @@
 import NeoBiliDomain
 import SwiftUI
 
-/// 应用内自绘可拖拽悬浮视频小窗：
-/// - 点播/离线/直播直接复用同一 `AVPlayerLayer`（`presentation: .mini`），切入切出 0 卡顿；
-/// - 默认纯净视频播放，无常驻按钮与暗角遮罩；
-/// - 单击呼出/收起控件（暂停/播放、回到视频页、关闭），播放中自动淡出；
-/// - 双击在标准与放大两档尺寸间平滑切换；单指自由拖动，松手磁性吸附到四个安全角落。
+/// 应用内悬浮视频小窗内容视图：
+/// - 卡片定位、拖动、弹簧吸附、键盘避让与圆角投影全部由 `FloatingMiniPlayerWindowController` 原生驱动；
+/// - 本视图只负责视频画面、默认纯净展示、单击呼出控件（暂停/播放、回到视频页、关闭）与双击切换尺寸。
 struct FloatingMiniPlayerView: View {
     let store: NowPlayingStore
     let castSession: CastSessionModel
     let positionStore: FloatingMiniPlayerPositionStore
     let pipCoordinator: SystemPiPCoordinator
-    let onHitRectChange: (CGRect) -> Void
     var onVisibilityChange: (Bool, Bool) -> Void = { _, _ in }
+    var onLayoutInputsChange: (Bool) -> Void = { _ in }
+    var onRegisterDragBeganHandler: (@escaping () -> Void) -> Void = { _ in }
 
-    @State private var dragOffset: CGSize = .zero
-    @State private var isDragging = false
     @State private var controlsVisible = false
     @State private var controlsAutoHideTask: Task<Void, Never>?
 
@@ -58,105 +55,68 @@ struct FloatingMiniPlayerView: View {
         return store.isPlaying
     }
 
-    var body: some View {
-        GeometryReader { geometry in
-            let safeTop = geometry.safeAreaInsets.top
-            let safeBottom = geometry.safeAreaInsets.bottom
-            let fullSize = CGSize(
-                width: geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing,
-                height: geometry.size.height + safeTop + safeBottom
-            )
-            let safeBounds = FloatingMiniPlayerLayout.safeBounds(
-                in: fullSize,
-                safeAreaTop: safeTop,
-                safeAreaBottom: safeBottom
-            )
-            let targetFrame = FloatingMiniPlayerLayout.frame(
-                for: positionStore.corner,
-                in: fullSize,
-                safeAreaTop: safeTop,
-                safeAreaBottom: safeBottom,
-                aspectRatio: displayAspectRatio,
-                isCasting: isCasting,
-                sizePreset: positionStore.sizePreset
-            )
-            let rawCenter = CGPoint(
-                x: targetFrame.midX + dragOffset.width,
-                y: targetFrame.midY + dragOffset.height
-            )
-            let activeCenter = isDragging
-                ? FloatingMiniPlayerLayout.clampedCenter(rawCenter, cardSize: targetFrame.size, in: safeBounds)
-                : CGPoint(x: targetFrame.midX, y: targetFrame.midY)
-            let activeRect = CGRect(
-                x: activeCenter.x - targetFrame.width / 2,
-                y: activeCenter.y - targetFrame.height / 2,
-                width: targetFrame.width,
-                height: targetFrame.height
-            )
-
-            ZStack(alignment: .topLeading) {
-                if isMounted {
-                    cardContent
-                        .frame(width: targetFrame.width, height: targetFrame.height)
-                        .clipShape(RoundedRectangle(cornerRadius: FloatingMiniPlayerLayout.cornerRadius, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: FloatingMiniPlayerLayout.cornerRadius, style: .continuous)
-                                .strokeBorder(.white.opacity(0.22), lineWidth: 0.5)
-                                .allowsHitTesting(false)
-                        }
-                        .shadow(color: .black.opacity(0.32), radius: 14, x: 0, y: 6)
-                        .scaleEffect(isDragging ? 1.03 : 1.0)
-                        .position(activeCenter)
-                        .gesture(dragGesture(targetFrame: targetFrame, safeBounds: safeBounds))
-                }
-            }
-            .frame(width: fullSize.width, height: fullSize.height)
-            .ignoresSafeArea()
-            .animation(.spring(response: 0.34, dampingFraction: 0.82), value: positionStore.corner)
-            .animation(.spring(response: 0.32, dampingFraction: 0.84), value: positionStore.sizePreset)
-            .onAppear {
-                onVisibilityChange(isMounted, isVisuallyActive)
-                updateHitRect(isVisuallyActive ? activeRect : .zero)
-            }
-            .onDisappear {
-                cancelControlsAutoHide()
-            }
-            .onChange(of: isMounted) { _, mounted in
-                if !mounted {
-                    dragOffset = .zero
-                    isDragging = false
-                    controlsVisible = false
-                    cancelControlsAutoHide()
-                }
-                onVisibilityChange(mounted, isVisuallyActive)
-                updateHitRect(isVisuallyActive ? activeRect : .zero)
-            }
-            .onChange(of: isVisuallyActive) { _, active in
-                if !active {
-                    controlsVisible = false
-                    cancelControlsAutoHide()
-                }
-                onVisibilityChange(isMounted, active)
-                updateHitRect(active ? activeRect : .zero)
-            }
-            .onChange(of: activeRect) { _, rect in
-                updateHitRect(isVisuallyActive ? rect : .zero)
-            }
-            .onChange(of: isPlayingForControls) { _, playing in
-                guard controlsVisible else { return }
-                if playing {
-                    scheduleControlsAutoHide(after: Self.postResumeAutoHideDelay)
-                } else {
-                    cancelControlsAutoHide()
-                }
-            }
-        }
-        .ignoresSafeArea()
+    private struct LayoutToken: Equatable {
+        let sizePreset: MiniPlayerSizePreset
+        let aspectBucket: Int
+        let isCasting: Bool
     }
 
-    private func updateHitRect(_ rect: CGRect) {
-        positionStore.currentHitRect = rect
-        onHitRectChange(rect)
+    private var layoutToken: LayoutToken {
+        let bucket = displayAspectRatio.map { Int(($0 * 100).rounded()) } ?? 0
+        return LayoutToken(
+            sizePreset: positionStore.sizePreset,
+            aspectBucket: bucket,
+            isCasting: isCasting
+        )
+    }
+
+    var body: some View {
+        ZStack {
+            if isMounted {
+                cardContent
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            onRegisterDragBeganHandler {
+                guard controlsVisible else { return }
+                controlsVisible = false
+                cancelControlsAutoHide()
+            }
+            onVisibilityChange(isMounted, isVisuallyActive)
+            onLayoutInputsChange(false)
+        }
+        .onDisappear {
+            cancelControlsAutoHide()
+        }
+        .onChange(of: isMounted) { _, mounted in
+            if !mounted {
+                controlsVisible = false
+                cancelControlsAutoHide()
+            }
+            onVisibilityChange(mounted, isVisuallyActive)
+            if mounted {
+                onLayoutInputsChange(false)
+            }
+        }
+        .onChange(of: isVisuallyActive) { _, active in
+            if !active {
+                controlsVisible = false
+                cancelControlsAutoHide()
+            }
+            onVisibilityChange(isMounted, active)
+        }
+        .onChange(of: layoutToken) { _, _ in
+            onLayoutInputsChange(isVisuallyActive)
+        }
+        .onChange(of: isPlayingForControls) { _, playing in
+            guard controlsVisible else { return }
+            if playing {
+                scheduleControlsAutoHide(after: Self.postResumeAutoHideDelay)
+            } else {
+                cancelControlsAutoHide()
+            }
+        }
     }
 
     @ViewBuilder
@@ -195,14 +155,8 @@ struct FloatingMiniPlayerView: View {
 
     private var cardTapGesture: some Gesture {
         TapGesture(count: 2)
-            .onEnded {
-                guard !isDragging else { return }
-                handleDoubleTapResize()
-            }
-            .exclusively(before: TapGesture(count: 1).onEnded {
-                guard !isDragging else { return }
-                handleSingleTapControls()
-            })
+            .onEnded { handleDoubleTapResize() }
+            .exclusively(before: TapGesture(count: 1).onEnded { handleSingleTapControls() })
     }
 
     private var controlsOverlay: some View {
@@ -319,32 +273,6 @@ struct FloatingMiniPlayerView: View {
         }
     }
 
-    private func dragGesture(targetFrame: CGRect, safeBounds: CGRect) -> some Gesture {
-        DragGesture(minimumDistance: 6, coordinateSpace: .global)
-            .onChanged { value in
-                if !isDragging {
-                    isDragging = true
-                    if controlsVisible {
-                        controlsVisible = false
-                        cancelControlsAutoHide()
-                    }
-                }
-                dragOffset = value.translation
-            }
-            .onEnded { value in
-                let predictedCenter = CGPoint(
-                    x: targetFrame.midX + value.predictedEndTranslation.width,
-                    y: targetFrame.midY + value.predictedEndTranslation.height
-                )
-                let snapped = FloatingMiniPlayerLayout.nearestCorner(to: predictedCenter, in: safeBounds)
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                    positionStore.corner = snapped
-                    dragOffset = .zero
-                    isDragging = false
-                }
-            }
-    }
-
     private func handleSingleTapControls() {
         let nextVisible = !controlsVisible
         controlsVisible = nextVisible
@@ -361,9 +289,7 @@ struct FloatingMiniPlayerView: View {
 
     private func handleDoubleTapResize() {
         AppHaptics.selection()
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-            positionStore.toggleSize()
-        }
+        positionStore.toggleSize()
         if controlsVisible && isPlayingForControls && !isLoadingForControls {
             scheduleControlsAutoHide(after: Self.controlsAutoHideDelay)
         }

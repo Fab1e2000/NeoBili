@@ -452,13 +452,15 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         let safeBottom = hostView.window?.safeAreaInsets.bottom ?? hostView.safeAreaInsets.bottom
         let containerSize = hostView.window?.bounds.size ?? hostView.bounds.size
         let targetFrame = FloatingMiniPlayerLayout.frame(
-            for: nowPlaying.miniPlayerPosition.corner,
+            edge: nowPlaying.miniPlayerPosition.edge,
+            verticalRatio: nowPlaying.miniPlayerPosition.verticalRatio,
             in: containerSize,
             safeAreaTop: safeTop,
             safeAreaBottom: safeBottom,
             aspectRatio: nowPlaying.miniPlayerAspectRatio,
             isCasting: nowPlaying.isCastingActive,
-            sizePreset: nowPlaying.miniPlayerPosition.sizePreset
+            sizePreset: nowPlaying.miniPlayerPosition.sizePreset,
+            keyboardOverlap: nowPlaying.miniPlayerPosition.keyboardOverlap
         )
         if miniPlayerZoomAnchorView.superview !== hostView {
             miniPlayerZoomAnchorView.removeFromSuperview()

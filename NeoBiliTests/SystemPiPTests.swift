@@ -171,6 +171,134 @@ final class SystemPiPTests: XCTestCase {
         XCTAssertEqual(MiniPlayerSizePreset.load(from: defaults), .standard)
     }
 
+    func testFloatingMiniPlayerFreeVerticalDockingAndKeyboardAvoidance() {
+        let defaults = makeDefaults()
+        let store = FloatingMiniPlayerPositionStore(defaults: defaults)
+        XCTAssertEqual(store.edge, .trailing)
+        XCTAssertEqual(store.verticalRatio, 1, accuracy: 0.001)
+
+        let container = CGSize(width: 393, height: 852)
+        let baseBounds = FloatingMiniPlayerLayout.safeBounds(in: container, safeAreaTop: 59, safeAreaBottom: 34)
+        let cardSize = FloatingMiniPlayerLayout.size(forAspectRatio: 16.0 / 9.0, isCasting: false)
+
+        // 1. 拖到左侧中部松手：吸附到左侧边缘并保留中部纵向比例（而非硬拉回角落）。
+        let midLeft = CGPoint(x: 90, y: baseBounds.midY)
+        let docked = FloatingMiniPlayerLayout.dockedPosition(
+            for: midLeft,
+            cardSize: cardSize,
+            in: baseBounds,
+            activeBounds: baseBounds
+        )
+        XCTAssertEqual(docked.edge, .leading)
+        XCTAssertEqual(docked.verticalRatio, 0.5, accuracy: 0.02)
+
+        store.updateDock(edge: docked.edge, verticalRatio: docked.verticalRatio)
+        let reloaded = FloatingMiniPlayerPositionStore(defaults: defaults)
+        XCTAssertEqual(reloaded.edge, .leading)
+        XCTAssertEqual(reloaded.verticalRatio, docked.verticalRatio, accuracy: 0.001)
+
+        // 2. 停靠在底部时键盘弹出（336pt）：小窗自动抬升到键盘上方；用户偏好的 verticalRatio 保持不变。
+        let normalBottom = FloatingMiniPlayerLayout.frame(
+            edge: .trailing,
+            verticalRatio: 1,
+            in: container,
+            safeAreaTop: 59,
+            safeAreaBottom: 34,
+            aspectRatio: 16.0 / 9.0,
+            isCasting: false,
+            keyboardOverlap: 0
+        )
+        let keyboardBottom = FloatingMiniPlayerLayout.frame(
+            edge: .trailing,
+            verticalRatio: 1,
+            in: container,
+            safeAreaTop: 59,
+            safeAreaBottom: 34,
+            aspectRatio: 16.0 / 9.0,
+            isCasting: false,
+            keyboardOverlap: 336
+        )
+        XCTAssertLessThan(keyboardBottom.maxY, normalBottom.maxY)
+        XCTAssertLessThanOrEqual(
+            keyboardBottom.maxY,
+            container.height - 336 - FloatingMiniPlayerLayout.verticalMargin + 0.5
+        )
+
+        // 3. 停靠在顶部时键盘弹出：不与键盘重叠，纵坐标保持纹丝不动。
+        let normalTop = FloatingMiniPlayerLayout.frame(
+            edge: .leading,
+            verticalRatio: 0,
+            in: container,
+            safeAreaTop: 59,
+            safeAreaBottom: 34,
+            aspectRatio: 16.0 / 9.0,
+            isCasting: false,
+            keyboardOverlap: 0
+        )
+        let keyboardTop = FloatingMiniPlayerLayout.frame(
+            edge: .leading,
+            verticalRatio: 0,
+            in: container,
+            safeAreaTop: 59,
+            safeAreaBottom: 34,
+            aspectRatio: 16.0 / 9.0,
+            isCasting: false,
+            keyboardOverlap: 336
+        )
+        XCTAssertEqual(keyboardTop.minY, normalTop.minY, accuracy: 0.5)
+    }
+
+    func testFloatingMiniPlayerWindowControllerTracksKeyboardNotifications() throws {
+        let defaults = makeDefaults()
+        let store = NowPlayingStore(defaults: defaults, dependencies: .isolated(defaults: defaults))
+        defer { store.close() }
+        let castSession = CastSessionModel(service: CastService(
+            startCastingOperation: { _, _ in },
+            stopOperation: { _ in },
+            stopServerOperation: {}
+        ), pollInterval: .seconds(60), recentDefaults: nil)
+        let pipCoordinator = SystemPiPCoordinator()
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let controller = FloatingMiniPlayerWindowController()
+        defer { controller.detach() }
+        controller.attach(
+            to: window,
+            store: store,
+            castSession: castSession,
+            positionStore: store.miniPlayerPosition,
+            pipCoordinator: pipCoordinator
+        )
+        XCTAssertEqual(store.miniPlayerPosition.keyboardOverlap, 0)
+
+        let keyboardEndFrame = window.convert(CGRect(x: 0, y: 516, width: 393, height: 336), to: nil)
+        NotificationCenter.default.post(
+            name: UIResponder.keyboardWillChangeFrameNotification,
+            object: nil,
+            userInfo: [
+                UIResponder.keyboardFrameEndUserInfoKey: keyboardEndFrame,
+                UIResponder.keyboardAnimationDurationUserInfoKey: 0.0
+            ]
+        )
+        XCTAssertEqual(store.miniPlayerPosition.keyboardOverlap, 336, accuracy: 1.0)
+
+        NotificationCenter.default.post(
+            name: UIResponder.keyboardWillHideNotification,
+            object: nil,
+            userInfo: [
+                UIResponder.keyboardAnimationDurationUserInfoKey: 0.0
+            ]
+        )
+        XCTAssertEqual(store.miniPlayerPosition.keyboardOverlap, 0, accuracy: 0.5)
+    }
+
     func testPlayerVideoOutputStateArbitratesBackgroundAudioAndPiP() {
         var state = PlayerVideoOutputState()
         XCTAssertTrue(state.isMetalVideoEnabled)
