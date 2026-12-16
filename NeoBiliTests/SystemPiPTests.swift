@@ -130,6 +130,47 @@ final class SystemPiPTests: XCTestCase {
         XCTAssertLessThan(br.maxY, container.height - 34 - FloatingMiniPlayerLayout.defaultBottomTabBarClearance)
     }
 
+    func testFloatingMiniPlayerSizePresetTogglePersistenceAndFitting() {
+        let defaults = makeDefaults()
+        let positionStore = FloatingMiniPlayerPositionStore(defaults: defaults)
+        XCTAssertEqual(positionStore.sizePreset, .standard)
+
+        positionStore.toggleSize()
+        XCTAssertEqual(positionStore.sizePreset, .large)
+        XCTAssertEqual(MiniPlayerSizePreset.load(from: defaults), .large)
+
+        let reloaded = FloatingMiniPlayerPositionStore(defaults: defaults)
+        XCTAssertEqual(reloaded.sizePreset, .large)
+
+        let stdLandscape = FloatingMiniPlayerLayout.size(forAspectRatio: 16.0 / 9.0, isCasting: false, sizePreset: .standard)
+        let largeLandscape = FloatingMiniPlayerLayout.size(forAspectRatio: 16.0 / 9.0, isCasting: false, sizePreset: .large)
+        XCTAssertGreaterThan(largeLandscape.width, stdLandscape.width)
+        XCTAssertGreaterThan(largeLandscape.height, stdLandscape.height)
+
+        let stdPortrait = FloatingMiniPlayerLayout.size(forAspectRatio: 9.0 / 16.0, isCasting: false, sizePreset: .standard)
+        let largePortrait = FloatingMiniPlayerLayout.size(forAspectRatio: 9.0 / 16.0, isCasting: false, sizePreset: .large)
+        XCTAssertGreaterThan(largePortrait.width, stdPortrait.width)
+        XCTAssertGreaterThan(largePortrait.height, stdPortrait.height)
+
+        // 极窄容器内放大档位也必须按比例收进安全区域，不越界。
+        let tinyContainer = CGSize(width: 240, height: 480)
+        let tinyFrame = FloatingMiniPlayerLayout.frame(
+            for: .bottomTrailing,
+            in: tinyContainer,
+            safeAreaTop: 20,
+            safeAreaBottom: 20,
+            aspectRatio: 16.0 / 9.0,
+            isCasting: false,
+            sizePreset: .large
+        )
+        XCTAssertLessThanOrEqual(tinyFrame.width, tinyContainer.width - FloatingMiniPlayerLayout.horizontalMargin * 2)
+        XCTAssertGreaterThanOrEqual(tinyFrame.minX, FloatingMiniPlayerLayout.horizontalMargin)
+
+        reloaded.toggleSize()
+        XCTAssertEqual(reloaded.sizePreset, .standard)
+        XCTAssertEqual(MiniPlayerSizePreset.load(from: defaults), .standard)
+    }
+
     func testPlayerVideoOutputStateArbitratesBackgroundAudioAndPiP() {
         var state = PlayerVideoOutputState()
         XCTAssertTrue(state.isMetalVideoEnabled)

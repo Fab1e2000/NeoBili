@@ -3,8 +3,9 @@ import SwiftUI
 
 /// 应用内自绘可拖拽悬浮视频小窗：
 /// - 点播/离线/直播直接复用同一 `AVPlayerLayer`（`presentation: .mini`），切入切出 0 卡顿；
-/// - 投屏期间以同款深色卡片呈现，点「×」只关闭浮窗而不打断电视投屏；
-/// - 单指自由拖动，松手磁性吸附到四个安全角落；点击画面直接原生 zoom 展开回视频页。
+/// - 默认纯净视频播放，无常驻按钮与暗角遮罩；
+/// - 单击呼出/收起控件（暂停/播放、回到视频页、关闭），播放中自动淡出；
+/// - 双击在标准与放大两档尺寸间平滑切换；单指自由拖动，松手磁性吸附到四个安全角落。
 struct FloatingMiniPlayerView: View {
     let store: NowPlayingStore
     let castSession: CastSessionModel
@@ -15,6 +16,11 @@ struct FloatingMiniPlayerView: View {
 
     @State private var dragOffset: CGSize = .zero
     @State private var isDragging = false
+    @State private var controlsVisible = false
+    @State private var controlsAutoHideTask: Task<Void, Never>?
+
+    private static let controlsAutoHideDelay: Duration = .seconds(3)
+    private static let postResumeAutoHideDelay: Duration = .milliseconds(1500)
 
     private var isCasting: Bool { castSession.isCastModeActive }
     /// 是否挂载浮窗容器；进入应用外系统画中画期间必须保持挂载（仅视觉隐藏），避免 `AVPlayerLayer` 脱离窗口导致系统画中画中断。
@@ -37,6 +43,21 @@ struct FloatingMiniPlayerView: View {
             ?? String(localized: "视频加载中")
     }
 
+    private var isLoadingForControls: Bool {
+        if isCasting {
+            if case .connecting = castSession.phase { return true }
+            return false
+        }
+        return store.isLoading || (store.livePlayer?.isBuffering ?? store.player?.isBuffering ?? false)
+    }
+
+    private var isPlayingForControls: Bool {
+        if isCasting {
+            return castSession.transportState.isPlaying
+        }
+        return store.isPlaying
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let safeTop = geometry.safeAreaInsets.top
@@ -56,7 +77,8 @@ struct FloatingMiniPlayerView: View {
                 safeAreaTop: safeTop,
                 safeAreaBottom: safeBottom,
                 aspectRatio: displayAspectRatio,
-                isCasting: isCasting
+                isCasting: isCasting,
+                sizePreset: positionStore.sizePreset
             )
             let rawCenter = CGPoint(
                 x: targetFrame.midX + dragOffset.width,
@@ -91,24 +113,42 @@ struct FloatingMiniPlayerView: View {
             .frame(width: fullSize.width, height: fullSize.height)
             .ignoresSafeArea()
             .animation(.spring(response: 0.34, dampingFraction: 0.82), value: positionStore.corner)
+            .animation(.spring(response: 0.32, dampingFraction: 0.84), value: positionStore.sizePreset)
             .onAppear {
                 onVisibilityChange(isMounted, isVisuallyActive)
                 updateHitRect(isVisuallyActive ? activeRect : .zero)
+            }
+            .onDisappear {
+                cancelControlsAutoHide()
             }
             .onChange(of: isMounted) { _, mounted in
                 if !mounted {
                     dragOffset = .zero
                     isDragging = false
+                    controlsVisible = false
+                    cancelControlsAutoHide()
                 }
                 onVisibilityChange(mounted, isVisuallyActive)
                 updateHitRect(isVisuallyActive ? activeRect : .zero)
             }
             .onChange(of: isVisuallyActive) { _, active in
+                if !active {
+                    controlsVisible = false
+                    cancelControlsAutoHide()
+                }
                 onVisibilityChange(isMounted, active)
                 updateHitRect(active ? activeRect : .zero)
             }
             .onChange(of: activeRect) { _, rect in
                 updateHitRect(isVisuallyActive ? rect : .zero)
+            }
+            .onChange(of: isPlayingForControls) { _, playing in
+                guard controlsVisible else { return }
+                if playing {
+                    scheduleControlsAutoHide(after: Self.postResumeAutoHideDelay)
+                } else {
+                    cancelControlsAutoHide()
+                }
             }
         }
         .ignoresSafeArea()
@@ -137,29 +177,100 @@ struct FloatingMiniPlayerView: View {
                 Color.black
             }
 
-            // 点击视频主体展开回播放页（底层全覆盖热区，右上/右下按钮在其上方优先响应）。
+            // 单击呼出/收起控件，双击切换小窗尺寸（控件按钮在上方独立响应，不产生双击延迟）。
             Color.clear
                 .contentShape(Rectangle())
-                .onTapGesture {
-                    guard !isDragging else { return }
-                    store.expandFromMiniPlayer()
-                }
+                .gesture(cardTapGesture)
                 .accessibilityAddTraits(.isButton)
-                .accessibilityLabel(isCasting ? "回到投屏：\(title)" : "展开视频：\(title)")
-                .accessibilityIdentifier("miniPlayer.expand")
+                .accessibilityLabel(controlsVisible ? "隐藏小窗控件：\(title)" : "显示小窗控件：\(title)")
+                .accessibilityIdentifier("miniPlayer.surface")
 
-            // 顶部微弱渐变保障右上角关闭图标在亮画面上依然清晰。
-            LinearGradient(
-                colors: [.black.opacity(0.38), .clear, .black.opacity(0.42)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .allowsHitTesting(false)
+            if controlsVisible {
+                controlsOverlay
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: controlsVisible)
+    }
 
-            // 顶部信息与关闭按钮
+    private var cardTapGesture: some Gesture {
+        TapGesture(count: 2)
+            .onEnded {
+                guard !isDragging else { return }
+                handleDoubleTapResize()
+            }
+            .exclusively(before: TapGesture(count: 1).onEnded {
+                guard !isDragging else { return }
+                handleSingleTapControls()
+            })
+    }
+
+    private var controlsOverlay: some View {
+        let isLarge = positionStore.sizePreset == .large
+        let cornerButtonSide: CGFloat = isLarge ? 32 : 28
+        let cornerIconSize: CGFloat = isLarge ? 13 : 11
+        let playButtonSide: CGFloat = isLarge ? 46 : 38
+        let playIconSize: CGFloat = isLarge ? 19 : 16
+
+        return ZStack {
+            Color.black.opacity(0.36)
+                .allowsHitTesting(false)
+
+            // 居中播放 / 暂停按钮
+            Button(action: handleTogglePlayback) {
+                Group {
+                    if isLoadingForControls {
+                        ProgressView().controlSize(.small).tint(.white)
+                    } else {
+                        Image(systemName: isPlayingForControls ? "pause.fill" : "play.fill")
+                    }
+                }
+                .font(.system(size: playIconSize, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: playButtonSide, height: playButtonSide)
+                .background(.black.opacity(0.45), in: Circle())
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isPlayingForControls ? "暂停" : "播放")
+            .accessibilityIdentifier("miniPlayer.playPause")
+
+            // 顶角：关闭（左上）与回到视频页（右上）；直播角标仅在控件呼出时显示于左下角
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 6) {
-                    if store.livePlayer != nil && !isCasting {
+                    Button(action: handleClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: cornerIconSize, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: cornerButtonSide, height: cornerButtonSide)
+                            .background(.black.opacity(0.45), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isCasting ? "关闭投屏小窗" : "关闭小窗")
+                    .accessibilityIdentifier("miniPlayer.close")
+
+                    Spacer(minLength: 4)
+
+                    Button(action: handleExpand) {
+                        Image(systemName: "pip.exit")
+                            .font(.system(size: cornerIconSize, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: cornerButtonSide, height: cornerButtonSide)
+                            .background(.black.opacity(0.45), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isCasting ? "回到投屏：\(title)" : "回到视频页：\(title)")
+                    .accessibilityIdentifier("miniPlayer.expand")
+                }
+                .padding(.top, 8)
+                .padding(.horizontal, 8)
+
+                Spacer(minLength: 0)
+
+                if store.livePlayer != nil && !isCasting {
+                    HStack {
                         Text("LIVE")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.white)
@@ -167,52 +278,11 @@ struct FloatingMiniPlayerView: View {
                             .padding(.vertical, 2)
                             .background(.pink.opacity(0.88), in: Capsule())
                             .allowsHitTesting(false)
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 4)
-                    Button(action: handleClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 26, height: 26)
-                            .background(.black.opacity(0.55), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isCasting ? "关闭投屏小窗" : "关闭小窗")
-                    .accessibilityIdentifier("miniPlayer.close")
+                    .padding(.bottom, 8)
+                    .padding(.horizontal, 8)
                 }
-                .padding(.top, 6)
-                .padding(.horizontal, 6)
-
-                Spacer(minLength: 0)
-
-                // 右下角播放/暂停控制
-                HStack(alignment: .bottom) {
-                    Spacer(minLength: 0)
-                    Button(action: handleTogglePlayback) {
-                        Group {
-                            if isCasting {
-                                if case .connecting = castSession.phase {
-                                    ProgressView().controlSize(.mini).tint(.white)
-                                } else {
-                                    Image(systemName: castSession.transportState.isPlaying ? "pause.fill" : "play.fill")
-                                }
-                            } else if store.isLoading || (store.livePlayer?.isBuffering ?? store.player?.isBuffering ?? false) {
-                                ProgressView().controlSize(.mini).tint(.white)
-                            } else {
-                                Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
-                            }
-                        }
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(.black.opacity(0.55), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isPlayingForControls ? "暂停" : "播放")
-                    .accessibilityIdentifier("miniPlayer.playPause")
-                }
-                .padding(.bottom, 6)
-                .padding(.trailing, 6)
             }
         }
     }
@@ -249,17 +319,16 @@ struct FloatingMiniPlayerView: View {
         }
     }
 
-    private var isPlayingForControls: Bool {
-        if isCasting {
-            return castSession.transportState.isPlaying
-        }
-        return store.isPlaying
-    }
-
     private func dragGesture(targetFrame: CGRect, safeBounds: CGRect) -> some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .global)
             .onChanged { value in
-                isDragging = true
+                if !isDragging {
+                    isDragging = true
+                    if controlsVisible {
+                        controlsVisible = false
+                        cancelControlsAutoHide()
+                    }
+                }
                 dragOffset = value.translation
             }
             .onEnded { value in
@@ -276,6 +345,36 @@ struct FloatingMiniPlayerView: View {
             }
     }
 
+    private func handleSingleTapControls() {
+        let nextVisible = !controlsVisible
+        controlsVisible = nextVisible
+        if nextVisible {
+            if isPlayingForControls && !isLoadingForControls {
+                scheduleControlsAutoHide(after: Self.controlsAutoHideDelay)
+            } else {
+                cancelControlsAutoHide()
+            }
+        } else {
+            cancelControlsAutoHide()
+        }
+    }
+
+    private func handleDoubleTapResize() {
+        AppHaptics.selection()
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+            positionStore.toggleSize()
+        }
+        if controlsVisible && isPlayingForControls && !isLoadingForControls {
+            scheduleControlsAutoHide(after: Self.controlsAutoHideDelay)
+        }
+    }
+
+    private func handleExpand() {
+        cancelControlsAutoHide()
+        controlsVisible = false
+        store.expandFromMiniPlayer()
+    }
+
     private func handleTogglePlayback() {
         if isCasting {
             Task { await castSession.togglePlayPause() }
@@ -285,10 +384,33 @@ struct FloatingMiniPlayerView: View {
     }
 
     private func handleClose() {
+        cancelControlsAutoHide()
+        controlsVisible = false
         if isCasting {
             store.dismissCastMiniPlayer()
         } else {
             store.close()
         }
+    }
+
+    private func scheduleControlsAutoHide(after delay: Duration) {
+        cancelControlsAutoHide()
+        controlsAutoHideTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, controlsVisible, isPlayingForControls, !isLoadingForControls else {
+                return
+            }
+            controlsVisible = false
+            controlsAutoHideTask = nil
+        }
+    }
+
+    private func cancelControlsAutoHide() {
+        controlsAutoHideTask?.cancel()
+        controlsAutoHideTask = nil
     }
 }

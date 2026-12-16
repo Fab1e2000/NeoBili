@@ -457,7 +457,8 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
             safeAreaTop: safeTop,
             safeAreaBottom: safeBottom,
             aspectRatio: nowPlaying.miniPlayerAspectRatio,
-            isCasting: nowPlaying.isCastingActive
+            isCasting: nowPlaying.isCastingActive,
+            sizePreset: nowPlaying.miniPlayerPosition.sizePreset
         )
         if miniPlayerZoomAnchorView.superview !== hostView {
             miniPlayerZoomAnchorView.removeFromSuperview()
