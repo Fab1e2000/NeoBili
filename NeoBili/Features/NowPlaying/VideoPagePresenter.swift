@@ -204,6 +204,9 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     /// 且动画结束瞬间控制器可能先于 `didShow` 的下一轮主线程回调析构，必须由值类型状态驱动收尾清理。
     private var hasActiveVideoSession = false
 
+    private static let interactiveEarlyMiniPlayerDelay: TimeInterval = 0.13
+    private static let programmaticEarlyMiniPlayerDelay: TimeInterval = 0.18
+
     private weak var nowPlaying: NowPlayingStore?
     private let zoomSources: VideoZoomSourceRegistry
     private let namespace: Namespace.ID
@@ -211,6 +214,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     private var latestEnvironment = EnvironmentValues()
     private var desiredLayers: [NowPlayingStore.VideoLayerDescriptor] = []
     private var interactionGeneration = 0
+    private var earlyMiniPlayerWorkItem: DispatchWorkItem?
 
     init(nowPlaying: NowPlayingStore, zoomSources: VideoZoomSourceRegistry, namespace: Namespace.ID, hostID: UUID = UUID()) {
         self.nowPlaying = nowPlaying
@@ -220,12 +224,42 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     }
 
     func handleHostDismantled() {
+        cancelEarlyMiniPlayerReveal()
         guard hasActiveVideoSession else { return }
         hasActiveVideoSession = false
         activeVideoController = nil
         if let nowPlaying, !nowPlaying.isExpanded {
             nowPlaying.finishDismissal()
         }
+    }
+
+    private func cancelEarlyMiniPlayerReveal() {
+        earlyMiniPlayerWorkItem?.cancel()
+        earlyMiniPlayerWorkItem = nil
+    }
+
+    /// UIKit 原生 `.zoom` 弹簧退场在约 150~200ms 时视觉已落回卡片，但 `didShow` 会等弹性尾迹完全归零（600ms+）。
+    /// 确认会进入应用内小窗时，在视觉落位节点提前触发 `finishDismissal()` 交接小窗，消除多余等待空窗。
+    private func scheduleEarlyMiniPlayerReveal(delay: TimeInterval) {
+        cancelEarlyMiniPlayerReveal()
+        guard let nowPlaying,
+              nowPlaying.willEnterMiniPlayerOnDismiss,
+              !nowPlaying.isExpanded,
+              nowPlaying.isVideoPageDismissalInProgress else { return }
+        let generation = interactionGeneration
+        let work = DispatchWorkItem { [weak self, weak nowPlaying] in
+            guard let self, let nowPlaying else { return }
+            self.earlyMiniPlayerWorkItem = nil
+            guard self.interactionGeneration == generation,
+                  self.hasActiveVideoSession,
+                  !nowPlaying.isExpanded,
+                  nowPlaying.isVideoPageDismissalInProgress,
+                  nowPlaying.willEnterMiniPlayerOnDismiss else { return }
+            self.hasActiveVideoSession = false
+            nowPlaying.finishDismissal()
+        }
+        earlyMiniPlayerWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func update(environment: EnvironmentValues, desiredLayers: [NowPlayingStore.VideoLayerDescriptor]) {
@@ -253,6 +287,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
                 let animated = nav.viewIfLoaded?.window != nil
                 nav.popToRootViewController(animated: animated)
                 if let coordinator = nav.transitionCoordinator {
+                    scheduleEarlyMiniPlayerReveal(delay: Self.programmaticEarlyMiniPlayerDelay)
                     coordinator.animate(alongsideTransition: nil) { [weak self, weak nav, weak root] _ in
                         guard let self, let nav, let root else { return }
                         self.scheduleSettlement(in: nav, expectedTop: root)
@@ -308,6 +343,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
                 let animated = nav.viewIfLoaded?.window != nil
                 nav.popToViewController(target, animated: animated)
                 if let coordinator = nav.transitionCoordinator {
+                    scheduleEarlyMiniPlayerReveal(delay: Self.programmaticEarlyMiniPlayerDelay)
                     coordinator.animate(alongsideTransition: nil) { [weak self, weak nav, weak target] _ in
                         guard let self, let nav, let target else { return }
                         self.scheduleSettlement(in: nav, expectedTop: target)
@@ -364,6 +400,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         parentRegistry: VideoZoomSourceRegistry
     ) -> VideoZoomPageController? {
         guard let nowPlaying else { return nil }
+        cancelEarlyMiniPlayerReveal()
         interactionGeneration += 1
 
         let dismissPolicy = VideoZoomDismissPolicy()
@@ -403,6 +440,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         controller.onInteractivePopBegan = { [weak self, weak controller, weak nowPlaying] in
             guard let self, let controller, let nowPlaying,
                   nowPlaying.activeLayerID == controller.layerID else { return 0 }
+            self.cancelEarlyMiniPlayerReveal()
             self.activeVideoController = controller
             self.hasActiveVideoSession = true
             self.interactionGeneration += 1
@@ -415,10 +453,14 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
             self.activeVideoController = controller
             self.hasActiveVideoSession = true
             nowPlaying.dismissVideoPage()
+            self.scheduleEarlyMiniPlayerReveal(delay: Self.interactiveEarlyMiniPlayerDelay)
         }
         controller.onInteractivePopEnded = { [weak self, weak controller, weak nowPlaying] generation, cancelled in
             // 若旧取消/退场动画收尾时已有更新一次手势或新 push 开始，不能覆盖新交互状态。
             guard let self, self.interactionGeneration == generation else { return }
+            if cancelled {
+                self.cancelEarlyMiniPlayerReveal()
+            }
             if let active = self.activeVideoController, let controller, active !== controller {
                 return
             }
@@ -603,6 +645,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
             self.zoomRegistry(for: expectedTop)?.restoreAllSourceGeometries(reattachIfNeeded: true)
             let shouldFinish = expectedTop === self.rootController || self.nowPlaying?.isExpanded == false
             if shouldFinish {
+                self.cancelEarlyMiniPlayerReveal()
                 let hadVideo = self.hasActiveVideoSession
                 self.hasActiveVideoSession = false
                 if expectedTop === self.rootController {

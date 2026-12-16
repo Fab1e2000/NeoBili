@@ -8,7 +8,7 @@ import UIKit
 /// - 仅一份单一实例，切换 Tab 或打开「我的」页面时浮窗不会闪烁重建。
 @MainActor
 final class FloatingMiniPlayerWindowController: NSObject {
-    static let fadeInDuration: TimeInterval = VideoPageAnimation.contentDuration
+    static let fadeInDuration: TimeInterval = 0.15
 
     private weak var hostWindow: UIWindow?
     private weak var store: NowPlayingStore?
@@ -142,6 +142,10 @@ final class FloatingMiniPlayerWindowController: NSObject {
         if !wasMounted, !UIAccessibility.isReduceMotionEnabled {
             overlayView.layer.removeAllAnimations()
             overlayView.alpha = 0
+            if !isDragging {
+                cardContainerView?.layer.removeAllAnimations()
+                cardContainerView?.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+            }
             let work = DispatchWorkItem { [weak self] in
                 guard let self,
                       self.isMountedState,
@@ -154,14 +158,20 @@ final class FloatingMiniPlayerWindowController: NSObject {
                     options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
                 ) {
                     overlayView.alpha = 1
+                    if !self.isDragging {
+                        self.cardContainerView?.transform = .identity
+                    }
                 }
             }
             fadeInWorkItem = work
-            // 等一帧让 PlayerSurface 完成挂载并提交 alpha=0 的初始帧，再对整张浮窗做原生 CoreAnimation 淡入。
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16), execute: work)
+            // 下一帧立即淡入轻弹出现，既让 PlayerSurface 完成首帧绑定，又消除多余延迟。
+            DispatchQueue.main.async(execute: work)
         } else {
             overlayView.layer.removeAllAnimations()
             overlayView.alpha = 1
+            if !isDragging {
+                cardContainerView?.transform = .identity
+            }
         }
     }
 
