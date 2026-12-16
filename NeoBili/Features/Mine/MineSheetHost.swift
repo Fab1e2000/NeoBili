@@ -21,6 +21,7 @@ private struct MinePresentation: Identifiable {
 private struct MineSheetHost: ViewModifier {
     @Binding var isPresented: Bool
     @Environment(\.offlineCacheNavigation) private var cacheNavigation
+    @Environment(\.searchTabNavigation) private var searchTabNavigation
     @Namespace private var mineTransition
     @State private var presentation: MinePresentation?
     @State private var openAction = EnvironmentAction<UUID> { _ in }
@@ -40,7 +41,17 @@ private struct MineSheetHost: ViewModifier {
                     isPresented = active
                 }
             }
+            .onChange(of: isPresented) { _, active in
+                if !active, presentation != nil {
+                    presentation = nil
+                }
+            }
             .onChange(of: cacheNavigation?.requestID) { _, request in
+                guard request != nil else { return }
+                presentation = nil
+                isPresented = false
+            }
+            .onChange(of: searchTabNavigation?.request?.id) { _, request in
                 guard request != nil else { return }
                 presentation = nil
                 isPresented = false

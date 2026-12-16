@@ -34,25 +34,31 @@ extension FavoriteFolderListModel {
                      hasMore: LibraryPageRules.hasMoreFavorites(rawCount: rawItems.count))
     }
 
-    func removeSelected(services: ApplicationServices, account: AccountStore, feedback: ActionFeedback, folder: FavFolder, refreshing: Bool) async {
-        guard !refreshing else { return }
+    @discardableResult
+    func removeSelected(services: ApplicationServices, account: AccountStore, feedback: ActionFeedback, folder: FavFolder, refreshing: Bool) async -> Int {
+        guard !refreshing else { return 0 }
         let owner = account.sessionID
         let identitySession = services.session.currentID()
+        let beforeCount = items.count
         if let error = await removeBatch(ids: selectedIDs, isCurrent: { account.sessionID == owner },
             confirm: { await feedback.confirmRemoval(String(localized: "已移出收藏夹")) },
             write: { try await services.library.removeFavorite(folderID: folder.id, aid: $0.id, expectedSessionID: identitySession) }) {
             feedback.show(error)
         }
+        return account.sessionID == owner ? max(0, beforeCount - items.count) : 0
     }
 
-    func remove(_ media: FavMedia, services: ApplicationServices, account: AccountStore, feedback: ActionFeedback, folder: FavFolder, refreshing: Bool) async {
-        guard !refreshing else { return }
+    @discardableResult
+    func remove(_ media: FavMedia, services: ApplicationServices, account: AccountStore, feedback: ActionFeedback, folder: FavFolder, refreshing: Bool) async -> Int {
+        guard !refreshing else { return 0 }
         let owner = account.sessionID
         let identitySession = services.session.currentID()
+        let beforeCount = items.count
         if let error = await remove(media, isCurrent: { account.sessionID == owner },
             confirm: { await feedback.confirmRemoval(String(localized: "已移出收藏夹")) },
             write: { try await services.library.removeFavorite(folderID: folder.id, aid: $0.id, expectedSessionID: identitySession) }) {
             feedback.show(error)
         }
+        return account.sessionID == owner ? max(0, beforeCount - items.count) : 0
     }
 }

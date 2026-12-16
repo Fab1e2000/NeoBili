@@ -12,6 +12,17 @@ struct PlayerVideoInfo: Decodable {
         }
 
         let subtitles: [Track]
+
+        private enum CodingKeys: String, CodingKey { case subtitles }
+
+        init(subtitles: [Track]) {
+            self.subtitles = subtitles
+        }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            subtitles = (try? fields.decodeIfPresent([Track].self, forKey: .subtitles)) ?? []
+        }
     }
 
     private struct ViewPoint: Decodable {

@@ -359,6 +359,12 @@ final class PlayerViewModel {
                 Task { await self?.seek(to: position) }
             }
         )
+        if duration.isFinite, duration > 0 {
+            dependencies.systemMedia.updateDuration(duration, sessionID: systemMediaSessionID)
+        }
+        if currentTime.isFinite, currentTime > 0 {
+            dependencies.systemMedia.updateElapsed(currentTime, sessionID: systemMediaSessionID, force: true)
+        }
     }
 
     func load() async {
@@ -378,8 +384,11 @@ final class PlayerViewModel {
         do {
             if let offline {
                 guard let first = offline.videoURLs.first else { throw OfflineCacheError.missingFile }
+                let isDASH = offline.audioURL != nil || first.pathExtension.lowercased() == "m4s"
                 var source = PlaybackSource(video: .init(primary: first, backups: []),
-                    audio: offline.audioURL.map { .init(primary: $0, backups: []) }, duration: offline.entry.video.duration)
+                    audio: offline.audioURL.map { .init(primary: $0, backups: []) },
+                    duration: offline.entry.video.duration,
+                    isDASH: isDASH)
                 source.segments = offline.videoURLs
                 sourceCandidates = [source]; candidateIndex = 0
                 selectedVideoQuality = offline.entry.quality
@@ -600,8 +609,12 @@ final class PlayerViewModel {
         let controller = DanmakuController(bvid: bvid, cid: cid, loader: danmakuLoader)
         danmaku = controller
         controller.load()
-        controller.setPaused(!isPlaying)
+        controller.setPaused(!isPlaying || isBuffering)
         controller.update(currentTime: currentTime)
+    }
+
+    private func syncDanmakuPauseState() {
+        danmaku?.setPaused(!isPlaying || isBuffering)
     }
 
     /// 弹幕关闭时释放加载任务与画面。
@@ -750,18 +763,28 @@ final class PlayerViewModel {
                 isPlaying = playing
                 qualityPlaybackIntent = nil
             }
+            syncDanmakuPauseState()
             if isPlaying { session.refreshAudioFocusIfNeeded() }
+            dependencies.systemMedia.updateElapsed(currentTime, sessionID: systemMediaSessionID, force: true)
+            if isPlaying {
+                dependencies.systemMedia.updatePlaybackState(
+                    isPlaying: true,
+                    sessionID: systemMediaSessionID,
+                    rate: playbackRate
+                )
+            }
             reporting.startPlayerBehaviorIfReady(context: reportingContext)
         case .playing(let playing):
             reporting.recordPlayingTransition(playing, context: reportingContext)
             reporting.setPaused(!playing)
-            danmaku?.setPaused(!playing)
             if qualityPlaybackIntent == false, playing {
                 session.pause()
                 isPlaying = false
+                syncDanmakuPauseState()
                 return
             }
             isPlaying = playing
+            syncDanmakuPauseState()
             reporting.startPlayerBehaviorIfReady(context: reportingContext)
             if !playing {
                 endTemporaryDoubleSpeed()
@@ -769,14 +792,25 @@ final class PlayerViewModel {
                 reporting.checkpointWatchProgress(context: reportingContext)
                 reporting.interrupt()
             }
+            dependencies.systemMedia.updateElapsed(currentTime, sessionID: systemMediaSessionID, force: true)
             dependencies.systemMedia.updatePlaybackState(
                 isPlaying: playing,
-                sessionID: systemMediaSessionID, rate: playbackRate
+                sessionID: systemMediaSessionID, rate: isBuffering ? 0 : playbackRate
             )
         case .buffering(let buffering):
+            let changed = isBuffering != buffering
             isBuffering = buffering
+            syncDanmakuPauseState()
             if buffering { reporting.interrupt() }
             if !hasRenderedFirstFrame { isLoading = true }
+            if changed, isPlaying {
+                dependencies.systemMedia.updateElapsed(currentTime, sessionID: systemMediaSessionID, force: true)
+                dependencies.systemMedia.updatePlaybackState(
+                    isPlaying: true,
+                    sessionID: systemMediaSessionID,
+                    rate: buffering ? 0 : playbackRate
+                )
+            }
         case .position(let position):
             guard hasRenderedFirstFrame, !isLoading, (!isSwitchingQuality || isFetchingQuality),
                   resumeState.accept(position: position) else { return }

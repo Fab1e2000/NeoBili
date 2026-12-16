@@ -110,7 +110,9 @@ struct PlayerControlsOverlay: View {
                     onToggleFullScreen: { onToggleFullScreen(); scheduleAutoHide() },
                     onSendDanmaku: onSendDanmaku,
                     onToggleCompact: compactAction,
-                    onScrub: scrub(to:), onScrubEnd: endScrub(at:), onMenuInteraction: keepControlsForMenu,
+                    onScrub: scrub(to:), onScrubEnd: endScrub(at:),
+                    onMenuInteraction: keepControlsForMenu,
+                    onMenuDismiss: endMenuInteraction,
                     menuElements: { playbackMenuElements() }
                 )
                 .opacity(isGestureSeeking ? 0 : 1)
@@ -295,6 +297,11 @@ struct PlayerControlsOverlay: View {
         hideTask?.cancel()
         keepsControlsForMenu = true
         controlsVisible = true
+    }
+
+    private func endMenuInteraction() {
+        guard keepsControlsForMenu else { return }
+        scheduleAutoHide(afterInteraction: true)
     }
 
     private var compactAction: (() -> Void)? {

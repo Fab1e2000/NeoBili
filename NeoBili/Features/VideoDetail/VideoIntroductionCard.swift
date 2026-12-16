@@ -268,7 +268,6 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
         private func applyFormattedDescription(to view: UITextView, typeSize: DynamicTypeSize) {
             let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
             let font = AppFont.preferred(.subheadline, traits: traits)
-            let color = Self.descriptionColor.resolvedColor(with: traitCollection)
             let paragraph = NSMutableParagraphStyle()
             paragraph.minimumLineHeight = CJKTextMetrics.metrics(for: font).lineHeight
             paragraph.lineSpacing = Self.bodyLineSpacing
@@ -276,7 +275,7 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
 
             let baseAttributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: color,
+                .foregroundColor: Self.descriptionColor,
                 .paragraphStyle: paragraph
             ]
             let detected = CommentLinks.links(in: descriptionText, metadata: [:], includesTimes: true)

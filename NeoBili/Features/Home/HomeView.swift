@@ -104,7 +104,7 @@ struct HomeView: View {
                     && !isMinePresented && viewModel.sheet == nil
                     && !refresh.isRefreshing && refresh.contentOpacity > 0.99 && tabContentOpacity > 0.99,
                 inlinePlaybackEnabled: isSelected && scenePhase == .active && !nowPlaying.hasMedia
-                    && !nowPlaying.hasOpenVideoLayer
+                    && !nowPlaying.hasOpenVideoLayer && !isMinePresented
                     && viewModel.sheet == nil && !refresh.isRefreshing && refresh.contentOpacity > 0.99 && tabContentOpacity > 0.99,
                 refreshDistance: HomeRefreshSettings.defaultDistance,
                 controller: feedController,
@@ -190,7 +190,7 @@ private struct HomeFeedStatusOverlay: View {
     let onRefresh: () -> Void
 
     var body: some View {
-        if viewModel.isLoading, viewModel.videos.isEmpty {
+        if (viewModel.isLoading || !viewModel.hasCompletedLoad), viewModel.videos.isEmpty, viewModel.errorMessage == nil {
             LoadingTaskAnchor()
         } else if let message = viewModel.errorMessage, viewModel.videos.isEmpty {
             ContentUnavailableView {
@@ -199,6 +199,12 @@ private struct HomeFeedStatusOverlay: View {
                 Text(message)
             } actions: {
                 Button("重试", action: onRefresh)
+            }
+        } else if viewModel.videos.isEmpty {
+            ContentUnavailableView {
+                Label("暂时没有推荐视频", systemImage: "rectangle.slash")
+            } actions: {
+                Button("刷新推荐", action: onRefresh)
             }
         } else if !viewModel.videos.isEmpty,
                   !viewModel.hasVisibleVideos(hidingKnownPortraitVideos: hidesPortraitVideos) {

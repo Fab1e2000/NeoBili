@@ -21,6 +21,7 @@ final class FloatingMiniPlayerWindowController: NSObject {
     private var isVisuallyActiveState = false
     private var fadeInWorkItem: DispatchWorkItem?
     private var keyboardObservers: [NSObjectProtocol] = []
+    private var windowSublayersObservation: NSKeyValueObservation?
 
     /// 拖动状态（仅在 UIKit 层更新，绝不触发 SwiftUI 刷新）。
     private var isDragging = false
@@ -76,6 +77,7 @@ final class FloatingMiniPlayerWindowController: NSObject {
         self.castSession = castSession
         self.positionStore = positionStore
         installKeyboardObservers()
+        installWindowLayerObserver(for: window)
 
         let container = PassthroughOverlayView(frame: window.bounds)
         container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -177,17 +179,33 @@ final class FloatingMiniPlayerWindowController: NSObject {
 
     func bringToFrontIfNeeded() {
         let raise: @MainActor () -> Void = { [weak self] in
-            guard let self, let window = self.hostWindow, let overlayView = self.overlayView,
-                  overlayView.superview === window else { return }
-            if window.subviews.last !== overlayView {
-                window.bringSubviewToFront(overlayView)
-            }
+            self?.raiseOverlayToTopIfNeeded()
         }
         raise()
         DispatchQueue.main.async(execute: raise)
     }
 
+    private func installWindowLayerObserver(for window: UIWindow) {
+        windowSublayersObservation?.invalidate()
+        windowSublayersObservation = window.layer.observe(\.sublayers, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isMountedState else { return }
+                self.raiseOverlayToTopIfNeeded()
+            }
+        }
+    }
+
+    private func raiseOverlayToTopIfNeeded() {
+        guard let window = hostWindow,
+              let overlayView,
+              overlayView.superview === window,
+              window.subviews.last !== overlayView else { return }
+        window.bringSubviewToFront(overlayView)
+    }
+
     func detach() {
+        windowSublayersObservation?.invalidate()
+        windowSublayersObservation = nil
         removeKeyboardObservers()
         positionStore?.keyboardOverlap = 0
         positionStore = nil

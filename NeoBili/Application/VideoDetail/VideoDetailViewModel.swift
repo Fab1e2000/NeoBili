@@ -31,7 +31,7 @@ final class VideoDetailViewModel {
     private let fetchTags: @MainActor (Int) async throws -> [VideoTag]
     private let sendLike: @MainActor (Int, Bool) async throws -> Void
     private let presentationGraceDuration: Duration
-    @ObservationIgnored private var aidExtrasStarted: Int?
+    @ObservationIgnored private var tagsTask: Task<Void, Never>?
     @ObservationIgnored private var relationTask: Task<Void, Never>?
     @ObservationIgnored private var tagsSettled = false
     @ObservationIgnored private var relationSettled = false
@@ -158,9 +158,10 @@ final class VideoDetailViewModel {
 
     private func applyDetail(_ loaded: VideoDetail) {
         if entryAid > 0, loaded.aid != entryAid {
+            tagsTask?.cancel()
+            tagsTask = nil
             relationTask?.cancel()
             relationTask = nil
-            aidExtrasStarted = nil
             relation = nil
             relationLoadFailed = false
             tags = []
@@ -275,26 +276,42 @@ final class VideoDetailViewModel {
     func loadExtras() async {
         guard let detail, acceptsLoadResult else { return }
         async let aidExtras: Void = loadAidExtras(aid: detail.aid)
-        if let card = try? await services.video.memberCard(mid: detail.owner.mid), acceptsLoadResult {
+        if ownerCard == nil, let card = try? await services.video.memberCard(mid: detail.owner.mid), acceptsLoadResult {
             ownerCard = card
         }
         await aidExtras
     }
 
     private func loadAidExtras(aid: Int) async {
-        guard acceptsLoadResult, aid == (detail?.aid ?? entryAid), aidExtrasStarted != aid else { return }
-        aidExtrasStarted = aid
+        guard acceptsLoadResult, aid == (detail?.aid ?? entryAid) else { return }
         async let relation: Void = loadRelationIfNeeded()
-        if let loaded = try? await fetchTags(aid),
-           acceptsLoadResult, aid == (detail?.aid ?? entryAid) {
-            tags = loaded
-        }
-        if acceptsLoadResult, aid == (detail?.aid ?? entryAid) {
-            tagsSettled = true
-            completePresentationIfReady()
-        }
+        await loadTagsIfNeeded(aid: aid)
         await relation
-        if Task.isCancelled, aidExtrasStarted == aid { aidExtrasStarted = nil }
+    }
+
+    private func loadTagsIfNeeded(aid: Int) async {
+        guard aid > 0, !tagsSettled, acceptsLoadResult, aid == (detail?.aid ?? entryAid) else { return }
+        if let existing = tagsTask {
+            if !existing.isCancelled {
+                await existing.value
+                return
+            }
+            tagsTask = nil
+        }
+        let task = Task { [weak self] in
+            guard let self, acceptsLoadResult, aid == (detail?.aid ?? entryAid) else { return }
+            if let loaded = try? await fetchTags(aid),
+               acceptsLoadResult, aid == (detail?.aid ?? entryAid) {
+                tags = loaded
+            }
+            if !Task.isCancelled, acceptsLoadResult, aid == (detail?.aid ?? entryAid) {
+                tagsSettled = true
+                completePresentationIfReady()
+            }
+        }
+        tagsTask = task
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        if tagsTask == task { tagsTask = nil }
     }
 
     /// 操作前和初次进入页面共用同一请求，避免迟到的快照覆盖已完成的互动。
@@ -304,7 +321,13 @@ final class VideoDetailViewModel {
             if relation != nil { relationSettled = true; completePresentationIfReady() }
             return
         }
-        if let relationTask { await relationTask.value; return }
+        if let existing = relationTask {
+            if !existing.isCancelled {
+                await existing.value
+                return
+            }
+            relationTask = nil
+        }
         relationLoadFailed = false
         let task = Task { [weak self] in
             guard let self, acceptsLoadResult else { return }
@@ -576,7 +599,17 @@ final class VideoDetailViewModel {
 
     // MARK: - 内部
 
-    /// 未登录、详情还没到、或者上一次请求还没回来时都不该继续。
+    private func conflicts(with action: Action) -> Set<Action> {
+        switch action {
+        case .like, .dislike: [.like, .dislike, .triple]
+        case .coin: [.coin, .triple]
+        case .favorite: [.favorite, .triple]
+        case .triple: [.like, .dislike, .coin, .favorite, .triple]
+        case .follow: [.follow]
+        }
+    }
+
+    /// 未登录、详情还没到、或者冲突操作仍在途时都不该继续。
     private func checkReady(_ action: Action, isLoggedIn: Bool) async -> Bool {
         guard isLoggedIn, likeStore.sessionID == sessionID,
               relationStore.sessionID == relationSessionID,
@@ -584,7 +617,7 @@ final class VideoDetailViewModel {
             actionMessage = String(localized: "请先登录")
             return false
         }
-        guard busyActions.isEmpty else { return false }
+        guard busyActions.isDisjoint(with: conflicts(with: action)) else { return false }
         busyActions.insert(action)
         await loadRelationIfNeeded()
         let hasKnownFollow = action == .follow

@@ -158,6 +158,9 @@ final class NowPlayingStore {
     let miniPlayerPosition: FloatingMiniPlayerPositionStore
 
     private(set) var modalVideoPresenters: [UUID] = []
+    var modalVideoPresenterCount: Int { modalVideoPresenters.count }
+    private(set) var openEventRevision = 0
+    private(set) var lastVideoChangeWasAutomatic = false
     private(set) var activeLayerID: UUID?
     private(set) var suspendedLayers: [SuspendedVideoLayer] = []
     @ObservationIgnored private var layerHosts: [UUID: UUID] = [:]
@@ -237,6 +240,11 @@ final class NowPlayingStore {
 
     func unregisterModalVideoPresenter(_ id: UUID) {
         modalVideoPresenters.removeAll { $0 == id }
+        if !isExpanded, modalVideoPresenters.isEmpty,
+           let topSuspended = suspendedLayers.last,
+           !layersWithSubpage.contains(topSuspended.id) {
+            restoreSuspendedLayerIfNeeded(topSuspended.id)
+        }
     }
 
     private(set) var isVideoPageDismissalInProgress = false
@@ -394,6 +402,8 @@ final class NowPlayingStore {
     /// 若当前视频页正展示 UP 主主页等子页面，则挂起当前层并从新卡片原地 zoom 压入新视频层；
     /// 否则点的是正在播的那个视频时只重新显示，不重新加载，进度也不会丢。
     func open(_ newRoute: VideoDetailRoute, from sourceID: String) {
+        openEventRevision &+= 1
+        lastVideoChangeWasAutomatic = false
         if shouldNestNewPresentation {
             suspendActiveLayer()
         } else if livePlayer != nil || offline != nil {
@@ -446,9 +456,13 @@ final class NowPlayingStore {
         suspendedLayers.append(snapshot)
         trimBuriedSuspendedLayerCaches()
         let preservedHost = layerHosts[layerID]
+        let hadSubpage = layersWithSubpage.contains(layerID)
         closeActiveMedia(cancellingOfflineOpen: true)
         if let preservedHost {
             layerHosts[layerID] = preservedHost
+        }
+        if hadSubpage {
+            layersWithSubpage.insert(layerID)
         }
     }
 
@@ -507,11 +521,20 @@ final class NowPlayingStore {
                 Task { await viewModel.loadRelated() },
                 Task { await viewModel.loadEntryExtras() }
             ]
-        } else if detailViewModel?.detail == nil {
-            retryDetail()
+        } else if let viewModel = detailViewModel {
+            if viewModel.detail == nil {
+                retryDetail()
+            } else {
+                loadTasks = [
+                    Task { await viewModel.loadRelated() },
+                    Task { await viewModel.loadExtras() }
+                ]
+            }
         }
         if commentsViewModel == nil {
             buildCommentsIfNeeded(since: nil)
+        } else {
+            loadFirstComments()
         }
         startPlayerIfPossible()
         pipCoordinator?.syncState()
@@ -523,6 +546,8 @@ final class NowPlayingStore {
             open(newRoute, from: "comment-link")
             return
         }
+        openEventRevision &+= 1
+        lastVideoChangeWasAutomatic = false
         if route?.bvid == newRoute.bvid {
             applyInPlaceNavigation(from: newRoute)
             return
@@ -536,7 +561,9 @@ final class NowPlayingStore {
         openRelated(video, forceAutoPlay: false)
     }
 
-    func openRelated(_ video: VideoSummary, forceAutoPlay: Bool) {
+    func openRelated(_ video: VideoSummary, forceAutoPlay: Bool,
+                     preservesMiniPlayer: Bool = false, isAutomatic: Bool = false) {
+        lastVideoChangeWasAutomatic = isAutomatic
         if let route {
             history.record(route, activeCid: activeCid, detail: detailViewModel?.detail)
         }
@@ -545,7 +572,8 @@ final class NowPlayingStore {
                 video: video,
                 playbackEntry: video.playbackEntry.source == .other ? .related : video.playbackEntry
             ),
-            forceAutoPlay: forceAutoPlay
+            forceAutoPlay: forceAutoPlay,
+            preservesMiniPlayer: preservesMiniPlayer
         )
     }
 
@@ -555,8 +583,10 @@ final class NowPlayingStore {
         openEpisode(episode, forceAutoPlay: false)
     }
 
-    func openEpisode(_ episode: UgcSeasonEpisode, forceAutoPlay: Bool) {
+    func openEpisode(_ episode: UgcSeasonEpisode, forceAutoPlay: Bool,
+                     preservesMiniPlayer: Bool = false, isAutomatic: Bool = false) {
         guard let bvid = episode.bvid else { return }
+        lastVideoChangeWasAutomatic = isAutomatic
         let owner = detailViewModel?.detail?.owner
         if let route {
             history.record(route, activeCid: activeCid, detail: detailViewModel?.detail)
@@ -570,13 +600,15 @@ final class NowPlayingStore {
                 artist: owner?.name, aid: episode.aid, playbackEntry: .collection,
                 dimension: episode.dimension
             ),
-            forceAutoPlay: forceAutoPlay
+            forceAutoPlay: forceAutoPlay,
+            preservesMiniPlayer: preservesMiniPlayer
         )
     }
 
     /// 沿视频返回栈回退；到达栈底后按缩略播放器设置退出详情。
     func goBack() {
         if let previous = history.pop() {
+            lastVideoChangeWasAutomatic = false
             start(previous)
         } else {
             dismissVideoPage()
@@ -826,14 +858,15 @@ final class NowPlayingStore {
     // MARK: - 内部
 
     /// 换一个视频。整份状态归零后重新开始加载。
-    private func start(_ newRoute: VideoDetailRoute, forceAutoPlay: Bool = false) {
+    private func start(_ newRoute: VideoDetailRoute, forceAutoPlay: Bool = false, preservesMiniPlayer: Bool = false) {
         let replacesVideo = isExpanded && route != nil && !awaitsPageEntrance
         let oldRatio = inlineAspectRatio ?? InlineVideoLayout.defaultAspectRatio
+        let keepsMiniPlayer = preservesMiniPlayer && !isExpanded && isMiniPlayerPresented
         releaseOffline()
         cancelLoads()
         player?.stop()
         player = nil
-        isMiniPlayerPresented = false
+        isMiniPlayerPresented = keepsMiniPlayer
 
         let cached = preparationCache.cachedDetail(for: newRoute.bvid)
         var newRoute = newRoute
@@ -881,6 +914,9 @@ final class NowPlayingStore {
 
         // 自动播放且入口带了 cid 时直接取流；手动播放只加载页面数据。
         startPlayerIfPossible()
+        if keepsMiniPlayer {
+            pipCoordinator?.syncState()
+        }
     }
 
     /// 页面退回小窗后仍由会话持有请求；重试补齐全部依赖详情的数据。
@@ -1013,19 +1049,23 @@ final class NowPlayingStore {
         loadTasks.removeAll()
     }
 
-    func openOffline(_ id: String, service: OfflineCacheService, from sourceID: String) async throws {
+    func openOffline(_ id: String, service: OfflineCacheService, from sourceID: String,
+                     preservesMiniPlayer: Bool = false) async throws {
         let request = UUID(); offlineOpenRequest = request
         if offline?.entry.id == id {
-            isVideoPageDismissalInProgress = false
-            isVideoPageInteractionInProgress = false
-            dismissalPlaybackPhase = nil
-            requestPageExpansion(from: sourceID, reusingActiveMiniPlayer: true)
+            if !preservesMiniPlayer {
+                isVideoPageDismissalInProgress = false
+                isVideoPageInteractionInProgress = false
+                dismissalPlaybackPhase = nil
+                requestPageExpansion(from: sourceID, reusingActiveMiniPlayer: true)
+            }
             return
         }
         let descriptor = try await service.playback(id)
         guard offlineOpenRequest == request, !Task.isCancelled else {
             await service.releasePlayback(descriptor.leaseID); return
         }
+        let keepsMiniPlayer = preservesMiniPlayer && !isExpanded && isMiniPlayerPresented
         closeActiveMedia(cancellingOfflineOpen: false)
         offline = descriptor; offlineService = service
         section = .description
@@ -1043,14 +1083,20 @@ final class NowPlayingStore {
             guard let self, let model else { return }
             self.handlePlaybackEnded(for: model)
         }
+        model.session.surfacePresentation = keepsMiniPlayer ? .mini : .page
         model.session.surfaceOwnership.onPageHostMounted = { [weak self] in
             self?.pipCoordinator?.syncState()
         }
         player = model
+        if keepsMiniPlayer {
+            isMiniPlayerPresented = true
+        }
         pipCoordinator?.syncState()
         model.updateSystemMediaMetadata(title: video.displayTitle, artist: video.author, artworkURL: descriptor.coverURL)
         playerLoadTask = Task { await model.load() }
-        requestPageExpansion(from: sourceID)
+        if !keepsMiniPlayer {
+            requestPageExpansion(from: sourceID)
+        }
     }
 
     // MARK: - 播放模式与播完切换
@@ -1082,6 +1128,7 @@ final class NowPlayingStore {
     private func applyEndAction(
         _ action: PlaybackModeSettings.EndAction, onSleep: () -> Void = {}, onLoop: () -> Void
     ) {
+        let keepsMiniPlayer = !isExpanded && isMiniPlayerPresented
         switch action {
         case .sleep:
             onSleep()
@@ -1093,11 +1140,11 @@ final class NowPlayingStore {
             hasRequestedPlayback = true
             selectPart(cid: cid)
         case .nextSeasonEpisode(let episode):
-            openEpisode(episode, forceAutoPlay: true)
+            openEpisode(episode, forceAutoPlay: true, preservesMiniPlayer: keepsMiniPlayer, isAutomatic: true)
         case .nextOfflineEntry(let id):
-            switchOfflineEntry(to: id)
+            switchOfflineEntry(to: id, preservesMiniPlayer: keepsMiniPlayer)
         case .nextRelated(let video):
-            openRelated(video, forceAutoPlay: true)
+            openRelated(video, forceAutoPlay: true, preservesMiniPlayer: keepsMiniPlayer, isAutomatic: true)
         }
     }
 
@@ -1119,12 +1166,12 @@ final class NowPlayingStore {
         )
     }
 
-    private func switchOfflineEntry(to id: String) {
+    private func switchOfflineEntry(to id: String, preservesMiniPlayer: Bool = false) {
         guard let service = offlineService else { return }
         let sourceID = presentationState.entrySourceID
         Task { @MainActor [weak self] in
             guard let self else { return }
-            try? await self.openOffline(id, service: service, from: sourceID)
+            try? await self.openOffline(id, service: service, from: sourceID, preservesMiniPlayer: preservesMiniPlayer)
         }
     }
 

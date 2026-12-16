@@ -68,7 +68,9 @@ struct FavoritesView: View {
         .leftEdgeTapDeadZone()
         .navigationTitle("收藏")
         .navigationDestination(for: FavFolder.self) { folder in
-            FavoriteFolderView(folder: folder)
+            FavoriteFolderView(folder: folder) { removedCount in
+                decrementMediaCount(for: folder.id, by: removedCount)
+            }
         }
         .toolbar {
             // 从「我的服务」进入时右上角提供刷新。
@@ -108,7 +110,9 @@ struct FavoritesView: View {
                 isLoading = false
                 errorMessage = nil
             }
-            await load()
+            if account.isLoggedIn {
+                await load()
+            }
         }
         .onDisappear { refresh.reset(discard: { stagedFolders = nil }) }
         .onChange(of: reduceMotion) { _, reduced in
@@ -254,8 +258,22 @@ struct FavoritesView: View {
         }
     }
 
+    private func decrementMediaCount(for folderID: Int, by count: Int) {
+        guard count > 0, let index = folders.firstIndex(where: { $0.id == folderID }) else { return }
+        let original = folders[index]
+        folders[index] = FavFolder(
+            id: original.id,
+            title: original.title,
+            mediaCount: max(0, original.mediaCount - count),
+            favState: original.favState,
+            attr: original.attr,
+            cover: original.cover,
+            intro: original.intro
+        )
+    }
+
     private func load() async {
-        guard canRefresh else { return }
+        guard canRefresh, account.isLoggedIn else { return }
         let requestID = UUID()
         loadID = requestID
         let sessionID = account.sessionID
@@ -392,6 +410,7 @@ private struct FavoriteFolderEditorSheet: View {
 struct FavoriteFolderView: View {
     @Environment(\.applicationServices) private var services
     let folder: FavFolder
+    var onMediaRemoved: (Int) -> Void = { _ in }
 
     @Environment(AccountStore.self) private var account
     @Environment(\.videoPreparation) private var preparation
@@ -480,7 +499,9 @@ struct FavoriteFolderView: View {
         .overlay {
             if model.isLoading, model.items.isEmpty { LoadingTaskAnchor() }
         }
-        .task { await model.loadIfNeeded(services: services, folder: folder) }
+        .task {
+            if account.isLoggedIn { await model.loadIfNeeded(services: services, folder: folder) }
+        }
         .listEntrance(ids: visibleVideos.map { "favorite:\($0.id)" }, generation: model.entranceGeneration, source: .favorites)
         .onDisappear { refresh.reset(discard: model.discardStagedPage) }
         .resolvePortraitVideos(model.items, batchID: model.entranceGeneration, providesEntrance: false) {
@@ -494,14 +515,19 @@ struct FavoriteFolderView: View {
                 LibrarySelectionBar(count: model.selectedIDs.count,
                     isBusy: model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
                     done: { model.isSelecting = false; model.selectedIDs = [] }) {
-                    Task { await model.removeSelected(services: services, account: account, feedback: feedback, folder: folder, refreshing: refresh.isRefreshing) }
+                    Task {
+                        let removed = await model.removeSelected(services: services, account: account, feedback: feedback, folder: folder, refreshing: refresh.isRefreshing)
+                        if removed > 0 { onMediaRemoved(removed) }
+                    }
                 }
             }
         }
         .onChange(of: account.sessionID) { _, _ in
             model.reset()
             refresh.reset(discard: model.discardStagedPage)
-            Task { await model.reload(services: services, folder: folder) }
+            if account.isLoggedIn {
+                Task { await model.reload(services: services, folder: folder) }
+            }
         }
     }
 
@@ -562,7 +588,10 @@ struct FavoriteFolderView: View {
         })
         actions.append(menuRegistry.action("取消收藏", systemImage: "star.slash", destructive: true, enabled: !busy, id: id) { target in
             guard let media = model.items.first(where: { $0.id == target }) else { return }
-            Task { await model.remove(media, services: services, account: account, feedback: feedback, folder: folder, refreshing: refresh.isRefreshing) }
+            Task {
+                let removed = await model.remove(media, services: services, account: account, feedback: feedback, folder: folder, refreshing: refresh.isRefreshing)
+                if removed > 0 { onMediaRemoved(removed) }
+            }
         })
         return UIMenu(children: actions)
     }

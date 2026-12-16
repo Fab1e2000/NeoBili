@@ -25,6 +25,9 @@ struct RecommendedDynamicSheet: View {
             .onChange(of: nowPlaying.descriptionScroll.id) {
                 if !hostsVideoPresentation { dismiss() }
             }
+            .onChange(of: nowPlaying.openEventRevision) {
+                if !hostsVideoPresentation { dismiss() }
+            }
             .onChange(of: nowPlaying.livePlayer.map(ObjectIdentifier.init)) { _, live in
                 if !hostsVideoPresentation, live != nil { dismiss() }
             }
@@ -107,6 +110,9 @@ struct RecommendedSpaceSheet: View {
         .onChange(of: nowPlaying.descriptionScroll.id) {
             if !hostsVideoPresentation { dismiss() }
         }
+        .onChange(of: nowPlaying.openEventRevision) {
+            if !hostsVideoPresentation { dismiss() }
+        }
         .onChange(of: nowPlaying.livePlayer.map(ObjectIdentifier.init)) { _, live in
             if !hostsVideoPresentation, live != nil { dismiss() }
         }
@@ -139,6 +145,9 @@ struct RecommendedSearchSheet: View {
         .actionFeedbackOverlay()
         .modifier(OptionalModalVideoPresenter(enabled: hostsVideoPresentation))
         .onChange(of: nowPlaying.descriptionScroll.id) {
+            if !hostsVideoPresentation { dismiss() }
+        }
+        .onChange(of: nowPlaying.openEventRevision) {
             if !hostsVideoPresentation { dismiss() }
         }
         .onChange(of: nowPlaying.livePlayer.map(ObjectIdentifier.init)) { _, live in

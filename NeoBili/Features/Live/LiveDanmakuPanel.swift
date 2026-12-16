@@ -184,17 +184,21 @@ struct DanmakuMessageRow: View, Equatable {
     }
 
     private var textRow: some View {
-        // 粉丝牌、昵称、正文三种字号共处一行时按垂直中心对齐；
-        // 继续用 `.firstTextBaseline` 会让小号粉丝牌明显下坠。
-        HStack(alignment: .center, spacing: 4) {
-            if let medal = message.medal { medalBadge(medal) }
-            Text(message.name)
-                .font(.app(.caption, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(message.text)
-                .font(.app(.subheadline))
-                .foregroundStyle(textColor)
+        // 粉丝牌固定宽度并按首行基线对齐，昵称与正文拼为同一段富文本，避免长昵称折成多行把弹幕挤成窄列。
+        let namePart = Text("\(message.name)：")
+            .font(.app(.caption, weight: .medium))
+            .foregroundStyle(.secondary)
+        let bodyPart = Text(message.text)
+            .font(.app(.subheadline))
+            .foregroundStyle(textColor)
+        return HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if let medal = message.medal {
+                medalBadge(medal)
+                    .fixedSize()
+            }
+            Text("\(namePart)\(bodyPart)")
                 .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

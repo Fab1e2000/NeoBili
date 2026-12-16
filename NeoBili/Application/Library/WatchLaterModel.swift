@@ -69,10 +69,10 @@ final class WatchLaterModel {
     }
 
     /// Keep the old rows until the page finishes its exit animation.
-    func stageRefresh() async -> Bool {
+    func stageRefresh(onFailure: ((String) -> Void)? = nil) async -> Bool {
         let session = currentSession()
         guard !isRemoving, !isLoading else { return false }
-        return await loadFirstPage(staged: true, refreshing: true, session: session)
+        return await loadFirstPage(staged: true, refreshing: true, session: session, onFailure: onFailure)
     }
 
     func commitStagedRefresh() {
@@ -85,13 +85,18 @@ final class WatchLaterModel {
 
     func discardStagedRefresh() { list.discardStagedPage() }
 
-    private func loadFirstPage(staged: Bool, refreshing: Bool, session: UUID) async -> Bool {
-        list.errorMessage = nil
+    private func loadFirstPage(staged: Bool, refreshing: Bool, session: UUID,
+                               onFailure: ((String) -> Void)? = nil) async -> Bool {
+        if !staged || items.isEmpty { list.errorMessage = nil }
         return await list.loadFirstPage(staged: staged, isCurrent: { ownsList(session) }, exitsEmptySelection: false,
             fetch: { try await fetchPage($0, session: session) },
             onFailure: { [self] message in
-                failedRefresh = refreshing
-                list.errorMessage = message
+                if let onFailure, !items.isEmpty {
+                    onFailure(message)
+                } else {
+                    failedRefresh = refreshing
+                    list.errorMessage = message
+                }
             })
     }
 

@@ -12,6 +12,7 @@ final class SystemNowPlayingCenter: SystemMediaControlling {
     private let output: SystemMediaOutput
     private let notifications: NotificationCenter
     private let artworkLoader: @Sendable (URL) async throws -> UIImage
+    private let clock: () -> TimeInterval
     private var removeCommandHandlers: (() -> Void)?
     private var interruptionObserver: NSObjectProtocol?
     private var applicationObservers: [NSObjectProtocol] = []
@@ -22,6 +23,8 @@ final class SystemNowPlayingCenter: SystemMediaControlling {
     private var elapsed: TimeInterval = 0
     private var playbackRate: Float = 0
     private var lastPublishedSecond = -1
+    private var lastPublishedElapsed: TimeInterval = 0
+    private var lastPublishedUptime: TimeInterval = 0
     private var artwork: MPMediaItemArtwork?
     private var artworkTask: Task<Void, Never>?
 
@@ -32,10 +35,12 @@ final class SystemNowPlayingCenter: SystemMediaControlling {
 
     init(output: SystemMediaOutput, notifications: NotificationCenter,
          interruptionObject: AnyObject?, idleTimer: PlaybackIdleTimer,
+         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          artworkLoader: @escaping @Sendable (URL) async throws -> UIImage) {
         self.output = output
         self.notifications = notifications
         self.idleTimer = idleTimer
+        self.clock = clock
         self.artworkLoader = artworkLoader
         setCommandsEnabled(false)
         for (name, active) in [(UIApplication.didBecomeActiveNotification, true),
@@ -99,6 +104,8 @@ final class SystemNowPlayingCenter: SystemMediaControlling {
             elapsed = 0
             playbackRate = 0
             lastPublishedSecond = -1
+            lastPublishedElapsed = 0
+            lastPublishedUptime = clock()
             output.setPlaybackState(.paused)
             idleTimer.update(isPlaying: false)
         }
@@ -127,11 +134,17 @@ final class SystemNowPlayingCenter: SystemMediaControlling {
         guard activeSessionID == sessionID, value.isFinite else { return }
         elapsed = max(value, 0)
         let second = Int(elapsed.rounded(.down))
-        guard force || second != lastPublishedSecond else { return }
-        // 播放中锁屏会按 playbackRate 自己外推已播时间，无需每秒一次
-        // nowPlayingInfo IPC（一次同步 XPC，偶尔几十毫秒）。这里只记下
-        // 最新进度，暂停/seek/切歌（state 或 force 路径）时才真正发布。
-        if force || playbackRate == 0 {
+        // 播放中锁屏按 playbackRate 外推已播时间，正常推进不发 XPC；
+        // 若实际时间与锁屏推演值偏差 >= 1.5s（例如断点续播/空降起播先发了 playing 再来首帧位置，
+        // 或缓冲卡顿导致漂移），立即补发一次校准。
+        let driftExceeded: Bool = {
+            guard playbackRate > 0 else { return false }
+            let delta = max(0, clock() - lastPublishedUptime)
+            let extrapolated = lastPublishedElapsed + delta * Double(playbackRate)
+            return abs(elapsed - extrapolated) >= 1.5
+        }()
+        guard force || driftExceeded || second != lastPublishedSecond else { return }
+        if force || driftExceeded || playbackRate == 0 {
             lastPublishedSecond = second
             publish()
         }
@@ -191,6 +204,8 @@ final class SystemNowPlayingCenter: SystemMediaControlling {
 
     private func publish() {
         guard let metadata else { return }
+        lastPublishedElapsed = elapsed
+        lastPublishedUptime = clock()
         var info = Self.makeInfo(
             metadata: metadata,
             duration: duration,

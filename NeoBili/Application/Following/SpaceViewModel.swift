@@ -49,6 +49,7 @@ final class SpaceViewModel {
 
     func setFollowContext(_ next: FollowContext) {
         guard followContext != next else { return }
+        let sessionChanged = followContext?.sessionID != next.sessionID
         followContext = next
         cardRequestID = UUID()
         relationRevision = UUID()
@@ -57,6 +58,9 @@ final class SpaceViewModel {
         followError = nil
         isLoadingCard = false
         isTogglingFollow = false
+        if sessionChanged {
+            dynamics.resetForCurrentSession()
+        }
     }
 
     func isOwnAccount(_ context: FollowContext) -> Bool {

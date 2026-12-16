@@ -804,6 +804,7 @@ actor LocalPlaybackProxyServer {
             return
         }
 
+        var didSendHeaders = false
         do {
             let (bytes, response) = try await upstreamSession.bytes(for: req)
             guard let http = response as? HTTPURLResponse else {
@@ -824,7 +825,9 @@ actor LocalPlaybackProxyServer {
                 headerLines.append("Content-Range: \(cr)")
             }
             let headerData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
-            guard await send(connection, data: headerData), !isHead else { return }
+            guard await send(connection, data: headerData) else { return }
+            didSendHeaders = true
+            guard !isHead else { return }
 
             var buffer = Data()
             buffer.reserveCapacity(65_536)
@@ -840,7 +843,12 @@ actor LocalPlaybackProxyServer {
                 _ = await send(connection, data: buffer)
             }
         } catch {
-            await sendSimpleResponse(connection, status: "502 Bad Gateway")
+            if !didSendHeaders {
+                await sendSimpleResponse(connection, status: "502 Bad Gateway")
+            } else {
+                // 响应头已发出时直接中止连接，让下游感知截断重试，绝不向二进制流写入 HTTP 错误文本。
+                connection.cancel()
+            }
         }
     }
 

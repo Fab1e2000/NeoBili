@@ -64,15 +64,17 @@ struct SearchResultsView: View {
                         .task { await preparation.prefetchWhenSettled(bvid: item.bvid) }
                     }
                 }
-                if let message = viewModel.loadMoreError {
-                    InlineLoadFailure(title: "无法加载更多搜索结果", message: message) {
-                        Task { await viewModel.loadMore() }
+                if !visibleResults.isEmpty {
+                    if let message = viewModel.loadMoreError {
+                        InlineLoadFailure(title: "无法加载更多搜索结果", message: message) {
+                            Task { await viewModel.loadMore() }
+                        }
+                    } else if viewModel.hasMore {
+                        LoadingTaskAnchor()
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                            .task(id: viewModel.pageNumber) { await viewModel.loadMore() }
                     }
-                } else if viewModel.hasMore, !visibleResults.isEmpty {
-                    LoadingTaskAnchor()
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .task(id: viewModel.pageNumber) { await viewModel.loadMore() }
                 }
             }
         }
@@ -80,7 +82,7 @@ struct SearchResultsView: View {
         // 左缘一小条是触控死区：点击不生效，避免滑动返回时误触卡片。
         .leftEdgeTapDeadZone()
         .overlay {
-            if viewModel.isLoading || (visibleResults.isEmpty && viewModel.results.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering)) {
+            if viewModel.isLoading || (visibleResults.isEmpty && (viewModel.isLoadingMore || viewModel.results.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering))) {
                 LoadingTaskAnchor()
             } else if let message = viewModel.errorMessage {
                 ContentUnavailableView {
@@ -94,6 +96,15 @@ struct SearchResultsView: View {
             } else if visibleResults.isEmpty {
                 if viewModel.results.isEmpty {
                     ContentUnavailableView.search(text: viewModel.submittedKeyword)
+                } else if let message = viewModel.loadMoreError {
+                    ContentUnavailableView {
+                        Label("无法加载更多搜索结果", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button("重试") { Task { await viewModel.loadMore() } }
+                            .buttonStyle(.bordered)
+                    }
                 } else {
                     ContentUnavailableView {
                         Label("没有可显示的视频", systemImage: "rectangle.slash")

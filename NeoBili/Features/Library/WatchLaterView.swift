@@ -83,7 +83,13 @@ struct WatchLaterView: View {
         .overlay {
             if isLoading, items.isEmpty { LoadingTaskAnchor() }
         }
-        .task(id: account.sessionID) { await model.loadInitial() }
+        .task(id: account.sessionID) {
+            if account.isLoggedIn {
+                await model.loadInitial()
+            } else {
+                model.reset()
+            }
+        }
         .listEntrance(ids: visibleItems.map { "wl:\($0.id)" }, generation: model.entranceGeneration, source: .watchLater)
         .onDisappear { refresh.reset(discard: model.discardStagedRefresh) }
         .onChange(of: account.sessionID) { refresh.reset(discard: model.discardStagedRefresh) }
@@ -129,7 +135,7 @@ struct WatchLaterView: View {
     private func startRefresh() {
         guard canRefresh else { return }
         refresh.start(hasContent: !items.isEmpty, animatesExit: animatesExit, source: .watchLater,
-                      fetch: { await model.stageRefresh() },
+                      fetch: { await model.stageRefresh(onFailure: feedback.show) },
                       commit: model.commitStagedRefresh,
                       discard: model.discardStagedRefresh)
     }

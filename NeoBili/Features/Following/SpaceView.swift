@@ -140,9 +140,10 @@ private struct SpacePage: View {
         .task(id: hasVisitedCollections) {
             if hasVisitedCollections { await viewModel.collections.loadIfNeeded() }
         }
-        .task(id: tab) {
-            // 切到动态那一栏才去加载它，进页面时不白跑一次请求。
+        .task(id: "\(tab.rawValue)-\(account.sessionID.uuidString)") {
+            // 切到动态那一栏才去加载它，进页面时不白跑一次请求；换号后若停留在动态栏也立即重拉。
             if tab == .dynamics {
+                viewModel.dynamics.resetForCurrentSession()
                 await viewModel.dynamics.loadInitial()
             }
         }
@@ -410,11 +411,25 @@ private struct SpacePage: View {
             }
             .padding(.vertical, 20)
         } else if visibleVideos.isEmpty {
-            ContentUnavailableView(
-                viewModel.videoPages.items.isEmpty ? "没有投稿" : "没有可显示的视频",
-                systemImage: "video.slash"
-            )
+            if let message = viewModel.videoPages.paginationError, !viewModel.videoPages.items.isEmpty {
+                InlineLoadFailure(title: "更多投稿加载失败", message: message,
+                                  isRetryDisabled: viewModel.videoPages.isLoading) {
+                    Task { await viewModel.loadReplacementPage() }
+                }
                 .padding(.vertical, 20)
+            } else {
+                ContentUnavailableView {
+                    Label(
+                        viewModel.videoPages.items.isEmpty ? "没有投稿" : "没有可显示的视频",
+                        systemImage: "video.slash"
+                    )
+                } actions: {
+                    if !viewModel.videoPages.items.isEmpty, viewModel.videoPages.canLoadMore {
+                        Button("加载更多") { Task { await viewModel.loadReplacementPage() } }
+                    }
+                }
+                .padding(.vertical, 20)
+            }
         } else {
             ForEach(visibleVideos) { video in
                 Button {
@@ -459,6 +474,14 @@ private struct SpacePage: View {
 
             if viewModel.videoPages.isLoadingMore {
                 LoadingTaskAnchor().padding()
+            } else if let message = viewModel.videoPages.paginationError {
+                InlineLoadFailure(title: "更多投稿加载失败", message: message,
+                                  isRetryDisabled: viewModel.videoPages.isLoading) {
+                    Task { await viewModel.loadReplacementPage() }
+                }
+            } else if viewModel.videoPages.canLoadMore {
+                Button("加载更多") { Task { await viewModel.loadReplacementPage() } }
+                    .padding()
             }
         }
     }

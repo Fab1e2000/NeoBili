@@ -4,6 +4,7 @@ import SwiftUI
 /// 设置目录只负责导航与摘要；存储键和默认值由各设置类型维护。
 struct SettingsView: View {
     @AppStorage(AppTheme.storageKey) private var themeID = AppTheme.defaultID
+    @AppStorage(AppFontStyle.storageKey) private var fontStyleRaw = AppFontStyle.standard.rawValue
     @AppStorage(MainTabSettings.orderKey) private var tabOrder = MainTabSettings.stored(MainTabSettings.defaultOrder)
     @AppStorage(MainTabSettings.hiddenKey) private var hiddenTabs: String?
     @AppStorage(PortraitVideoFilterSettings.storageKey) private var hidesPortraitVideos = PortraitVideoFilterSettings.defaultValue
@@ -71,7 +72,7 @@ struct SettingsView: View {
     private func summary(for destination: SettingsDestination) -> String? {
         switch destination {
         case .theme: AppTheme.selected(themeID).name
-        case .fontStyle: AppFontStyle.stored().title
+        case .fontStyle: (AppFontStyle(rawValue: fontStyleRaw) ?? .standard).title
         case .language: language.title
         case .tabBar: tabBarSummary
         case .contentFilter: contentFilterSummary

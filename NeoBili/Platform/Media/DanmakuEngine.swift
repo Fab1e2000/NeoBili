@@ -27,7 +27,7 @@ final class DanmakuEngine: UIView {
     func applyAppearance(fontSize: CGFloat, opacity: Double, blockTop: Bool, blockBottom: Bool) {
         let size = min(40, max(8, fontSize.isFinite ? fontSize : 15))
         if self.fontSize != size || self.blockTop != blockTop || self.blockBottom != blockBottom {
-            clear(keepTimelineAt: max(0, suppressedTime ?? injectedThrough))
+            clear(keepTimelineAt: max(0, suppressedTime ?? backgroundTime ?? injectedThrough))
             self.fontSize = size
             self.blockTop = blockTop
             self.blockBottom = blockBottom
@@ -67,6 +67,7 @@ final class DanmakuEngine: UIView {
     private var cursorIndex = 0
     private var injectedThrough = -1.0
     private var suppressedTime: TimeInterval?
+    private var backgroundTime: TimeInterval?
 
     // MARK: 活动图层
 
@@ -267,6 +268,10 @@ final class DanmakuEngine: UIView {
             suppressedTime = currentTime
             return
         }
+        if isInBackground {
+            backgroundTime = currentTime
+            return
+        }
         guard currentTime >= injectedThrough else { return }
         var scrollTracksFull = false
         var staticTracksFull = blockTop && blockBottom
@@ -355,6 +360,7 @@ final class DanmakuEngine: UIView {
     /// 清空画面并重置注入游标；`keepTimelineAt` 为 seek 后的新位置。
     func clear(keepTimelineAt time: TimeInterval) {
         suppressedTime = nil
+        backgroundTime = nil
         prewarmTask?.cancel()
         prewarmTask = nil
         prewarmedThrough = -.infinity
@@ -541,6 +547,7 @@ final class DanmakuEngine: UIView {
 
     @objc private func didEnterBackground() {
         isInBackground = true
+        backgroundTime = nil
         prewarmTask?.cancel()
         prewarmTask = nil
         stopTicking()
@@ -548,7 +555,12 @@ final class DanmakuEngine: UIView {
 
     @objc private func willEnterForeground() {
         isInBackground = false
-        startTickingIfNeeded()
+        if let time = backgroundTime {
+            backgroundTime = nil
+            clear(keepTimelineAt: time)
+        } else {
+            startTickingIfNeeded()
+        }
     }
 
     private func startTickingIfNeeded() {

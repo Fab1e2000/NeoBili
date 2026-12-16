@@ -16,6 +16,8 @@ final class LivePlayerModel {
     private(set) var isBuffering = false
     private(set) var isPlaying = false
     private(set) var isOffline = false
+    private(set) var liveStatus: Int
+    var isRoundPlay: Bool { isOffline && liveStatus == 2 }
     private(set) var hasRenderedFirstFrame = false
     private(set) var errorMessage: String?
     private(set) var displayAspectRatio: Double?
@@ -70,6 +72,7 @@ final class LivePlayerModel {
         self.sourceOpener = sourceOpener
         self.publishesSystemMedia = publishesSystemMedia
         self.startupTimeout = startupTimeout
+        liveStatus = room.liveStatus
         playbackRoomID = room.roomID
         session = MPVPlayerSession(configuration: .live(roomID: room.roomID))
     }
@@ -105,6 +108,7 @@ final class LivePlayerModel {
         session.onEvent = nil
         session.pause()
         isPlaying = false
+        wantsPlayback = true
         isLoading = true
         isBuffering = false
         hasRenderedFirstFrame = false
@@ -130,6 +134,7 @@ final class LivePlayerModel {
         do {
             let playback = try await playbackLoader(requestedRoomID, quality ?? selectedQuality)
             guard isCurrent(request) else { return }
+            liveStatus = playback.liveStatus
             guard playback.isLive else {
                 isOffline = true
                 isLoading = false
@@ -202,9 +207,11 @@ final class LivePlayerModel {
             next = session
         } else {
             let presentation = session.surfacePresentation
+            let onPageHostMounted = session.surfaceOwnership.onPageHostMounted
             session.stop()
             next = MPVPlayerSession(configuration: .live(roomID: playbackRoomID))
             next.surfacePresentation = presentation
+            next.surfaceOwnership.onPageHostMounted = onPageHostMounted
             session = next
         }
         isLoading = true

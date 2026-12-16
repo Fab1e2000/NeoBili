@@ -335,6 +335,7 @@ private struct SystemPiPStateBridge: View {
         hasher.combine(miniPlayerEnabled)
         hasher.combine(autoBackgroundPiPEnabled)
         hasher.combine(isMinePresented)
+        hasher.combine(nowPlaying.modalVideoPresenters.count)
         hasher.combine(nowPlaying.hasMedia)
         hasher.combine(nowPlaying.isExpanded)
         hasher.combine(nowPlaying.showsInAppMiniPlayer)

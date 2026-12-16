@@ -40,8 +40,13 @@ actor LocalMediaProxyServer {
     }
 
     func ensureStarted() async throws -> UInt16 {
-        if let port, listener != nil {
+        if let port, let currentListener = listener, currentListener.state == .ready {
             return port
+        }
+        if let stale = listener {
+            stale.cancel()
+            listener = nil
+            port = nil
         }
         let newListener: NWListener
         do {
@@ -53,11 +58,11 @@ actor LocalMediaProxyServer {
         let boundPort: UInt16 = try await withCheckedThrowingContinuation { continuation in
             let resumed = Atomic(false)
             let claim: @Sendable () -> Bool = { !resumed.exchange(true, ordering: .sequentiallyConsistent) }
-            newListener.stateUpdateHandler = { state in
+            newListener.stateUpdateHandler = { [weak self, weak newListener] state in
                 switch state {
                 case .ready:
                     if claim() {
-                        if let rawPort = newListener.port?.rawValue, rawPort > 0 {
+                        if let rawPort = newListener?.port?.rawValue, rawPort > 0 {
                             continuation.resume(returning: rawPort)
                         } else {
                             continuation.resume(throwing: CastError.proxyStartFailed("无法分配本地端口"))
@@ -66,10 +71,18 @@ actor LocalMediaProxyServer {
                 case .failed(let error):
                     if claim() {
                         continuation.resume(throwing: CastError.proxyStartFailed(error.localizedDescription))
+                    } else if let dead = newListener {
+                        Task { [weak self] in
+                            await self?.invalidateListener(dead)
+                        }
                     }
                 case .cancelled:
                     if claim() {
                         continuation.resume(throwing: CastError.proxyStartFailed("本地服务已取消"))
+                    } else if let dead = newListener {
+                        Task { [weak self] in
+                            await self?.invalidateListener(dead)
+                        }
                     }
                 default:
                     break
@@ -127,6 +140,19 @@ actor LocalMediaProxyServer {
         listener?.cancel()
         listener = nil
         port = nil
+    }
+
+    private func invalidateListener(_ dead: NWListener) {
+        guard listener === dead else { return }
+        dead.stateUpdateHandler = nil
+        dead.newConnectionHandler = nil
+        dead.cancel()
+        listener = nil
+        port = nil
+    }
+
+    func simulateListenerDropForTesting() {
+        listener?.cancel()
     }
 
     private func startConnection(_ box: SendableConnectionBox, from source: NWListener,

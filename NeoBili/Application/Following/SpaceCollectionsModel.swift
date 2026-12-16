@@ -67,6 +67,7 @@ final class SpacePagination<Item: Identifiable & Sendable> {
     @ObservationIgnored private var requestID = UUID()
     private var stagedPage: Page?
     @ObservationIgnored private var activeFetch: Task<Page, Error>?
+    @ObservationIgnored private var loadMoreTask: Task<Void, Never>?
     @ObservationIgnored private var order: ((Item, Item) -> Bool)?
 
     @ObservationIgnored private var seenIDs: Set<Item.ID> = []
@@ -89,6 +90,8 @@ final class SpacePagination<Item: Identifiable & Sendable> {
         guard !isLoading, stagedPage == nil, !Task.isCancelled else { return false }
         let request = UUID()
         requestID = request
+        loadMoreTask?.cancel()
+        loadMoreTask = nil
         activeFetch?.cancel()
         isLoadingMore = false
         isLoading = true
@@ -129,6 +132,8 @@ final class SpacePagination<Item: Identifiable & Sendable> {
         stagedPage = nil
         if cancellingLoad && isLoading {
             requestID = UUID()
+            loadMoreTask?.cancel()
+            loadMoreTask = nil
             activeFetch?.cancel()
             activeFetch = nil
             isLoading = false
@@ -138,6 +143,8 @@ final class SpacePagination<Item: Identifiable & Sendable> {
     func resetForNewOrder(_ order: @escaping (Item, Item) -> Bool) {
         discardRefresh()
         requestID = UUID()
+        loadMoreTask?.cancel()
+        loadMoreTask = nil
         activeFetch?.cancel()
         activeFetch = nil
         isLoadingMore = false
@@ -156,10 +163,22 @@ final class SpacePagination<Item: Identifiable & Sendable> {
         let request = requestID
         isLoadingMore = true
         paginationError = nil
+        // 尾行滑出视口时会取消其 SwiftUI `.task`，分页任务由模型独立持有，
+        // 仅在刷新、切换排序或重置时取消，避免快速滚动导致后续尾行撞上 isLoadingMore 而永久停滞。
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.performLoadMore(request: request, fetch: fetch)
+        }
+        loadMoreTask = task
+        await task.value
+    }
+
+    private func performLoadMore(request: UUID, fetch: @escaping FetchPage) async {
         defer {
             if requestID == request {
                 isLoadingMore = false
                 activeFetch = nil
+                loadMoreTask = nil
             }
         }
 
@@ -167,6 +186,7 @@ final class SpacePagination<Item: Identifiable & Sendable> {
         let previousCount = items.count
         do {
             repeat {
+                try Task.checkCancellation()
                 let nextPage = page + 1
                 let result = try await fetchPage(nextPage, loadedCount: loadedCount, using: fetch)
                 guard requestID == request, !Task.isCancelled else { return }

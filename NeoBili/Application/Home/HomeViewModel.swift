@@ -111,6 +111,7 @@ final class HomeViewModel {
     private(set) var exposurePolicy = RecommendationExposurePolicy()
     private(set) var isLoading = false
     private(set) var isLoadingMore = false
+    private(set) var hasCompletedLoad = false
     private(set) var errorMessage: String?
     private(set) var lastRefreshAt: Int?
     private(set) var reportingIDs: Set<String> = []
@@ -139,8 +140,14 @@ final class HomeViewModel {
     /// 与 PiliPlus 一致：选一个原因提交，成功后提示服务端给的文案并移除这张卡。
     func markUninterested(_ video: VideoSummary, reason: RecommendationFeedbackOptions.Reason) async -> String? {
         let session = currentSessionID()
-        guard !reportingIDs.contains(video.bvid),
-              let options = try? feedbackService.feedbackOptions(for: video, expectedSessionID: session) else { return nil }
+        guard !reportingIDs.contains(video.bvid) else { return nil }
+        let options: RecommendationFeedbackOptions?
+        do {
+            options = try feedbackService.feedbackOptions(for: video, expectedSessionID: session)
+        } catch {
+            return error.isCancellation ? String(localized: "登录状态已变化，请刷新推荐后再试") : error.localizedDescription
+        }
+        guard let options else { return String(localized: "这条推荐没有提供不感兴趣选项") }
         guard options.dislikeReasons?.contains(reason) == true || options.feedbacks?.contains(reason) == true else { return nil }
         reportingIDs.insert(video.bvid)
         defer { reportingIDs.remove(video.bvid) }
@@ -158,8 +165,14 @@ final class HomeViewModel {
     /// 撤销这张卡片的「不感兴趣」，卡片本身不动。
     func cancelUninterested(_ video: VideoSummary) async -> String? {
         let session = currentSessionID()
-        guard !reportingIDs.contains(video.bvid),
-              let options = try? feedbackService.feedbackOptions(for: video, expectedSessionID: session) else { return nil }
+        guard !reportingIDs.contains(video.bvid) else { return nil }
+        let options: RecommendationFeedbackOptions?
+        do {
+            options = try feedbackService.feedbackOptions(for: video, expectedSessionID: session)
+        } catch {
+            return error.isCancellation ? String(localized: "登录状态已变化，请刷新推荐后再试") : error.localizedDescription
+        }
+        guard let options else { return String(localized: "这条推荐没有提供不感兴趣选项") }
         reportingIDs.insert(video.bvid)
         defer { reportingIDs.remove(video.bvid) }
         do {
@@ -293,7 +306,8 @@ final class HomeViewModel {
     private let fetchRecommendations: (RecommendationRequest) async throws -> RecommendationBatch
     /// 刷新拿到的新批次先寄存在这里，等界面把旧卡片淡尽再合并进列表。
     /// 数据一到就换列表的话，用户会看到旧卡片在半透明状态下突然变成新卡片。
-    private var pendingRefresh: (batch: RecommendationBatch, session: UUID)?
+    private var pendingRefresh: (batch: RecommendationBatch, session: UUID, replacingSession: Bool)?
+    private static let maxEmptyInitialPages = 5
     private var activeLoadTask: Task<Void, Never>?
     private var activeLoadID: UUID?
 
@@ -368,7 +382,7 @@ final class HomeViewModel {
         guard let pending = pendingRefresh else { return }
         pendingRefresh = nil
         guard pending.session == currentSessionID() else { return }
-        applyRefresh(pending.batch)
+        applyRefresh(pending.batch, replacingSession: pending.replacingSession)
     }
 
     /// 离开页面、换账号或刷新被取消时丢弃寄存批次，避免它一直挡住分页。
@@ -439,6 +453,7 @@ final class HomeViewModel {
             guard activeLoadID == loadID else { return }
             try Task.checkCancellation()
             let usesApp = source != .web
+            let sessionChanged = cursorSession != nil && cursorSession != session
             if loadedAccount != account || cursorSession != session || cursorSource != source {
                 appRefreshCursor = 0
                 nextRequest = nil
@@ -457,16 +472,28 @@ final class HomeViewModel {
                     isRefresh: reason == .refresh)
             }
             try Task.checkCancellation()
-            let response = try await fetchRecommendations(request)
+            var response = try await fetchRecommendations(request)
             guard activeLoadID == loadID, !Task.isCancelled, currentSessionID() == session else { return }
+            if reason != .loadMore, response.videos.isEmpty {
+                // 本地推荐过滤可能把首屏全部滤空；若仍有下一页游标则自动续拉，避免空白页卡死。
+                var emptyPages = 1
+                while response.videos.isEmpty, let next = response.nextRequest, emptyPages < Self.maxEmptyInitialPages {
+                    try Task.checkCancellation()
+                    emptyPages += 1
+                    let more = try await fetchRecommendations(next)
+                    guard activeLoadID == loadID, !Task.isCancelled, currentSessionID() == session else { return }
+                    response = more
+                }
+            }
             switch reason {
             case .refresh:
                 if staged {
-                    pendingRefresh = (response, session)
+                    pendingRefresh = (response, session, sessionChanged)
                 } else {
-                    applyRefresh(response)
+                    applyRefresh(response, replacingSession: sessionChanged)
                 }
             case .initial, .loadMore:
+                hasCompletedLoad = true
                 applyPageMetadata(response)
                 let wasEmpty = videos.isEmpty
                 appendUnique(response.videos)
@@ -487,14 +514,25 @@ final class HomeViewModel {
 
     /// 复刻 PiliPlus 的保留刷新：新内容放在上面，旧内容接在提示卡之后。
     /// 旧列表超过 200 条时只保留前 50 条，避免连续刷新让内存无限增长。
-    private func applyRefresh(_ batch: RecommendationBatch) {
+    /// 账号会话变更时清空旧会话卡片，避免旧会话卡片无法提交「不感兴趣」反馈或跨号残留。
+    private func applyRefresh(_ batch: RecommendationBatch, replacingSession: Bool = false) {
+        hasCompletedLoad = true
         applyPageMetadata(batch)
         var refreshedIDs: Set<String> = []
         let newVideos = batch.videos.filter { refreshedIDs.insert($0.bvid).inserted }
-        guard !newVideos.isEmpty else { return }
+        guard !newVideos.isEmpty else {
+            if replacingSession {
+                appRefreshCursor = batch.refreshCursor ?? 0
+                videoIDs = []
+                videos = []
+                rowsCache = nil
+                lastRefreshAt = nil
+            }
+            return
+        }
         appRefreshCursor = batch.refreshCursor ?? 0
 
-        guard !videos.isEmpty else {
+        guard !videos.isEmpty, !replacingSession else {
             videoIDs = refreshedIDs
             videos = newVideos
             rowsCache = nil

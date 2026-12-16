@@ -33,12 +33,35 @@ final class FollowingAllUpsModel {
         await loadMore()
     }
 
-    func loadMoreIfNeeded(current up: FollowedUp) async {
-        guard up.mid == ups.last?.mid, errorMessage == nil, hasMore, !isLoading, !Task.isCancelled else { return }
+    func refresh() async {
+        guard !isLoading, !Task.isCancelled else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            try Task.checkCancellation()
+            let result = try await loader(mid, 1)
+            try Task.checkCancellation()
+            let signature = Set(result.ups.map(\.mid))
+            var seen = Set<Int>()
+            let fresh = result.ups.filter { seen.insert($0.mid).inserted }
+            page = 1
+            pageSignatures = signature.isEmpty ? [] : [signature]
+            knownMIDs = seen
+            ups = fresh
+            hasMore = !signature.isEmpty && fresh.count < result.total
+        } catch {
+            guard !Task.isCancelled, !error.isCancellation else { return }
+            errorMessage = error.loadFailureDescription
+        }
+    }
+
+    func loadMoreIfNeeded(current up: FollowedUp, isLastVisible: Bool = false) async {
+        guard (isLastVisible || up.mid == ups.last?.mid), errorMessage == nil, hasMore, !isLoading, !Task.isCancelled else { return }
         // A tail cell can disappear and reappear while the page is in flight.
         // Let the request finish even if SwiftUI cancels the cell's task.
         let task = Task {
-            guard up.mid == ups.last?.mid, errorMessage == nil else { return }
+            guard (isLastVisible || up.mid == ups.last?.mid), errorMessage == nil else { return }
             await loadMore()
         }
         await task.value

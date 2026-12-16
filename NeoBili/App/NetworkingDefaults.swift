@@ -14,6 +14,10 @@ extension APIClient {
         await DeviceIdentity.shared.appAccount()
     }
 
+    private static func liveInvalidateWebSigner() async {
+        await WBISigner.shared.invalidate()
+    }
+
     init(session: URLSession = AppNetwork.session,
          appEncoder: any AppRequestEncoding = AppRequestEncoder(),
          authentication: @escaping @Sendable () async -> DeviceIdentity.AuthenticatedRequestSnapshot = Self.liveAuthenticatedSnapshot,
@@ -25,10 +29,12 @@ extension APIClient {
          transport: HTTPTransport? = nil,
          signWebParameters: @escaping @Sendable ([String: String]) async throws -> [String: String] = {
              try await WBISigner.shared.sign(params: $0)
-         }) {
+         },
+         invalidateWebSigner: @escaping @Sendable () async -> Void = Self.liveInvalidateWebSigner) {
         self.init(transport: transport ?? HTTPTransport(session: session), appEncoder: appEncoder,
                   authentication: authentication, appAuthentication: appAuthentication,
-                  appHeaders: appHeaders, signWebParameters: signWebParameters)
+                  appHeaders: appHeaders, signWebParameters: signWebParameters,
+                  invalidateWebSigner: invalidateWebSigner)
     }
 }
 

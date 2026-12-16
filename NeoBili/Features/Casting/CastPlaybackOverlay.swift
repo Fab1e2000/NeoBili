@@ -405,13 +405,26 @@ struct CastPlaybackOverlay: View {
             }
 
             Button {
-                Task { await castSession.togglePlayPause() }
+                Task {
+                    if isErrorPhase {
+                        _ = await castSession.retryCurrentMedia()
+                    } else {
+                        await castSession.togglePlayPause()
+                    }
+                }
             } label: {
                 if castSession.phase == .connecting || castSession.isSwitchingStream {
                     ProgressView()
                         .tint(.white)
                         .frame(width: playDiameter, height: playDiameter)
                         .playerGlassSurface(in: Circle())
+                } else if isErrorPhase {
+                    PlayerGlassCircleLabel(
+                        symbol: "arrow.clockwise",
+                        diameter: playDiameter,
+                        symbolSize: compact ? 20 : 24,
+                        hitDiameter: max(44, playDiameter)
+                    )
                 } else {
                     PlayerGlassCircleLabel(
                         symbol: castSession.transportState.isPlaying ? "pause.fill" : "play.fill",
@@ -422,8 +435,8 @@ struct CastPlaybackOverlay: View {
                 }
             }
             .buttonStyle(.plain)
-            .disabled(castSession.phase != .casting || castSession.isSwitchingStream)
-            .accessibilityLabel(castSession.transportState.isPlaying ? "暂停投屏" : "继续投屏")
+            .disabled((castSession.phase != .casting && !isErrorPhase) || castSession.isSwitchingStream)
+            .accessibilityLabel(isErrorPhase ? "重试投屏" : (castSession.transportState.isPlaying ? "暂停投屏" : "继续投屏"))
 
             if castSession.activeDevice?.renderingControlURL != nil {
                 Button {

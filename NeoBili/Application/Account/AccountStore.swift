@@ -40,6 +40,7 @@ final class AccountStore {
     private let relationStore: UserRelationStore
     private var refreshID = UUID()
     private var didStartRestoring = false
+    @ObservationIgnored private var profileRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var credentialObserver: AnyCancellable?
     @ObservationIgnored private var networkMonitor: NWPathMonitor?
     private static let profileKey = "neobili.cachedAccountProfile"
@@ -67,7 +68,10 @@ final class AccountStore {
         }
     }
 
-    deinit { networkMonitor?.cancel() }
+    deinit {
+        profileRefreshTask?.cancel()
+        networkMonitor?.cancel()
+    }
 
     func restoreSessionIfNeeded() async {
         guard !didStartRestoring else { return }
@@ -155,7 +159,7 @@ final class AccountStore {
         isLoggedIn = true
         accountID = Int(cookies.dedeUserID)
         hasAppCredential = accessKey?.isEmpty == false
-        await refreshProfile()
+        await startDetachedProfileRefresh().value
         guard sessionID == session else { return }
         isRestoringSession = false
     }
@@ -196,7 +200,7 @@ final class AccountStore {
             if !authorizationOnly { beginSessionChange() }
             isLoggedIn = true; accountID = Int(value.cookies.dedeUserID)
             hasAppCredential = true; needsAppReauthorization = false; appCredentialError = nil
-            await refreshProfile()
+            await startDetachedProfileRefresh().value
         } else if authorizationOnly {
             try await completeAppAuthorization(value.cookies, accessKey: value.accessKey, expectedSessionID: expectedSessionID)
         } else { await completeLogin(value.cookies, accessKey: value.accessKey) }
@@ -230,7 +234,20 @@ final class AccountStore {
         sessionExpired = true
     }
 
+    /// 独立于登录弹窗视图生命周期的资料刷新任务：即使登录成功后弹窗立刻关闭，也不取消正在飞行的 nav 请求。
+    private func startDetachedProfileRefresh() -> Task<Void, Never> {
+        profileRefreshTask?.cancel()
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            await self.refreshProfile()
+        }
+        profileRefreshTask = task
+        return task
+    }
+
     private func beginSessionChange() {
+        profileRefreshTask?.cancel()
+        profileRefreshTask = nil
         sessionID = UUID()
         refreshID = UUID()
         isRefreshingProfile = false

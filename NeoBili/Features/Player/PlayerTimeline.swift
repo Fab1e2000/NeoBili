@@ -16,6 +16,7 @@ struct PlayerTimeline: View {
     let onScrub: (Double) -> Void
     let onScrubEnd: (Double) -> Void
     let onMenuInteraction: () -> Void
+    var onMenuDismiss: () -> Void = {}
 
     private static func chapterMenuWidth(in width: CGFloat, isFullScreen: Bool) -> CGFloat {
         min(width * (isFullScreen ? 0.23 : 0.32), isFullScreen ? 172 : 116)
@@ -53,7 +54,8 @@ struct PlayerTimeline: View {
                         menuWidth: Self.chapterMenuWidth(in: width, isFullScreen: isFullScreen),
                         canControlPlayback: canControlPlayback,
                         onSelect: onScrubEnd,
-                        onMenuInteraction: onMenuInteraction
+                        onMenuInteraction: onMenuInteraction,
+                        onMenuDismiss: onMenuDismiss
                     )
                     .equatable()
                 }
@@ -137,6 +139,7 @@ private struct PlayerChapterMenu: View, Equatable {
     let canControlPlayback: Bool
     let onSelect: (Double) -> Void
     let onMenuInteraction: () -> Void
+    let onMenuDismiss: () -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.chapters == rhs.chapters
@@ -164,7 +167,8 @@ private struct PlayerChapterMenu: View, Equatable {
             accessibilityValue: title,
             accessibilityIdentifier: "player.chapters",
             preferredElementOrder: .fixed,
-            onMenuOpen: onMenuInteraction
+            onMenuOpen: onMenuInteraction,
+            onMenuClose: onMenuDismiss
         ) {
             chapters.map { chapter in
                 let label = "\(PlaybackTime.text(chapter.from, minimumMinuteDigits: 2)) \(chapter.title)"

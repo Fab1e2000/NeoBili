@@ -53,9 +53,12 @@ struct FollowingFeedContent: View {
             if visibleEntries.isEmpty {
                 if feed.entries.compactMap(\.video).hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering) {
                     LoadingTaskAnchor().padding()
-                } else {
+                } else if feed.hasMore {
                     Button("加载更多") { onLoadReplacement() }
                         .padding()
+                } else {
+                    ContentUnavailableView("没有可显示的视频", systemImage: "rectangle.slash")
+                        .modifier(placeholderSpacing)
                 }
             }
             ForEach(visibleEntries) { entry in

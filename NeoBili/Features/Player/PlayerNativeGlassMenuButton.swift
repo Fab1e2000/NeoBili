@@ -24,6 +24,7 @@ struct PlayerNativeGlassMenuButton: UIViewRepresentable {
     let accessibilityIdentifier: String
     let preferredElementOrder: UIContextMenuConfiguration.ElementOrder
     let onMenuOpen: () -> Void
+    let onMenuClose: () -> Void
     let menuElements: () -> [UIMenuElement]
 
     init(
@@ -34,6 +35,7 @@ struct PlayerNativeGlassMenuButton: UIViewRepresentable {
         accessibilityIdentifier: String,
         preferredElementOrder: UIContextMenuConfiguration.ElementOrder = .automatic,
         onMenuOpen: @escaping () -> Void,
+        onMenuClose: @escaping () -> Void = {},
         menuElements: @escaping () -> [UIMenuElement]
     ) {
         self.content = content
@@ -43,6 +45,7 @@ struct PlayerNativeGlassMenuButton: UIViewRepresentable {
         self.accessibilityIdentifier = accessibilityIdentifier
         self.preferredElementOrder = preferredElementOrder
         self.onMenuOpen = onMenuOpen
+        self.onMenuClose = onMenuClose
         self.menuElements = menuElements
     }
 
@@ -59,6 +62,7 @@ struct PlayerNativeGlassMenuButton: UIViewRepresentable {
             accessibilityIdentifier: accessibilityIdentifier,
             preferredElementOrder: preferredElementOrder,
             onMenuOpen: onMenuOpen,
+            onMenuClose: onMenuClose,
             menuElements: menuElements
         )
     }
@@ -97,9 +101,11 @@ final class PlayerNativeMenuContainerView: UIView {
         accessibilityIdentifier: String,
         preferredElementOrder: UIContextMenuConfiguration.ElementOrder,
         onMenuOpen: @escaping () -> Void,
+        onMenuClose: @escaping () -> Void,
         menuElements: () -> [UIMenuElement]
     ) {
         button.onMenuOpen = onMenuOpen
+        button.onMenuClose = onMenuClose
         button.isEnabled = isEnabled
         button.alpha = isEnabled ? 1 : 0.4
         button.preferredMenuElementOrder = preferredElementOrder
@@ -203,6 +209,7 @@ final class PlayerNativeMenuContainerView: UIView {
 
 final class PlayerNativeMenuButton: UIButton {
     var onMenuOpen: (() -> Void)?
+    var onMenuClose: (() -> Void)?
     private(set) var isMenuPresented = false
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -229,5 +236,6 @@ final class PlayerNativeMenuButton: UIButton {
     ) {
         super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
         isMenuPresented = false
+        onMenuClose?()
     }
 }

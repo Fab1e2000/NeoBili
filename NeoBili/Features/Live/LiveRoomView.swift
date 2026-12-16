@@ -193,8 +193,8 @@ struct LiveRoomView: View {
             }
             if player.isOffline || player.errorMessage != nil {
                 VStack(spacing: 8) {
-                    Label(player.isOffline ? "主播暂未开播" : "直播连接中断",
-                          systemImage: player.isOffline ? "moon.zzz" : AppSymbol.networkFailure)
+                    Label(player.isRoundPlay ? "主播轮播中" : player.isOffline ? "主播暂未开播" : "直播连接中断",
+                          systemImage: player.isRoundPlay ? "play.tv" : player.isOffline ? "moon.zzz" : AppSymbol.networkFailure)
                         .font(.app(.headline))
                     Button("重新连接", systemImage: "arrow.clockwise", action: reconnect)
                         .modifier(PlayerClearGlassButtonStyle())
@@ -293,6 +293,8 @@ struct LiveRoomView: View {
                             onRetry: retryLiveFollow
                         )
                         LiveRoomIntroductionCard(room: player.room, isOffline: player.isOffline,
+                                                 isRoundPlay: player.isRoundPlay,
+                                                 hasConnectionError: player.errorMessage != nil,
                                                  isExpanded: $isIntroductionExpanded)
                         if let error = player.errorMessage {
                             Label(error, systemImage: AppSymbol.networkFailure)

@@ -1,5 +1,6 @@
 import NeoBiliDomain
 import SwiftUI
+import UIKit
 
 /// 稿件标签，横向一排浅灰填充的圆角标签（内容里的按钮不用玻璃）。圆角与操作按钮、合集、分P 入口在视觉上一致。
 ///
@@ -64,13 +65,25 @@ struct VideoTagSearchPage: View {
         .searchSuggestions {
             if search.isShowingSuggestions {
                 ForEach(search.suggestions) { suggestion in
-                    Text(suggestion.value)
-                        .foregroundStyle(.primary)
-                        .searchCompletion(suggestion.value)
+                    Button {
+                        submitSearch(keyword: suggestion.value)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.app(.subheadline))
+                                .foregroundStyle(.secondary)
+                            Text(suggestion.value)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
-        .onSubmit(of: .search) { search.submit() }
+        .onSubmit(of: .search) { submitSearch(keyword: nil) }
         .task(id: search.trimmedQuery) { await search.loadSuggestions() }
         .onChange(of: search.trimmedQuery) {
             if search.trimmedQuery.isEmpty { search.reset() }
@@ -80,5 +93,11 @@ struct VideoTagSearchPage: View {
             initialKeyword = keyword
             search.submit(keyword: keyword)
         }
+    }
+
+    private func submitSearch(keyword: String?) {
+        search.submit(keyword: keyword)
+        guard search.hasSubmittedSearch else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 }

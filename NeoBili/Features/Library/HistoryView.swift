@@ -102,7 +102,9 @@ struct HistoryView: View {
         .overlay {
             if model.isLoading, model.items.isEmpty { LoadingTaskAnchor() }
         }
-        .task { await model.loadIfNeeded(services: services) }
+        .task {
+            if account.isLoggedIn { await model.loadIfNeeded(services: services) }
+        }
         .listEntrance(ids: visibleItems.map { "history:\($0.id)" }, generation: model.entranceGeneration, source: .history)
         .onDisappear { refresh.reset(discard: model.discardStagedPage) }
         .resolvePortraitVideos(model.items, batchID: model.entranceGeneration, providesEntrance: false) {
@@ -123,7 +125,9 @@ struct HistoryView: View {
         .onChange(of: account.sessionID) { _, _ in
             model.reset()
             refresh.reset(discard: model.discardStagedPage)
-            Task { await model.reload(services: services) }
+            if account.isLoggedIn {
+                Task { await model.reload(services: services) }
+            }
         }
     }
 

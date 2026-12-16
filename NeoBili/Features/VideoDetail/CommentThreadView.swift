@@ -50,6 +50,7 @@ struct CommentThreadView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(NowPlayingStore.self) private var nowPlaying
     @Environment(ActionFeedback.self) private var feedback
+    @Environment(\.searchTabNavigation) private var searchTabNavigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(root: Comment, viewModel: CommentsViewModel) {
@@ -91,8 +92,12 @@ struct CommentThreadView: View {
             if deleted { dismiss() }
         }
         .onChange(of: nowPlaying.descriptionScroll.id) { dismiss() }
+        .onChange(of: nowPlaying.openEventRevision) { dismiss() }
         .onChange(of: nowPlaying.livePlayer.map(ObjectIdentifier.init)) { _, live in
             if live != nil { dismiss() }
+        }
+        .onChange(of: searchTabNavigation?.request?.id) { _, requestID in
+            if requestID != nil { dismiss() }
         }
         .commentActionFeedback(viewModel, using: feedback)
         .actionFeedbackOverlay()

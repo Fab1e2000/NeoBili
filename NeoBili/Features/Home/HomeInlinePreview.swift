@@ -157,7 +157,14 @@ final class HomeInlinePreview {
             if let checkpoint { reportSender?.enqueue(report(.checkpoint, position: checkpoint)) }
         case .duration(let value): if value.isFinite, value > 0 { duration = value }
         case .ended: _ = watch.complete(duration: duration); finish()
-        case .error: finish(); session?.stop(); session = nil
+        case .error:
+            finish()
+            session?.onEvent = nil
+            session?.stop()
+            session = nil
+            hasFirstFrame = false
+            progress = 0
+            duration = 0
         default: break
         }
     }

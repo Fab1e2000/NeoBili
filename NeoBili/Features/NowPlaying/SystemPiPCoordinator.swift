@@ -194,10 +194,20 @@ extension SystemPiPCoordinator: AVPictureInPictureControllerDelegate {
         let controllerID = ObjectIdentifier(pictureInPictureController)
         MainActor.assumeIsolated {
             guard pipController.map(ObjectIdentifier.init) == controllerID else { return }
+            // 锁屏瞬间 Data Protection 通知存在约 10 秒延迟（无密码设备甚至不发），但锁屏拆除 PiP 时
+            // 配置了 continuesIfPossible 的 AVPlayer 仍保持播放；而用户点画中画「×」会先由系统暂停 AVPlayer。
+            let effectivelyLocked = isScreenLocked || !UIApplication.shared.isProtectedDataAvailable
+            let isPlaybackStillActive = boundSession.map { session in
+                let avPlayer = session.avPlayer
+                return avPlayer.rate > 0
+                    || avPlayer.timeControlStatus == .playing
+                    || avPlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            } ?? false
             let action = PiPPolicy.systemPiPCloseAction(
                 wasRestoreRequested: wasRestoreRequested,
                 wasProgrammaticStop: programmaticStopInFlight,
-                isScreenLocked: isScreenLocked
+                isScreenLocked: effectivelyLocked,
+                isPlaybackStillActive: isPlaybackStillActive
             )
             isPiPActive = false
             wasRestoreRequested = false

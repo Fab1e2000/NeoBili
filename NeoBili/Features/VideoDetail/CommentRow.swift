@@ -6,6 +6,10 @@ struct CommentRow: UIViewRepresentable, Equatable {
     let model: CommentRowModel
     let actions: CommentRowActions
     @Environment(AccountStore.self) private var account
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeColor) private var appThemeColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.legibilityWeight) private var legibilityWeight
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.model == rhs.model && lhs.actions === rhs.actions

@@ -46,6 +46,7 @@ struct SMSLoginSheet: View {
                     }
                     Button("登录") {
                         focusedField = nil
+                        completionError = nil
                         Task { await model.submit() }
                     }
                     .disabled(!model.canLogin || model.credentials != nil)
@@ -119,10 +120,8 @@ struct SMSLoginSheet: View {
             }
             .sheet(item: $model.verification) { verification in
                 NavigationStack {
-                    SMSSecurityView(url: verification.url, loginContext: verification.context) { code in
+                    SMSSecurityContainerView(url: verification.url, loginContext: verification.context) { code in
                         Task { await model.completeVerification(code) }
-                    } onError: {
-                        completionError = String(localized: "安全验证页面无法加载，请关闭后重试")
                     }
                     .navigationTitle("安全验证")
                     .navigationBarTitleDisplayMode(.inline)
@@ -141,5 +140,47 @@ struct SMSLoginSheet: View {
         }
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
+    }
+}
+
+private struct SMSSecurityContainerView: View {
+    private enum LoadState { case loading, ready, failed }
+    let url: URL
+    let loginContext: SMSLoginModels.Context
+    let onCode: (String) -> Void
+    @State private var state: LoadState = .loading
+    @State private var attempt = UUID()
+
+    var body: some View {
+        SMSSecurityView(
+            url: url,
+            loginContext: loginContext,
+            onCode: onCode,
+            onReady: { if state != .failed { state = .ready } },
+            onError: { state = .failed }
+        )
+        .id(attempt)
+        .allowsHitTesting(state == .ready)
+        .background(Color(uiColor: .systemBackground))
+        .overlay {
+            switch state {
+            case .loading:
+                ProgressView("正在加载安全验证")
+            case .ready:
+                EmptyView()
+            case .failed:
+                ContentUnavailableView {
+                    Label("安全验证加载失败", systemImage: AppSymbol.loadFailure)
+                } description: {
+                    Text("请检查网络连接后重试。")
+                } actions: {
+                    Button("重试") {
+                        state = .loading
+                        attempt = UUID()
+                    }
+                }
+                .background(Color(uiColor: .systemBackground))
+            }
+        }
     }
 }

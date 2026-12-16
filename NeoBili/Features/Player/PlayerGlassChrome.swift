@@ -121,6 +121,7 @@ struct PlayerGlassChrome: View {
     var onScrub: (Double) -> Void = { _ in }
     var onScrubEnd: (Double) -> Void = { _ in }
     var onMenuInteraction: () -> Void = {}
+    var onMenuDismiss: () -> Void = {}
     var menuElements: () -> [UIMenuElement] = { [] }
     @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
 
@@ -234,7 +235,9 @@ struct PlayerGlassChrome: View {
                             isLive: isLive, isWaiting: isWaiting, canControlPlayback: canControlPlayback,
                             showsTimeLabels: layout.showsTimeLabels, isMinimal: layout.mode == .minimal,
                             width: layout.timeline.width, isFullScreen: isFullScreen,
-                            onScrub: onScrub, onScrubEnd: onScrubEnd, onMenuInteraction: onMenuInteraction
+                            onScrub: onScrub, onScrubEnd: onScrubEnd,
+                            onMenuInteraction: onMenuInteraction,
+                            onMenuDismiss: onMenuDismiss
                         )
                         .chromeFrame(layout.timeline)
                         if !layout.secondaryActions.isEmpty {
@@ -347,7 +350,8 @@ struct PlayerGlassChrome: View {
             content: .icon(symbol: "ellipsis", diameter: 32, symbolSize: 16),
             accessibilityLabel: String(localized: "更多播放选项"),
             accessibilityIdentifier: "player.more",
-            onMenuOpen: onMenuInteraction
+            onMenuOpen: onMenuInteraction,
+            onMenuClose: onMenuDismiss
         ) {
             var elements: [UIMenuElement] = []
             if needsPlaybackAction {
@@ -418,7 +422,8 @@ struct PlayerGlassChrome: View {
             accessibilityLabel: String(localized: "播放模式"),
             accessibilityValue: control.currentTitle,
             accessibilityIdentifier: "player.mode",
-            onMenuOpen: onMenuInteraction
+            onMenuOpen: onMenuInteraction,
+            onMenuClose: onMenuDismiss
         ) {
             playbackModeMenuElements(control)
         }
@@ -450,7 +455,8 @@ struct PlayerGlassChrome: View {
             accessibilityLabel: control.accessibilityLabel,
             accessibilityValue: control.title,
             accessibilityIdentifier: identifier,
-            onMenuOpen: onMenuInteraction
+            onMenuOpen: onMenuInteraction,
+            onMenuClose: onMenuDismiss
         ) {
             qualityMenuElements(control)
         }

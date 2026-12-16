@@ -8,9 +8,13 @@ struct SMSSecurityView: UIViewRepresentable {
     let url: URL
     let loginContext: SMSLoginModels.Context
     let onCode: (String) -> Void
+    var onReady: () -> Void = {}
     let onError: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(loginContext: loginContext, authentication: services.authentication, onCode: onCode, onError: onError) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(loginContext: loginContext, authentication: services.authentication,
+                    onCode: onCode, onReady: onReady, onError: onError)
+    }
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -33,11 +37,13 @@ struct SMSSecurityView: UIViewRepresentable {
         let authentication: AuthenticationService
         let loginContext: SMSLoginModels.Context
         let onCode: (String) -> Void
+        let onReady: () -> Void
         let onError: () -> Void
         private var finished = false
-        init(loginContext: SMSLoginModels.Context, authentication: AuthenticationService = ApplicationServices.live.authentication, onCode: @escaping (String) -> Void, onError: @escaping () -> Void) {
+        init(loginContext: SMSLoginModels.Context, authentication: AuthenticationService = ApplicationServices.live.authentication,
+             onCode: @escaping (String) -> Void, onReady: @escaping () -> Void = {}, onError: @escaping () -> Void) {
             self.authentication = authentication
-            self.loginContext = loginContext; self.onCode = onCode; self.onError = onError
+            self.loginContext = loginContext; self.onCode = onCode; self.onReady = onReady; self.onError = onError
         }
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                    replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
@@ -57,11 +63,17 @@ struct SMSSecurityView: UIViewRepresentable {
                   let code = message.body as? String, !code.isEmpty, code.count <= 4096 else { return }
             finished = true; onCode(code)
         }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if !finished { onReady() }
+        }
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             if (error as NSError).code != NSURLErrorCancelled { onError() }
         }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             if (error as NSError).code != NSURLErrorCancelled { onError() }
+        }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            if !finished { onError() }
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {

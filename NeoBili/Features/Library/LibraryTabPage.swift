@@ -5,13 +5,35 @@ import SwiftUI
 /// 视频由根视图统一呈现。
 struct LibraryTabPage: View {
     let tab: MainTab
+    @Environment(AccountStore.self) private var account
+    @State private var showsSMSLogin = false
 
     var body: some View {
         NavigationStack {
-            content
-                // 根页使用原生栏内大标题；推入的子页面（如收藏夹内容）仍显示自己的导航栏。
-                .rootPageChrome(title: tab.pageTitle)
-                .onAppear { OrientationController.enterPortrait() }
+            Group {
+                if account.isRestoringSession {
+                    LoadingTaskAnchor()
+                } else if !account.isLoggedIn {
+                    ContentUnavailableView {
+                        Label("尚未登录", systemImage: tab.systemImage)
+                    } description: {
+                        Text(String(localized: "登录后即可查看\(tab.pageTitle)"))
+                    } actions: {
+                        Button("短信验证码登录") { showsSMSLogin = true }
+                            .buttonStyle(.glassProminent)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(uiColor: .systemGroupedBackground))
+                } else {
+                    content
+                }
+            }
+            // 根页使用原生栏内大标题；推入的子页面（如收藏夹内容）仍显示自己的导航栏。
+            .rootPageChrome(title: tab.pageTitle)
+            .onAppear { OrientationController.enterPortrait() }
+        }
+        .sheet(isPresented: $showsSMSLogin) {
+            SMSLoginSheet().appTextSize()
         }
     }
 

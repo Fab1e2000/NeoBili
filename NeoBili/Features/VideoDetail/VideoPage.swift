@@ -157,7 +157,7 @@ struct VideoPage: View {
         case season(UgcSeason)
         case offlineParts([OfflineCacheEntry])
         case parts(VideoPartsPickerContent)
-        case favoriteFolders
+        case favoriteFolders(ownerMid: Int, videoAid: Int)
     }
     @State private var sheet: VideoPickerPresentation<SheetContent>?
     @State private var isShowingDanmakuComposer = false
@@ -271,17 +271,16 @@ struct VideoPage: View {
             OfflinePartsPlaybackSheet(entries: entries, cache: offlineCache)
         case .parts(let picker):
             VideoPartsPlaybackSheet(parts: picker.parts, coverURL: picker.coverURL)
-        case .favoriteFolders:
-            if let mid = account.profile?.mid, let aid = viewModel?.detail?.aid {
-                FavoriteFolderSheet(ownerMid: mid, videoAid: aid) { add, remove, willBeFavorited in
-                    Task {
-                        await viewModel?.updateFavorites(
-                            add: add,
-                            remove: remove,
-                            willBeFavorited: willBeFavorited,
-                            isLoggedIn: account.isLoggedIn
-                        )
-                    }
+        case .favoriteFolders(let mid, let aid):
+            FavoriteFolderSheet(ownerMid: mid, videoAid: aid) { add, remove, willBeFavorited in
+                Task {
+                    guard viewModel?.detail?.aid == aid else { return }
+                    await viewModel?.updateFavorites(
+                        add: add,
+                        remove: remove,
+                        willBeFavorited: willBeFavorited,
+                        isLoggedIn: account.isLoggedIn
+                    )
                 }
             }
         }
@@ -381,7 +380,7 @@ struct VideoPage: View {
         .onChange(of: store.descriptionScroll.id) {
             guard isActiveLayer else { return }
             controlsVisibility.isVisible = false
-            if !spacePath.isEmpty { spacePath = NavigationPath() }
+            if !spacePath.isEmpty, !store.lastVideoChangeWasAutomatic { spacePath = NavigationPath() }
             // 切到新视频时，如果上一条视频正收起在粉色标题栏或半折叠态，立刻平滑展开，
             // 避免等待未知画幅期间顶部卡死在折叠状态。
             if collapseMotion.distance > 0 {
@@ -815,13 +814,18 @@ struct VideoPage: View {
         feedback.show(String(localized: "弹幕已发送"))
     }
 
-    /// 收藏夹选择弹窗要用当前账号的 mid 去查收藏夹，未登录时没有可查的东西。
+    /// 收藏夹选择弹窗要用当前账号的 mid 去查收藏夹，未登录或资料未就绪时提示而非弹出空白页。
     private func presentFavoriteFolders() {
         guard account.isLoggedIn else {
             viewModel?.actionMessage = String(localized: "请先登录")
             return
         }
-        sheet = .init(content: .favoriteFolders)
+        guard let mid = account.profile?.mid ?? account.accountID,
+              let aid = viewModel?.detail?.aid else {
+            feedback.show(String(localized: "账号信息暂未加载"))
+            return
+        }
+        sheet = .init(content: .favoriteFolders(ownerMid: mid, videoAid: aid))
     }
 
     /// 当前这一集在合集里排第几，用于折叠行右侧的「12/41」。

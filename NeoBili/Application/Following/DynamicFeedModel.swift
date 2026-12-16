@@ -21,7 +21,7 @@ final class DynamicFeedModel {
 
     let source: Source
     private let likeStore: VideoLikeStore
-    private let accountSessionID: UUID
+    private var accountSessionID: UUID
 
     private(set) var entriesGeneration = 0
     private(set) var entries: [DynamicEntry] = []
@@ -35,8 +35,16 @@ final class DynamicFeedModel {
     /// 下一页的游标。空串表示要从头取。
     private var offset = ""
     private var page = 1
-    private var hasMore = true
-    private var pendingRefresh: DynamicFeedPage?
+    private(set) var hasMore = true
+    private struct LoadedPage {
+        let entries: [DynamicEntry]
+        let offset: String
+        let hasMore: Bool
+        let page: Int
+        let seenOffsets: Set<String>
+    }
+    private var pendingRefresh: LoadedPage?
+    private static let maxInitialEmptyPages = 6
     private var pendingRefreshID: UUID?
     private var reloadTask: Task<Void, Never>?
     private var loadGeneration = UUID()
@@ -58,6 +66,27 @@ final class DynamicFeedModel {
     }
 
     // MARK: - 加载
+
+    /// 账号会话切换时清空旧会话状态并绑定新会话，避免复用中的空间动态页永久拒载。
+    func resetForCurrentSession() {
+        guard accountSessionID != likeStore.sessionID else { return }
+        accountSessionID = likeStore.sessionID
+        pendingRefresh = nil
+        pendingRefreshID = nil
+        reloadTask?.cancel()
+        reloadTask = nil
+        loadGeneration = UUID()
+        isLoading = false
+        isLoadingMore = false
+        errorMessage = nil
+        entriesGeneration += 1
+        entries = []
+        entryIDs = []
+        seenOffsets = []
+        offset = ""
+        page = 1
+        hasMore = true
+    }
 
     func loadInitial() async {
         guard entries.isEmpty, !isLoading else { return }
@@ -97,10 +126,29 @@ final class DynamicFeedModel {
         }
 
         do {
-            let feed = try await fetch(page: 1, offset: nil)
+            var currentPage = 1
+            var feed = try await fetch(page: currentPage, offset: nil)
             guard likeStore.sessionID == accountSessionID, loadGeneration == generation, !Task.isCancelled else { return }
-            if staged { pendingRefresh = feed; pendingRefreshID = stagingID }
-            else { applyRefresh(feed) }
+            var collected = Self.removingDuplicates(feed.entries)
+            var currentOffset = feed.offset
+            var more = feed.hasMore && !currentOffset.isEmpty
+            var visitedOffsets: Set<String> = more ? [currentOffset] : []
+
+            // 首屏可能全为转发/直播/专栏等过滤类型；若仍有下一页游标则自动续拉，避免误报“还没有动态”。
+            while collected.isEmpty, more, currentPage < Self.maxInitialEmptyPages {
+                try Task.checkCancellation()
+                currentPage += 1
+                feed = try await fetch(page: currentPage, offset: currentOffset)
+                guard likeStore.sessionID == accountSessionID, loadGeneration == generation, !Task.isCancelled else { return }
+                currentOffset = feed.offset
+                more = feed.hasMore && !currentOffset.isEmpty && visitedOffsets.insert(currentOffset).inserted
+                collected = Self.removingDuplicates(feed.entries)
+            }
+
+            let loaded = LoadedPage(entries: collected, offset: currentOffset, hasMore: more,
+                                    page: currentPage, seenOffsets: visitedOffsets)
+            if staged { pendingRefresh = loaded; pendingRefreshID = stagingID }
+            else { applyRefresh(loaded) }
         } catch {
             guard likeStore.sessionID == accountSessionID, loadGeneration == generation, !error.isCancellation else { return }
             errorMessage = error.loadFailureDescription
@@ -135,14 +183,14 @@ final class DynamicFeedModel {
         applyRefresh(feed)
     }
 
-    private func applyRefresh(_ feed: DynamicFeedPage) {
+    private func applyRefresh(_ feed: LoadedPage) {
         entriesGeneration += 1
-        entries = Self.removingDuplicates(feed.entries)
+        entries = feed.entries
         entryIDs = Set(entries.map(\.id))
         offset = feed.offset
-        hasMore = feed.hasMore && !feed.offset.isEmpty
-        seenOffsets = hasMore ? [offset] : []
-        page = 1
+        hasMore = feed.hasMore
+        seenOffsets = feed.seenOffsets
+        page = feed.page
     }
 
     /// 滚到列表尾部附近时取下一页。失败就静默收手，再滚一次会自动重试。

@@ -1,6 +1,7 @@
 import NeoBiliDomain
 import Foundation
 import CryptoKit
+import Network
 
 /// Implements Bilibili's "WBI" request signing scheme.
 ///
@@ -30,6 +31,11 @@ public actor WBISigner {
     /// 同一时间只允许一个 nav 请求。多个接口同时启动时，其余的会复用这一个结果，
     /// 否则首屏会连着发好几次相同的密钥请求，把真正要用的接口挤到后面。
     private var refreshTask: Task<String, Error>?
+    private var networkMonitor: NWPathMonitor?
+
+    deinit {
+        networkMonitor?.cancel()
+    }
     public init(session: URLSession, defaults: UserDefaults = .standard,
          cookieHeader: @escaping @Sendable () async -> String) {
         self.session = session
@@ -43,7 +49,38 @@ public actor WBISigner {
 
     /// App 启动时先把密钥准备好，第一次视频请求就不用排在 nav 请求后面。
     public nonisolated func warmUp() {
-        Task { _ = try? await sign(params: [:]) }
+        Task {
+            await startNetworkMonitorIfNeeded()
+            _ = try? await sign(params: [:])
+        }
+    }
+
+    private func startNetworkMonitorIfNeeded() {
+        guard !AppNetwork.isRegression, networkMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { [weak self] in await self?.clearFailureCooldown() }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.neobili.wbi.network"))
+        networkMonitor = monitor
+    }
+
+    /// 清除失败冷却（例如网络重新连接后），不丢弃已缓存的有效密钥。
+    public func clearFailureCooldown() {
+        lastFailedAt = nil
+        lastError = nil
+    }
+
+    /// 主动失效当前 WBI 密钥与失败冷却（例如接口返回 -352 / -403 疑似密钥轮换时调用）。
+    public func invalidate() async {
+        cachedMixinKey = nil
+        cachedAt = nil
+        lastFailedAt = nil
+        lastError = nil
+        refreshTask = nil
+        defaults.removeObject(forKey: mixinKeyDefaultsKey)
+        defaults.removeObject(forKey: savedAtDefaultsKey)
     }
 
     /// Returns the query items with `wts` and `w_rid` appended, signed with the
@@ -127,10 +164,16 @@ public actor WBISigner {
         }
     }
 
-    /// nav 最近一次失败的时间与错误；冷却期内不再发起新的 nav 请求。
+    /// nav 最近一次失败的时间与错误；短暂冷却期内合并突发请求，避免离线风暴，网络恢复后立即清空。
     private var lastFailedAt: Date?
     private var lastError: Error?
-    private static let navFailureCooldown: TimeInterval = 30
+    private static let navFailureCooldown: TimeInterval = 5
+
+    static let beijingCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? TimeZone(secondsFromGMT: 8 * 3600)!
+        return calendar
+    }()
 
     private static func isValidKey(_ key: String) -> Bool {
         key.utf8.count == 32 && key.utf8.allSatisfy {
@@ -152,7 +195,7 @@ public actor WBISigner {
     static func isCacheFresh(
         savedAt: Date,
         now: Date = Date(),
-        calendar: Calendar = .current
+        calendar: Calendar = WBISigner.beijingCalendar
     ) -> Bool {
         calendar.isDate(savedAt, inSameDayAs: now)
     }

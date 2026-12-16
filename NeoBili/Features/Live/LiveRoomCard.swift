@@ -74,7 +74,7 @@ private struct LiveRoomCardContent: View, Equatable {
         }
         .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(room.username)，\(room.title)，\(room.isLive ? "直播中" : "未开播")")
+        .accessibilityLabel("\(room.username)，\(room.title)，\(room.isLive ? "直播中" : room.isRoundPlay ? "轮播中" : "未开播")")
         .accessibilityHint("打开直播间")
     }
 }

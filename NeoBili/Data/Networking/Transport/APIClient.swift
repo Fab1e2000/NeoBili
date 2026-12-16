@@ -23,6 +23,7 @@ public struct APIClient: Sendable {
 
     private static let baseURL = URL(string: "https://api.bilibili.com")!
     let signWebParameters: @Sendable ([String: String]) async throws -> [String: String]
+    private let invalidateWebSigner: @Sendable () async -> Void
     private let transport: HTTPTransport
     private let appEncoder: any AppRequestEncoding
     private let authentication: @Sendable () async -> DeviceIdentity.AuthenticatedRequestSnapshot
@@ -34,9 +35,11 @@ public struct APIClient: Sendable {
          authentication: @escaping @Sendable () async -> DeviceIdentity.AuthenticatedRequestSnapshot,
          appAuthentication: @escaping @Sendable () async -> DeviceIdentity.AppRequestAccount,
          appHeaders: @escaping @Sendable (UUID) async throws -> [String: String],
-         signWebParameters: @escaping @Sendable ([String: String]) async throws -> [String: String]) {
+         signWebParameters: @escaping @Sendable ([String: String]) async throws -> [String: String],
+         invalidateWebSigner: @escaping @Sendable () async -> Void = {}) {
         self.transport = transport
         self.signWebParameters = signWebParameters
+        self.invalidateWebSigner = invalidateWebSigner
         self.appEncoder = appEncoder
         self.authentication = authentication
         self.appAuthentication = appAuthentication
@@ -60,6 +63,33 @@ public struct APIClient: Sendable {
         requiresWBI: Bool = false,
         additionalHeaders: [String: String] = [:],
         expectedSessionID: UUID? = nil
+    ) async throws -> T {
+        do {
+            return try await performGet(
+                path: path,
+                params: params,
+                requiresWBI: requiresWBI,
+                additionalHeaders: additionalHeaders,
+                expectedSessionID: expectedSessionID
+            )
+        } catch BiliAPIError.apiError(let code, _) where requiresWBI && (code == -352 || code == -403) {
+            await invalidateWebSigner()
+            return try await performGet(
+                path: path,
+                params: params,
+                requiresWBI: requiresWBI,
+                additionalHeaders: additionalHeaders,
+                expectedSessionID: expectedSessionID
+            )
+        }
+    }
+
+    private func performGet<T: Decodable>(
+        path: String,
+        params: [String: String],
+        requiresWBI: Bool,
+        additionalHeaders: [String: String],
+        expectedSessionID: UUID?
     ) async throws -> T {
         var finalParams = params
         if requiresWBI {

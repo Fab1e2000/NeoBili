@@ -99,7 +99,7 @@ private struct CommentLinkHost: ViewModifier {
             let room = LiveRoom(roomID: roomID, title: String(localized: "直播间 \(roomID)"), username: "")
             store.openLive(room, from: "link-live-\(roomID)")
         case .dynamic(let id):
-            dynamicSheet = DynamicSheetDestination(dynamicID: id, hostsVideoPresentation: true)
+            dynamicSheet = DynamicSheetDestination(dynamicID: id, hostsVideoPresentation: !store.isExpanded)
         case .search(let keyword):
             if let searchTabNavigation {
                 searchTabNavigation.search(keyword)

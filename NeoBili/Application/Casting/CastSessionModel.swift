@@ -178,6 +178,7 @@ final class CastSessionModel {
         volume = nil
         controlError = nil
         isSwitchingStream = false
+        isScrubbing = false
 
         do {
             try await startMedia(media, on: device, token: token)
@@ -212,6 +213,7 @@ final class CastSessionModel {
         let token = UUID()
         sessionToken = token
         isSwitchingStream = true
+        isScrubbing = false
         controlError = nil
 
         do {
@@ -329,6 +331,7 @@ final class CastSessionModel {
         volume = nil
         controlError = nil
         isSwitchingStream = false
+        isScrubbing = false
 
         try? await changeTransport {
             if let device = self.transportDevice {
@@ -402,10 +405,20 @@ final class CastSessionModel {
         return await startCasting(device: device, media: restarted)
     }
 
+    @discardableResult
+    func retryCurrentMedia() async -> Bool {
+        guard let device = activeDevice, let media = activeMedia else { return false }
+        let resumeAt = media.kind.supportsSeeking ? max(0, currentTime) : 0
+        return await startCasting(device: device, media: media.withStartPosition(resumeAt))
+    }
+
     private func startPolling(token: UUID, device: CastDevice, media: CastMediaRequest) {
         pollTask?.cancel()
         pollTask = Task { [weak self, service, pollInterval] in
             var sawPlaying = false
+            var consecutiveFailures = 0
+            var awaitingFreshPosition = media.source.usesServerSideTimeSeek
+            var freshPositionPolls = 0
             while !Task.isCancelled {
                 do {
                     try await Task.sleep(for: pollInterval)
@@ -414,37 +427,81 @@ final class CastSessionModel {
                 }
                 guard !Task.isCancelled, let self, self.sessionToken == token else { break }
 
-                if let state = try? await service.transportState(device: device) {
+                do {
+                    let state = try await service.transportState(device: device)
                     guard self.sessionToken == token else { break }
+                    if !media.kind.supportsSeeking {
+                        consecutiveFailures = 0
+                    }
                     self.transportState = state
                     if state == .playing {
                         sawPlaying = true
                     } else if state == .stopped,
                               media.kind.supportsSeeking,
                               !self.isSwitchingStream,
-                              self.endedNotifiedToken != token,
-                              sawPlaying || (self.duration > 0 && self.currentTime >= self.duration - 2.5) {
-                        self.endedNotifiedToken = token
-                        self.onPlaybackEnded?(media.id)
+                              self.endedNotifiedToken != token {
+                        let reachedEnd = self.duration > 0
+                            ? (self.currentTime >= max(0, self.duration - 5.0) && (sawPlaying || self.currentTime >= self.duration - 2.5))
+                            : sawPlaying
+                        if reachedEnd {
+                            self.endedNotifiedToken = token
+                            self.onPlaybackEnded?(media.id)
+                            break
+                        }
+                    }
+                } catch {
+                    if error.isCancellation { break }
+                    guard self.sessionToken == token else { break }
+                    consecutiveFailures += 1
+                    if consecutiveFailures >= 3 {
+                        self.markPollingDisconnected()
                         break
                     }
+                    continue
                 }
-                if media.kind.supportsSeeking,
-                   let info = try? await service.positionInfo(device: device) {
-                    guard self.sessionToken == token else { break }
-                    if !media.source.usesServerSideTimeSeek, info.duration > 0 {
-                        self.duration = info.duration
-                    }
-                    if !self.isScrubbing, let position = info.position {
-                        let resolved = media.source.usesServerSideTimeSeek
-                            ? (self.baseTimeOffset + position)
-                            : position
-                        guard resolved.isFinite else { continue }
-                        self.currentTime = self.duration > 0 ? min(resolved, self.duration) : resolved
+                if media.kind.supportsSeeking {
+                    do {
+                        let info = try await service.positionInfo(device: device)
+                        guard self.sessionToken == token else { break }
+                        consecutiveFailures = 0
+                        if !media.source.usesServerSideTimeSeek, info.duration > 0 {
+                            self.duration = info.duration
+                        }
+                        if !self.isScrubbing, let position = info.position {
+                            if awaitingFreshPosition {
+                                freshPositionPolls += 1
+                                if position <= 5.0 || freshPositionPolls >= 5 {
+                                    awaitingFreshPosition = false
+                                } else {
+                                    continue
+                                }
+                            }
+                            let resolved = media.source.usesServerSideTimeSeek
+                                ? (self.baseTimeOffset + position)
+                                : position
+                            guard resolved.isFinite else { continue }
+                            self.currentTime = self.duration > 0 ? min(resolved, self.duration) : resolved
+                        }
+                    } catch {
+                        if error.isCancellation { break }
+                        guard self.sessionToken == token else { break }
+                        consecutiveFailures += 1
+                        if consecutiveFailures >= 3 {
+                            self.markPollingDisconnected()
+                            break
+                        }
                     }
                 }
             }
         }
+    }
+
+    private func markPollingDisconnected() {
+        let message = String(localized: "与投屏设备连接已断开，请重试")
+        phase = .error(message)
+        controlError = message
+        transportState = .stopped
+        isScrubbing = false
     }
 }
 

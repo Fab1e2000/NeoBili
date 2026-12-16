@@ -108,15 +108,30 @@ final class BackgroundCacheTransport: NSObject, OfflineCacheTransport, URLSessio
                 attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
             let saved = spool.appendingPathComponent(UUID().uuidString)
             try FileManager.default.moveItem(at: location, to: saved)
-            let rangeTotal = (downloadTask.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Range")?
-                .split(separator: "/").last.flatMap { Int64($0) }
             continuation.yield(.downloaded(token, saved,
                 (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0,
-                rangeTotal ?? downloadTask.response?.expectedContentLength ?? -1))
+                Self.expectedByteCount(for: downloadTask.response)))
         } catch {
             continuation.yield(.failed(token, error.localizedDescription, nil,
                 (error as NSError).code == NSFileWriteOutOfSpaceError))
         }
+    }
+
+    static func expectedByteCount(for response: URLResponse?) -> Int64 {
+        if let http = response as? HTTPURLResponse {
+            if let encoding = http.value(forHTTPHeaderField: "Content-Encoding")?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased(),
+               !encoding.isEmpty,
+               encoding != "identity" {
+                return -1
+            }
+            if let rangeTotal = http.value(forHTTPHeaderField: "Content-Range")?
+                .split(separator: "/").last.flatMap({ Int64($0) }) {
+                return rangeTotal
+            }
+        }
+        return response?.expectedContentLength ?? -1
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

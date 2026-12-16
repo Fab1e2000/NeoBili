@@ -72,7 +72,7 @@ struct OfflineCacheView: View {
                 if !showsDownloads && (!isTabRoot || groupID != nil || !completed.isEmpty || isEditing) {
                     Button(isEditing ? "完成" : "管理") { isEditing.toggle(); selected = [] }
                         .foregroundStyle(accent)
-                        .disabled(completed.isEmpty)
+                        .disabled(completed.isEmpty && !isEditing)
                 }
             }
         }
@@ -80,6 +80,9 @@ struct OfflineCacheView: View {
             if showsDeletionBar { deletionBar }
         }
         .onChange(of: showsDownloads) { _, _ in isEditing = false; selected = [] }
+        .onChange(of: completed.isEmpty) { _, isEmpty in
+            if isEmpty { isEditing = false; selected = [] }
+        }
         .confirmationDialog("删除缓存？", isPresented: $confirmsDeletion, titleVisibility: .visible) {
             Button("删除 \(deletion.count) 项", role: .destructive, action: deleteConfirmed)
             Button("取消", role: .cancel) {}
@@ -301,6 +304,9 @@ struct OfflineCacheView: View {
         cache.perform { [service = cache.service] in try await service.delete(Array(ids)) }
         for entry in entries { nowPlaying.removeOfflineProgress(for: entry) }
         selected.subtract(ids)
+        if completed.allSatisfy({ ids.contains($0.id) }) {
+            isEditing = false
+        }
     }
     private static let byteFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()

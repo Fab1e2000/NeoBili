@@ -73,6 +73,8 @@ struct LiveRoomOwnerRow: View {
 struct LiveRoomIntroductionCard: View {
     let room: LiveRoom
     let isOffline: Bool
+    var isRoundPlay = false
+    var hasConnectionError = false
     @Binding var isExpanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title3) private var titleLineHeight: CGFloat = 25
@@ -121,7 +123,7 @@ struct LiveRoomIntroductionCard: View {
                 }
 
             Text([
-                isOffline ? String(localized: "未开播") : String(localized: "直播中"),
+                statusText,
                 room.online > 0 ? String(localized: "\(room.online.biliCountText)人气") : nil,
                 room.areaName.isEmpty ? nil : room.areaName,
                 String(localized: "房间 \(room.roomID)")
@@ -147,6 +149,13 @@ struct LiveRoomIntroductionCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 2)
+    }
+
+    private var statusText: String {
+        if isRoundPlay { return String(localized: "轮播中") }
+        if isOffline { return String(localized: "未开播") }
+        if hasConnectionError { return String(localized: "连接中断") }
+        return String(localized: "直播中")
     }
 
     private func toggleDetails() {

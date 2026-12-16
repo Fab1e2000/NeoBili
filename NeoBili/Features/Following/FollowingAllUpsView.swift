@@ -7,6 +7,7 @@ struct FollowingAllUpsView: View {
     let decorated: [Int: FollowedUp]
     let onOpenUp: (FollowedUp) -> Void
 
+    @Environment(\.applicationStores) private var stores
     @State private var model: FollowingAllUpsModel
 
     init(mid: Int, services: ApplicationServices, decorated: [Int: FollowedUp], onOpenUp: @escaping (FollowedUp) -> Void) {
@@ -18,15 +19,24 @@ struct FollowingAllUpsView: View {
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 4, alignment: .top), count: 5)
 
     var body: some View {
+        let visibleUps = model.ups.filter { stores.relations.overrideValue(for: $0.mid) != false }
         ScrollView {
-            if model.ups.isEmpty {
-                initialState
-                    .frame(maxWidth: .infinity, minHeight: 360)
+            if visibleUps.isEmpty {
+                if model.ups.isEmpty {
+                    initialState
+                        .frame(maxWidth: .infinity, minHeight: 360)
+                } else if model.hasMore {
+                    Button("加载更多") { Task { await model.loadMore() } }
+                        .frame(maxWidth: .infinity, minHeight: 360)
+                } else {
+                    ContentUnavailableView("还没有关注任何 UP 主", systemImage: "person.2")
+                        .frame(maxWidth: .infinity, minHeight: 360)
+                }
             } else {
                 LazyVGrid(columns: columns, spacing: 18) {
-                    ForEach(model.ups) { up in
+                    ForEach(visibleUps) { up in
                         cell(decorated[up.mid] ?? up)
-                            .task { await model.loadMoreIfNeeded(current: up) }
+                            .task { await model.loadMoreIfNeeded(current: up, isLastVisible: up.mid == visibleUps.last?.mid) }
                     }
                 }
                 .padding(.horizontal, 12)
@@ -34,6 +44,7 @@ struct FollowingAllUpsView: View {
                 footer
             }
         }
+        .refreshable { await model.refresh() }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("全部关注")
         .navigationBarTitleDisplayMode(.inline)

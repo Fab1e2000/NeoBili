@@ -139,7 +139,11 @@ final class SMSLoginModel {
             guard generation == current, !Task.isCancelled else { return }
             switch outcome {
             case .sent(let key): captchaKey = key; sent = true; expiresAt = Date().addingTimeInterval(300)
-            case .captcha(let request): pendingCaptchaID = request.id; captcha = request
+            case .captcha(let request):
+                // 仅要求人机验证时并未发送短信，不应锁死 60 秒重新获取倒计时。
+                resendAt = .distantPast
+                pendingCaptchaID = request.id
+                captcha = request
             }
         } catch {
             guard generation == current, !Task.isCancelled else { return }

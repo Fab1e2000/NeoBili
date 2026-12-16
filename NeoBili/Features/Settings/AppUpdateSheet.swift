@@ -35,7 +35,7 @@ struct AppUpdateSheet: View {
         }
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
-        .onChange(of: store.downloadState) { _, state in
+        .onChange(of: store.downloadState, initial: true) { _, state in
             if case .readyToShare(let fileURL) = state {
                 sharePackageItem = ShareablePackage(url: fileURL)
             }
@@ -185,8 +185,19 @@ struct AppUpdateSheet: View {
     @ViewBuilder
     private func downloadControl(isPrimary: Bool) -> some View {
         switch store.downloadState {
-        case .idle, .readyToShare:
+        case .idle:
             downloadButton(title: String(localized: "下载 IPA 并分享到签名工具"), isPrimary: isPrimary)
+        case .readyToShare(let fileURL):
+            Button {
+                sharePackageItem = ShareablePackage(url: fileURL)
+            } label: {
+                Label("分享已下载安装包", systemImage: "square.and.arrow.up")
+                    .font(.app(isPrimary ? .headline : .subheadline, weight: isPrimary ? .semibold : .medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, isPrimary ? 6 : 4)
+            }
+            .buttonStyle(.glassProminent)
+            .accessibilityIdentifier("updateSheet.shareIPA")
         case .downloading(let progress, let completedBytes, let totalBytes):
             VStack(spacing: 10) {
                 if totalBytes > 0 {

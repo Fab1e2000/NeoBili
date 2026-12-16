@@ -29,13 +29,24 @@ enum OfflineCachePreparation {
         }
         result.resources.append(.init(id: "danmaku", kind: .danmaku,
             url: URL(string: "https://api.bilibili.com/x/v1/dm/list.so?oid=\(entry.video.cid)")!, filename: "danmaku.xml"))
-        guard let subtitle = playerInfo.subtitle else { throw OfflineCacheError.invalidResource }
-        for track in subtitle.subtitles {
-            guard let url = URL.biliSecure(track.subtitleURL) else { throw OfflineCacheError.invalidResource }
-            result.resources.append(.init(id: "subtitle-\(track.lan)", kind: .subtitle, url: url,
-                filename: "subtitle-\(UUID().uuidString).json", language: track.lan, title: track.lanDoc))
-        }
+        result.resources.append(contentsOf: subtitleResources(from: playerInfo.subtitle))
         return result
+    }
+
+    static func subtitleResources(from subtitle: PlayerVideoInfo.Subtitle?) -> [OfflineResource] {
+        guard let tracks = subtitle?.subtitles, !tracks.isEmpty else { return [] }
+        var seen = Set<String>()
+        var resources: [OfflineResource] = []
+        for (index, track) in tracks.enumerated() {
+            guard let url = URL.biliSecure(track.subtitleURL) else { continue }
+            let baseID = "subtitle-\(track.lan)"
+            let id = seen.insert(baseID).inserted ? baseID : "\(baseID)-\(index)"
+            seen.insert(id)
+            resources.append(.init(id: id, kind: .subtitle, url: url,
+                                   filename: "subtitle-\(UUID().uuidString).json",
+                                   language: track.lan, title: track.lanDoc))
+        }
+        return resources
     }
 
     static func mediaResources(_ payload: PlayURLData, quality: Int, audioQuality: Int) throws -> OfflinePreparedResources {

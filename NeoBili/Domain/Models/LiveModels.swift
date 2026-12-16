@@ -16,6 +16,7 @@ public struct LiveRoom: Identifiable, Hashable, Sendable, Decodable {
 
     public var id: Int { roomID }
     public var isLive: Bool { liveStatus == 1 }
+    public var isRoundPlay: Bool { liveStatus == 2 }
     public var uname: String { username }
     public var avatarURL: URL? { faceURL }
 
@@ -131,6 +132,7 @@ public struct LivePlayback: Sendable, Equatable {
     public let qualities: [LiveQuality]
     public let candidates: [LiveStreamCandidate]
     public var isLive: Bool { liveStatus == 1 }
+    public var isRoundPlay: Bool { liveStatus == 2 }
 
     public init(
         roomID: Int,

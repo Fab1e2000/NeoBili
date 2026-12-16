@@ -46,9 +46,10 @@ enum PiPPolicy {
     static func systemPiPCloseAction(
         wasRestoreRequested: Bool,
         wasProgrammaticStop: Bool,
-        isScreenLocked: Bool
+        isScreenLocked: Bool,
+        isPlaybackStillActive: Bool = false
     ) -> SystemPiPCloseAction {
-        guard !wasRestoreRequested, !wasProgrammaticStop, !isScreenLocked else {
+        guard !wasRestoreRequested, !wasProgrammaticStop, !isScreenLocked, !isPlaybackStillActive else {
             return .none
         }
         return .closeMediaSession

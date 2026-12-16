@@ -417,7 +417,8 @@ public actor OfflineCacheRepository {
         preparations[entry.id] = nil; refreshRequired.remove(entry.id)
         do {
             guard entry.accountID == account else { try await pause(entry.id, state: .accountPaused); return }
-            let previous = Dictionary(uniqueKeysWithValues: entry.resources.map { ($0.id, $0) })
+            let previous = Dictionary(entry.resources.map { ($0.id, $0) },
+                                      uniquingKeysWith: { existing, incoming in existing.isComplete ? existing : incoming })
             entry.resources = result.resources.map { resource in
                 guard let old = previous[resource.id], old.isComplete else {
                     var next = resource

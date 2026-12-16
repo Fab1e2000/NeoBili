@@ -30,11 +30,14 @@ final class MPVMetalViewController: UIViewController {
     private var hasReportedFirstFrame = false
     private var pendingStartTime: TimeInterval = 0
     private var didApplyPendingStartTime = false
+    private var isApplyingPendingStartTime = false
+    private var pendingInitialSeekConfirmation: TimeInterval?
     private var wantsPlaying = true
     private var proxyToken: String?
     private var activeSource: PlaybackSource?
     private var didRetryLocalProxy = false
     private var openGeneration = 0
+    private var seekGeneration = 0
 
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
@@ -117,6 +120,7 @@ final class MPVMetalViewController: UIViewController {
     private func openInternal(source: PlaybackSource, startTime: TimeInterval) async throws {
         guard !RuntimePolicy.isRegression, !isStopped else { return }
         openGeneration += 1
+        seekGeneration += 1
         let generation = openGeneration
 
         cleanupItemObservers()
@@ -125,6 +129,8 @@ final class MPVMetalViewController: UIViewController {
         displayAspectRatio = nil
         pendingStartTime = max(startTime, 0)
         didApplyPendingStartTime = pendingStartTime <= 0.05
+        isApplyingPendingStartTime = false
+        pendingInitialSeekConfirmation = nil
 
         if source.duration > 0 {
             onEvent?(.duration(source.duration))
@@ -133,7 +139,10 @@ final class MPVMetalViewController: UIViewController {
         let item: AVPlayerItem
         if source.segments.count > 1 {
             item = try await makeMultiSegmentItem(urls: source.segments)
-        } else if source.video.primary.isFileURL, source.audio == nil, !source.isDASH {
+        } else if source.video.primary.isFileURL,
+                  source.audio == nil,
+                  !source.isDASH,
+                  source.video.primary.pathExtension.lowercased() != "m4s" {
             item = AVPlayerItem(url: source.video.primary)
         } else {
             let published = try await LocalPlaybackProxyServer.shared.publish(
@@ -160,13 +169,15 @@ final class MPVMetalViewController: UIViewController {
         player.replaceCurrentItem(with: item)
         player.defaultRate = Float(playbackRate)
 
-        if pendingStartTime > 0.05 {
-            let target = CMTime(seconds: pendingStartTime, preferredTimescale: 600)
-            await item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-            didApplyPendingStartTime = true
-        }
         guard !isStopped, openGeneration == generation else { return }
-        if wantsPlaying {
+        if !didApplyPendingStartTime, pendingStartTime > 0.05 {
+            // 等待 AVPlayerItem 进入 readyToPlay 后再定位，避免在 status == .unknown 时
+            // 对 HLS 列表提前 seek 失败并跳过兜底，也避免开头闪播 0 秒音画。
+            player.pause()
+            if item.status == .readyToPlay {
+                applyInitialStartTime(pendingStartTime, generation: generation)
+            }
+        } else if wantsPlaying {
             player.playImmediately(atRate: Float(playbackRate))
         } else {
             player.pause()
@@ -185,6 +196,8 @@ final class MPVMetalViewController: UIViewController {
         guard !isStopped else { return }
         wantsPlaying = true
         player.defaultRate = Float(playbackRate)
+        // 带非零起播点的流尚未完成初始定位前，先保留播放意图，待定位完成后立刻起播。
+        guard didApplyPendingStartTime || pendingStartTime <= 0.05 else { return }
         player.playImmediately(atRate: Float(playbackRate))
     }
 
@@ -203,11 +216,28 @@ final class MPVMetalViewController: UIViewController {
         guard !isStopped else { return }
         let clamped = max(seconds, 0)
         pendingStartTime = clamped
-        let target = CMTime(seconds: clamped, preferredTimescale: 600)
         let generation = openGeneration
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        guard player.currentItem?.status == .readyToPlay else {
+            didApplyPendingStartTime = clamped <= 0.05
+            isApplyingPendingStartTime = false
+            return
+        }
+        didApplyPendingStartTime = true
+        isApplyingPendingStartTime = false
+        seekGeneration += 1
+        let currentSeek = seekGeneration
+        let target = CMTime(seconds: clamped, preferredTimescale: 600)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
-                guard let self, !self.isStopped, self.openGeneration == generation else { return }
+                guard let self,
+                      Self.shouldAcceptSeekCompletion(
+                          finished: finished,
+                          isStopped: self.isStopped,
+                          currentOpenGeneration: self.openGeneration,
+                          callbackOpenGeneration: generation,
+                          currentSeekGeneration: self.seekGeneration,
+                          callbackSeekGeneration: currentSeek
+                      ) else { return }
                 let actual = self.currentPlaybackSeconds ?? clamped
                 self.onEvent?(.position(actual))
                 self.onEvent?(.seekCompleted(actual))
@@ -215,11 +245,57 @@ final class MPVMetalViewController: UIViewController {
         }
     }
 
+    private func applyInitialStartTime(_ startTime: TimeInterval, generation: Int) {
+        guard !isStopped, openGeneration == generation,
+              !didApplyPendingStartTime, !isApplyingPendingStartTime else { return }
+        let clamped = max(startTime, 0)
+        isApplyingPendingStartTime = true
+        seekGeneration += 1
+        let currentSeek = seekGeneration
+        let target = CMTime(seconds: clamped, preferredTimescale: 600)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      !self.isStopped,
+                      self.openGeneration == generation,
+                      self.seekGeneration == currentSeek else { return }
+                self.isApplyingPendingStartTime = false
+                self.didApplyPendingStartTime = true
+                let actual = self.currentPlaybackSeconds ?? clamped
+                self.pendingInitialSeekConfirmation = actual
+                if self.wantsPlaying {
+                    self.player.playImmediately(atRate: Float(self.playbackRate))
+                }
+                self.reportFirstFrameIfReady()
+                if self.hasReportedFirstFrame, let confirmed = self.pendingInitialSeekConfirmation {
+                    self.pendingInitialSeekConfirmation = nil
+                    self.onEvent?(.position(confirmed))
+                    self.onEvent?(.seekCompleted(confirmed))
+                }
+            }
+        }
+    }
+
+    static func shouldAcceptSeekCompletion(
+        finished: Bool,
+        isStopped: Bool,
+        currentOpenGeneration: Int,
+        callbackOpenGeneration: Int,
+        currentSeekGeneration: Int,
+        callbackSeekGeneration: Int
+    ) -> Bool {
+        finished && !isStopped
+            && currentOpenGeneration == callbackOpenGeneration
+            && currentSeekGeneration == callbackSeekGeneration
+    }
+
     func stop(afterStopped: (@MainActor @Sendable () -> Void)? = nil) {
         if !isStopped {
             isStopped = true
             wantsPlaying = false
             openGeneration += 1
+            seekGeneration += 1
+            isApplyingPendingStartTime = false
             player.pause()
             cleanupObservers()
             player.replaceCurrentItem(with: nil)
@@ -320,20 +396,21 @@ final class MPVMetalViewController: UIViewController {
     }
 
     private func installItemObservers(for item: AVPlayerItem, generation: Int) {
+        let itemURL = (item.asset as? AVURLAsset)?.url
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             let status = item.status
             let itemError = item.error
-            let itemURL = (item.asset as? AVURLAsset)?.url
             Task { @MainActor [weak self] in
                 guard let self, !self.isStopped, self.openGeneration == generation else { return }
                 switch status {
                 case .readyToPlay:
+                    self.didRetryLocalProxy = false
                     self.reportDurationIfValid(item.duration)
                     self.reportPresentationSizeIfValid(item.presentationSize)
-                    self.reportFirstFrameIfReady()
                     if !self.didApplyPendingStartTime, self.pendingStartTime > 0.05 {
-                        self.didApplyPendingStartTime = true
-                        self.seek(to: self.pendingStartTime)
+                        self.applyInitialStartTime(self.pendingStartTime, generation: generation)
+                    } else {
+                        self.reportFirstFrameIfReady()
                     }
                 case .failed:
                     if self.recoverFromLoopbackProxyFailureIfPossible(error: itemError, itemURL: itemURL, generation: generation) {
@@ -391,9 +468,13 @@ final class MPVMetalViewController: UIViewController {
             object: item,
             queue: .main
         ) { [weak self] notification in
-            let message = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+            let itemError = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            let message = itemError?.localizedDescription
             MainActor.assumeIsolated {
                 guard let self, !self.isStopped, self.openGeneration == generation else { return }
+                if self.recoverFromLoopbackProxyFailureIfPossible(error: itemError, itemURL: itemURL, generation: generation) {
+                    return
+                }
                 self.onEvent?(.error(message ?? String(localized: "播放中断")))
             }
         }
@@ -401,10 +482,16 @@ final class MPVMetalViewController: UIViewController {
 
     private func reportFirstFrameIfReady() {
         guard !hasReportedFirstFrame else { return }
+        guard didApplyPendingStartTime || pendingStartTime <= 0.05 else { return }
         let itemReady = player.currentItem?.status == .readyToPlay
         guard playerLayer.isReadyForDisplay || (itemReady && player.timeControlStatus == .playing) else { return }
         hasReportedFirstFrame = true
         onEvent?(.firstFrame)
+        if let confirmed = pendingInitialSeekConfirmation {
+            pendingInitialSeekConfirmation = nil
+            onEvent?(.position(confirmed))
+            onEvent?(.seekCompleted(confirmed))
+        }
         if player.timeControlStatus == .playing {
             onEvent?(.playing(true))
         }
