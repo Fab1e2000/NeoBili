@@ -435,4 +435,108 @@ final class SystemPiPTests: XCTestCase {
         let ordered = LiveStreamStartupPolicy.candidates(from: [flv, hls])
         XCTAssertEqual(ordered.first?.url, hls.url)
     }
+
+    func testLocalPlaybackProxyServerRecoversAfterListenerCancellationAndBackground() async throws {
+        let server = LocalPlaybackProxyServer()
+        let tempFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("proxy-recovery-\(UUID().uuidString).mp4")
+        let payload = Data("0123456789abcdef".utf8)
+        try payload.write(to: tempFile)
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+
+        let source = PlaybackSource(
+            video: PlaybackStream(primary: tempFile, backups: []),
+            audio: nil,
+            duration: 10,
+            isDASH: false
+        )
+
+        // 1. 首次发布并请求回环地址成功。
+        let first = try await server.publish(source: source, referer: "https://www.bilibili.com")
+        let (firstData, firstResp) = try await URLSession.shared.data(from: first.url)
+        XCTAssertEqual((firstResp as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(firstData, payload)
+        await server.revoke(token: first.token)
+
+        // 2. 模拟 iOS 后台挂起回收监听套接字（NWListener 被系统 cancel）。
+        await server.simulateListenerCancellationForTesting()
+        try? await Task.sleep(for: .milliseconds(50))
+
+        // 再次发布必须自动重建可用监听器，不能继续返回已失效端口导致「无法连接服务器」。
+        let second = try await server.publish(source: source, referer: "https://www.bilibili.com")
+        let (secondData, secondResp) = try await URLSession.shared.data(from: second.url)
+        XCTAssertEqual((secondResp as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(secondData, payload)
+        await server.revoke(token: second.token)
+
+        // 3. 模拟退后台且空闲后回前台：重新发布自动换新监听器并正常响应。
+        await server.markDidEnterBackground()
+        let third = try await server.publish(source: source, referer: "https://www.bilibili.com")
+        let (thirdData, thirdResp) = try await URLSession.shared.data(from: third.url)
+        XCTAssertEqual((thirdResp as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(thirdData, payload)
+        await server.revoke(token: third.token)
+        await server.resetListener()
+    }
+
+    func testLoopbackConnectionErrorDetectsNestedAVFoundationErrors() {
+        let direct = URLError(.cannotConnectToHost)
+        XCTAssertTrue(MPVMetalViewController.isLoopbackConnectionError(direct))
+
+        let wrapped = NSError(
+            domain: "AVFoundationErrorDomain",
+            code: -11800,
+            userInfo: [NSUnderlyingErrorKey: direct as NSError]
+        )
+        XCTAssertTrue(MPVMetalViewController.isLoopbackConnectionError(wrapped))
+
+        let unrelated = NSError(domain: "AVFoundationErrorDomain", code: -11828, userInfo: nil)
+        XCTAssertFalse(MPVMetalViewController.isLoopbackConnectionError(unrelated))
+    }
+
+    func testPlayerViewModelFallsBackToBackupCandidateWhenPrimaryOpenerCannotConnect() async throws {
+        let defaults = makeDefaults()
+        let json = """
+        {
+            "quality": 80,
+            "accept_quality": [80],
+            "accept_description": ["1080P"],
+            "durl": [
+                {
+                    "url": "https://upos-sz-primary.bilivideo.com/v.mp4",
+                    "backup_url": ["https://upos-sz-backup.bilivideo.com/v.mp4"],
+                    "length": 120000
+                }
+            ]
+        }
+        """
+        let payload = try JSONDecoder().decode(PlayURLData.self, from: Data(json.utf8))
+
+        var attemptedVideoHosts: [String] = []
+        let vm = PlayerViewModel(
+            bvid: "BV1FALLBACK",
+            cid: 777,
+            configuration: .fastStart,
+            playbackURLLoader: { _, _ in payload },
+            watchProgressReporter: { _, _, _ in },
+            progressStore: PlaybackProgressStore(defaults: defaults),
+            danmakuLoader: { _ in [] },
+            sourceOpener: { _, source, _ in
+                let host = source.video.primary.host ?? ""
+                attemptedVideoHosts.append(host)
+                if host == "upos-sz-primary.bilivideo.com" {
+                    throw URLError(.cannotConnectToHost)
+                }
+            },
+            dependencies: .isolated(defaults: defaults)
+        )
+        defer { vm.stop() }
+
+        await vm.load()
+        XCTAssertEqual(attemptedVideoHosts, [
+            "upos-sz-primary.bilivideo.com",
+            "upos-sz-backup.bilivideo.com"
+        ])
+        XCTAssertNil(vm.errorMessage, "主 CDN 连接失败后应自动切到备用 CDN 节点成功起播")
+    }
 }

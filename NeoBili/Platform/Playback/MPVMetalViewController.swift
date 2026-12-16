@@ -32,6 +32,8 @@ final class MPVMetalViewController: UIViewController {
     private var didApplyPendingStartTime = false
     private var wantsPlaying = true
     private var proxyToken: String?
+    private var activeSource: PlaybackSource?
+    private var didRetryLocalProxy = false
     private var openGeneration = 0
 
     private var timeObserver: Any?
@@ -107,6 +109,12 @@ final class MPVMetalViewController: UIViewController {
     }
 
     func open(source: PlaybackSource, startTime: TimeInterval = 0) async throws {
+        activeSource = source
+        didRetryLocalProxy = false
+        try await openInternal(source: source, startTime: startTime)
+    }
+
+    private func openInternal(source: PlaybackSource, startTime: TimeInterval) async throws {
         guard !RuntimePolicy.isRegression, !isStopped else { return }
         openGeneration += 1
         let generation = openGeneration
@@ -314,7 +322,8 @@ final class MPVMetalViewController: UIViewController {
     private func installItemObservers(for item: AVPlayerItem, generation: Int) {
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             let status = item.status
-            let errorMessage = item.error?.localizedDescription
+            let itemError = item.error
+            let itemURL = (item.asset as? AVURLAsset)?.url
             Task { @MainActor [weak self] in
                 guard let self, !self.isStopped, self.openGeneration == generation else { return }
                 switch status {
@@ -327,7 +336,10 @@ final class MPVMetalViewController: UIViewController {
                         self.seek(to: self.pendingStartTime)
                     }
                 case .failed:
-                    self.onEvent?(.error(errorMessage ?? String(localized: "播放失败")))
+                    if self.recoverFromLoopbackProxyFailureIfPossible(error: itemError, itemURL: itemURL, generation: generation) {
+                        return
+                    }
+                    self.onEvent?(.error(itemError?.localizedDescription ?? String(localized: "播放失败")))
                 case .unknown:
                     break
                 @unknown default:
@@ -483,6 +495,55 @@ final class MPVMetalViewController: UIViewController {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil
         }
+    }
+
+    private func recoverFromLoopbackProxyFailureIfPossible(
+        error: Error?,
+        itemURL: URL?,
+        generation: Int
+    ) -> Bool {
+        guard !didRetryLocalProxy,
+              let source = activeSource,
+              let itemURL,
+              itemURL.host == "127.0.0.1",
+              Self.isLoopbackConnectionError(error) else {
+            return false
+        }
+        didRetryLocalProxy = true
+        let failedPort = itemURL.port.flatMap(UInt16.init)
+        let resumeAt = currentPlaybackSeconds ?? pendingStartTime
+        Task { @MainActor [weak self] in
+            guard let self, !self.isStopped, self.openGeneration == generation else { return }
+            await LocalPlaybackProxyServer.shared.resetListener(ifPortMatches: failedPort)
+            guard !self.isStopped, self.openGeneration == generation else { return }
+            do {
+                try await self.openInternal(source: source, startTime: resumeAt)
+            } catch {
+                guard !self.isStopped, !error.isCancellation else { return }
+                self.onEvent?(.error(error.localizedDescription))
+            }
+        }
+        return true
+    }
+
+    static func isLoopbackConnectionError(_ error: Error?) -> Bool {
+        var current: NSError? = error as NSError?
+        var depth = 0
+        while let nsError = current, depth < 6 {
+            if nsError.domain == NSURLErrorDomain {
+                let code = URLError.Code(rawValue: nsError.code)
+                if code == .cannotConnectToHost || code == .networkConnectionLost || code == .timedOut {
+                    return true
+                }
+            }
+            if nsError.domain == NSPOSIXErrorDomain,
+               nsError.code == Int(ECONNREFUSED) || nsError.code == Int(ECONNRESET) {
+                return true
+            }
+            current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+            depth += 1
+        }
+        return false
     }
 
     private func revokeCurrentProxyToken() {

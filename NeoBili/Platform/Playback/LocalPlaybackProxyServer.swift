@@ -3,6 +3,9 @@ import NeoBiliData
 import NeoBiliDomain
 import Network
 import Synchronization
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// 仅供本机 `AVPlayer` 使用的纯回环（`127.0.0.1`）轻量媒体代理：
 /// 1. 将 B 站分离的 DASH `.m4s`（在线与离线缓存）通过 `sidx` 零转码封装为 HLS v7 fMP4 播放列表；
@@ -47,12 +50,39 @@ actor LocalPlaybackProxyServer {
         init(_ connection: NWConnection) { self.connection = connection }
     }
 
+    private final class BackgroundObserverBox: @unchecked Sendable {
+        private var token: NSObjectProtocol?
+
+        init(onBackground: @escaping @Sendable () -> Void) {
+            #if canImport(UIKit)
+            token = NotificationCenter.default.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                onBackground()
+            }
+            #else
+            _ = onBackground
+            #endif
+        }
+
+        deinit {
+            if let token {
+                NotificationCenter.default.removeObserver(token)
+            }
+        }
+    }
+
     private let queue = DispatchQueue(label: "com.elsterlee.NeoBili.playback-proxy", qos: .userInitiated)
     private let upstreamSession: URLSession
     private var listener: NWListener?
     private var port: UInt16?
+    private var startupTask: Task<UInt16, Error>?
+    private var needsFreshListenerAfterBackground = false
     private var routes: [String: Route] = [:]
     private var activeConnections: [UUID: Task<Void, Never>] = [:]
+    private nonisolated(unsafe) var backgroundObserver: BackgroundObserverBox?
 
     init(upstreamSession: URLSession? = nil) {
         if let upstreamSession {
@@ -64,6 +94,13 @@ actor LocalPlaybackProxyServer {
             config.httpMaximumConnectionsPerHost = 8
             self.upstreamSession = URLSession(configuration: config)
         }
+        self.backgroundObserver = BackgroundObserverBox { [weak self] in
+            Task { await self?.markDidEnterBackground() }
+        }
+    }
+
+    deinit {
+        listener?.cancel()
     }
 
     // MARK: - 路由发布与回收
@@ -199,55 +236,199 @@ actor LocalPlaybackProxyServer {
 
     // MARK: - 监听器生命周期
 
-    private func ensureStarted() async throws -> UInt16 {
-        if let port, listener != nil {
-            return port
+    func markDidEnterBackground() {
+        needsFreshListenerAfterBackground = true
+    }
+
+    /// 检测到回环连接失败或需要重建监听时，主动销毁失效的 `NWListener`，确保下次打开绑定全新可用端口。
+    func resetListener(ifPortMatches expectedPort: UInt16? = nil) {
+        if let expectedPort, port != expectedPort { return }
+        teardownListener()
+    }
+
+    /// 测试辅助：模拟 iOS 挂起回收监听套接字后外部直接 cancel 监听器。
+    func simulateListenerCancellationForTesting() {
+        listener?.cancel()
+    }
+
+    func currentPortForTesting() -> UInt16? {
+        port
+    }
+
+    private func teardownListener() {
+        startupTask?.cancel()
+        startupTask = nil
+        if let current = listener {
+            current.stateUpdateHandler = nil
+            current.newConnectionHandler = nil
+            current.cancel()
         }
+        listener = nil
+        port = nil
+        needsFreshListenerAfterBackground = false
+    }
+
+    private func handleListenerTerminated(_ terminated: NWListener) {
+        guard listener === terminated else { return }
+        terminated.stateUpdateHandler = nil
+        terminated.newConnectionHandler = nil
+        terminated.cancel()
+        listener = nil
+        port = nil
+    }
+
+    private func ensureStarted() async throws -> UInt16 {
+        if let existingTask = startupTask {
+            return try await existingTask.value
+        }
+
+        if let currentPort = port, let currentListener = listener {
+            if currentListener.state == .ready {
+                if !needsFreshListenerAfterBackground {
+                    return currentPort
+                }
+                // 应用曾退到后台：空闲时直接换新监听端口；有活跃路由时做一次极短回环探活，失效则自动重建。
+                if routes.isEmpty {
+                    teardownListener()
+                } else if await Self.probeLoopbackPort(currentPort) {
+                    needsFreshListenerAfterBackground = false
+                    return currentPort
+                } else {
+                    teardownListener()
+                }
+            } else {
+                teardownListener()
+            }
+        }
+
+        let task = Task<UInt16, Error> {
+            try await self.startFreshListener()
+        }
+        startupTask = task
+        do {
+            let boundPort = try await task.value
+            startupTask = nil
+            return boundPort
+        } catch {
+            startupTask = nil
+            throw error
+        }
+    }
+
+    private func startFreshListener() async throws -> UInt16 {
         let parameters = NWParameters.tcp
+        parameters.allowLocalEndpointReuse = true
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         let newListener = try NWListener(using: parameters)
+        // 先登记为当前监听器再 start，避免极早到达的连接被 `listener === source` 误拒。
+        listener = newListener
+        port = nil
 
-        let boundPort: UInt16 = try await withCheckedThrowingContinuation { continuation in
+        do {
+            let boundPort: UInt16 = try await withCheckedThrowingContinuation { continuation in
+                let resumed = Atomic(false)
+                let claim: @Sendable () -> Bool = { !resumed.exchange(true, ordering: .sequentiallyConsistent) }
+                newListener.stateUpdateHandler = { [weak self, weak newListener] state in
+                    switch state {
+                    case .ready:
+                        if claim() {
+                            if let rawPort = newListener?.port?.rawValue, rawPort > 0 {
+                                continuation.resume(returning: rawPort)
+                            } else {
+                                continuation.resume(throwing: PlayerSessionError.playbackFailed("本地播放代理分配端口失败"))
+                            }
+                        }
+                    case .failed(let error):
+                        if claim() {
+                            continuation.resume(throwing: error)
+                        }
+                        if let newListener {
+                            Task { [weak self] in
+                                await self?.handleListenerTerminated(newListener)
+                            }
+                        }
+                    case .cancelled:
+                        if claim() {
+                            continuation.resume(throwing: CancellationError())
+                        }
+                        if let newListener {
+                            Task { [weak self] in
+                                await self?.handleListenerTerminated(newListener)
+                            }
+                        }
+                    default:
+                        break
+                    }
+                }
+                let session = upstreamSession
+                newListener.newConnectionHandler = { [weak self, weak newListener] connection in
+                    let box = ConnectionBox(connection)
+                    Task { [weak self, weak newListener] in
+                        guard let self, let newListener else {
+                            box.connection.cancel()
+                            return
+                        }
+                        await self.startConnection(box, from: newListener, upstreamSession: session)
+                    }
+                }
+                newListener.start(queue: queue)
+            }
+            guard listener === newListener else {
+                newListener.cancel()
+                throw CancellationError()
+            }
+            port = boundPort
+            needsFreshListenerAfterBackground = false
+            return boundPort
+        } catch {
+            if listener === newListener {
+                handleListenerTerminated(newListener)
+            } else {
+                newListener.cancel()
+            }
+            throw error
+        }
+    }
+
+    private static func probeLoopbackPort(_ port: UInt16) async -> Bool {
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return false }
+        let connection = NWConnection(host: .ipv4(.loopback), port: nwPort, using: .tcp)
+        let probeQueue = DispatchQueue(label: "com.elsterlee.NeoBili.playback-proxy.probe", qos: .userInitiated)
+        return await withCheckedContinuation { continuation in
             let resumed = Atomic(false)
-            let claim: @Sendable () -> Bool = { !resumed.exchange(true, ordering: .sequentiallyConsistent) }
-            newListener.stateUpdateHandler = { state in
+            let finish: @Sendable (Bool) -> Void = { ok in
+                if !resumed.exchange(true, ordering: .sequentiallyConsistent) {
+                    connection.stateUpdateHandler = nil
+                    connection.cancel()
+                    continuation.resume(returning: ok)
+                }
+            }
+            connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    if claim() {
-                        if let rawPort = newListener.port?.rawValue, rawPort > 0 {
-                            continuation.resume(returning: rawPort)
-                        } else {
-                            continuation.resume(throwing: PlayerSessionError.playbackFailed("本地播放代理分配端口失败"))
+                    let ping = Data("HEAD /health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nConnection: close\r\n\r\n".utf8)
+                    connection.send(content: ping, completion: .contentProcessed { error in
+                        guard error == nil else { finish(false); return }
+                        connection.receive(minimumIncompleteLength: 1, maximumLength: 256) { data, _, _, recvError in
+                            guard recvError == nil, let data, !data.isEmpty else {
+                                finish(false)
+                                return
+                            }
+                            let text = String(decoding: data, as: UTF8.self)
+                            finish(text.contains("200"))
                         }
-                    }
-                case .failed(let error):
-                    if claim() {
-                        continuation.resume(throwing: error)
-                    }
-                case .cancelled:
-                    if claim() {
-                        continuation.resume(throwing: CancellationError())
-                    }
+                    })
+                case .failed, .cancelled:
+                    finish(false)
                 default:
                     break
                 }
             }
-            let session = upstreamSession
-            newListener.newConnectionHandler = { [weak self, weak newListener] connection in
-                let box = ConnectionBox(connection)
-                Task { [weak self, weak newListener] in
-                    guard let self, let newListener else {
-                        box.connection.cancel()
-                        return
-                    }
-                    await self.startConnection(box, from: newListener, upstreamSession: session)
-                }
+            connection.start(queue: probeQueue)
+            probeQueue.asyncAfter(deadline: .now() + .milliseconds(400)) {
+                finish(false)
             }
-            newListener.start(queue: queue)
         }
-        listener = newListener
-        port = boundPort
-        return boundPort
     }
 
     private func startConnection(_ box: ConnectionBox, from source: NWListener, upstreamSession: URLSession) {
@@ -259,11 +440,33 @@ actor LocalPlaybackProxyServer {
                 guard !Task.isCancelled else { return }
                 connection.start(queue: DispatchQueue.global(qos: .userInitiated))
                 await Self.handleConnection(connection, server: self, upstreamSession: upstreamSession)
+                await Self.finishConnection(connection)
             } onCancel: {
                 box.connection.cancel()
             }
             connection.cancel()
             await self?.removeConnection(id)
+        }
+    }
+
+    private static func finishConnection(_ connection: NWConnection) async {
+        guard !Task.isCancelled else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let resumed = Atomic(false)
+            let finish: @Sendable () -> Void = {
+                if !resumed.exchange(true, ordering: .sequentiallyConsistent) {
+                    continuation.resume()
+                }
+            }
+            connection.send(
+                content: nil,
+                contentContext: .finalMessage,
+                isComplete: true,
+                completion: .contentProcessed { _ in finish() }
+            )
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(250)) {
+                finish()
+            }
         }
     }
 
@@ -294,6 +497,10 @@ actor LocalPlaybackProxyServer {
         let isHead = (method == "HEAD")
         guard let components = URLComponents(string: request.path) else {
             await sendSimpleResponse(connection, status: "400 Bad Request")
+            return
+        }
+        if components.path == "/health" {
+            await sendSimpleResponse(connection, status: "200 OK")
             return
         }
         let parts = components.path.split(separator: "/").map(String.init)
@@ -370,6 +577,15 @@ actor LocalPlaybackProxyServer {
                     isHead: isHead,
                     patchHEV1InitRange: nil,
                     upstreamSession: upstreamSession
+                )
+            } else if remoteURL.isFileURL {
+                await serveLocalFile(
+                    connection: connection,
+                    fileURL: remoteURL,
+                    mimeType: mimeType,
+                    rangeHeader: request.headers["range"],
+                    isHead: isHead,
+                    patchHEV1InitRange: nil
                 )
             } else {
                 await serveRemote(

@@ -159,7 +159,7 @@ final class PlayerViewModel {
             let openedSession = session
             let openedEngineID = engineID
             do {
-                try await sourceOpener(openedSession, sourceCandidates[0], position)
+                try await openCandidateWithFallback(on: openedSession, startTime: position)
                 try Task.checkCancellation()
                 guard !isStopped, qualityRequestID == requestID, engineID == openedEngineID else { return nil }
                 let shouldPlay = qualityPlaybackIntent ?? isPlaying
@@ -167,7 +167,7 @@ final class PlayerViewModel {
                 isPlaying = shouldPlay
             } catch {
                 guard !isStopped, qualityRequestID == requestID, engineID == openedEngineID else { return nil }
-                if !error.isCancellation { recoverFromSourceFailure(error.localizedDescription) }
+                if !error.isCancellation { showPlaybackError(error.localizedDescription) }
                 else { showPlaybackError(String(localized: "画质切换已取消，请重试")) }
             }
             return nil
@@ -418,7 +418,7 @@ final class PlayerViewModel {
                 hasPreparedInitialSource = true
             }
             resumeState.prepareForOpen(at: currentTime)
-            try await sourceOpener(session, sourceCandidates[0], currentTime)
+            try await openCandidateWithFallback(on: session, startTime: currentTime)
             if qualityPlaybackIntent == false { session.pause() }
         } catch {
             guard !isStopped else { return }
@@ -514,7 +514,6 @@ final class PlayerViewModel {
             return
         }
         candidateIndex += 1
-        let source = sourceCandidates[candidateIndex]
         isLoading = true
         errorMessage = nil
         replaceSession()
@@ -523,7 +522,7 @@ final class PlayerViewModel {
         recoveryTask = Task { [weak self] in
             guard let self, !isStopped, !Task.isCancelled, engineID == recoveryEngineID else { return }
             do {
-                try await sourceOpener(recoverySession, source, currentTime)
+                try await openCandidateWithFallback(on: recoverySession, startTime: currentTime)
                 guard !isStopped, !Task.isCancelled, engineID == recoveryEngineID else { return }
                 if let playing = qualityPlaybackIntent {
                     if playing { recoverySession.play() } else { recoverySession.pause() }
@@ -534,6 +533,32 @@ final class PlayerViewModel {
                 if !error.isCancellation { showPlaybackError(error.localizedDescription) }
             }
         }
+    }
+
+    /// 依次尝试当前及剩余候选播放地址：当首个 CDN 节点在预读/起播阶段连接失败时自动切到备用节点。
+    private func openCandidateWithFallback(
+        on targetSession: MPVPlayerSession,
+        startTime: TimeInterval
+    ) async throws {
+        guard !sourceCandidates.isEmpty else { throw PlayerSessionError.invalidSource }
+        var lastError: Error = PlayerSessionError.invalidSource
+        var index = min(max(candidateIndex, 0), sourceCandidates.count - 1)
+        while index < sourceCandidates.count {
+            try Task.checkCancellation()
+            guard !isStopped else { throw CancellationError() }
+            candidateIndex = index
+            do {
+                try await sourceOpener(targetSession, sourceCandidates[index], startTime)
+                return
+            } catch {
+                if error.isCancellation || Task.isCancelled || isStopped {
+                    throw error
+                }
+                lastError = error
+                index += 1
+            }
+        }
+        throw lastError
     }
 
     /// 终止当前播放会话，释放内核、观察器和网络任务。
@@ -627,7 +652,7 @@ final class PlayerViewModel {
                 guard let self else { return }
                 do {
                     if sourceCandidates.indices.contains(candidateIndex) {
-                        try await sourceOpener(session, sourceCandidates[candidateIndex], 0)
+                        try await openCandidateWithFallback(on: session, startTime: 0)
                     } else {
                         await load()
                     }
@@ -679,7 +704,7 @@ final class PlayerViewModel {
             bufferedTime = target
             do {
                 if sourceCandidates.indices.contains(candidateIndex) {
-                    try await sourceOpener(session, sourceCandidates[candidateIndex], target)
+                    try await openCandidateWithFallback(on: session, startTime: target)
                 } else {
                     await load()
                 }
