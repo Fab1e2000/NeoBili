@@ -27,6 +27,7 @@ private struct SpacePage: View {
     @Environment(AccountStore.self) private var account
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.videoTransitionNamespace) private var videoTransition
+    @Environment(\.searchTabNavigation) private var searchTabNavigation
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 每个分页单独管理刷新。
@@ -150,6 +151,9 @@ private struct SpacePage: View {
             videoRefresh.reset(discard: { viewModel.videoPages.discardRefresh(cancellingLoad: false) })
             collectionRefresh.reset(discard: viewModel.collections.discardRefresh)
             dynamicRefresh.reset(discard: viewModel.dynamics.discardStagedRefresh)
+        }
+        .onChange(of: searchTabNavigation?.request?.id) { _, requestID in
+            if requestID != nil { detailEntry = nil }
         }
         .fullScreenCover(item: $detailEntry) { entry in
             NavigationStack {

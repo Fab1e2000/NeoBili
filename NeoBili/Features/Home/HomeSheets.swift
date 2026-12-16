@@ -7,6 +7,7 @@ struct RecommendedDynamicSheet: View {
     @Environment(\.applicationServices) private var services
     @Environment(\.applicationStores) private var stores
     @Environment(NowPlayingStore.self) private var nowPlaying
+    @Environment(\.searchTabNavigation) private var searchTabNavigation
     let id: String
     /// 当自身位于已展开的视频页之上时，不再重复挂接视频缩放容器，
     /// 而是在用户切换视频或进入直播间时收起当前面板交回底层播放页。
@@ -26,6 +27,9 @@ struct RecommendedDynamicSheet: View {
             }
             .onChange(of: nowPlaying.livePlayer.map(ObjectIdentifier.init)) { _, live in
                 if !hostsVideoPresentation, live != nil { dismiss() }
+            }
+            .onChange(of: searchTabNavigation?.request?.id) { _, requestID in
+                if requestID != nil { dismiss() }
             }
             .presentationDragIndicator(.visible)
             .presentationBackground(Color(uiColor: .systemBackground))
@@ -85,6 +89,7 @@ struct RecommendedSpaceSheet: View {
     let up: FollowedUp
     var hostsVideoPresentation = true
     @Environment(NowPlayingStore.self) private var nowPlaying
+    @Environment(\.searchTabNavigation) private var searchTabNavigation
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -105,6 +110,9 @@ struct RecommendedSpaceSheet: View {
         .onChange(of: nowPlaying.livePlayer.map(ObjectIdentifier.init)) { _, live in
             if !hostsVideoPresentation, live != nil { dismiss() }
         }
+        .onChange(of: searchTabNavigation?.request?.id) { _, requestID in
+            if requestID != nil { dismiss() }
+        }
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
     }
@@ -115,6 +123,7 @@ struct RecommendedSearchSheet: View {
     let keyword: String
     var hostsVideoPresentation = true
     @Environment(NowPlayingStore.self) private var nowPlaying
+    @Environment(\.searchTabNavigation) private var searchTabNavigation
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -134,6 +143,9 @@ struct RecommendedSearchSheet: View {
         }
         .onChange(of: nowPlaying.livePlayer.map(ObjectIdentifier.init)) { _, live in
             if !hostsVideoPresentation, live != nil { dismiss() }
+        }
+        .onChange(of: searchTabNavigation?.request?.id) { _, requestID in
+            if requestID != nil { dismiss() }
         }
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemGroupedBackground))

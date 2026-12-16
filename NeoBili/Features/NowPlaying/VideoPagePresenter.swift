@@ -9,7 +9,7 @@ extension View {
     /// 消除两次退出手势之间的真空期；同时通过苹果官方 `interactiveDismissShouldBegin` 精确划分
     /// 视频区与内容区，不再篡改系统手势代理。
     func videoPagePresenter(isActive: @escaping () -> Bool = { true }, namespace: Namespace.ID) -> some View {
-        VideoZoomNavigationHost(isActive: isActive, namespace: namespace, root: self)
+        VideoZoomNavigationHost(isActive: isActive, namespace: namespace, explicitHostID: nil, root: self)
             .ignoresSafeArea()
     }
 
@@ -25,33 +25,52 @@ private struct ModalVideoPagePresenterModifier: ViewModifier {
     @State private var presenterID = UUID()
     @Namespace private var videoTransition
 
+    private var isActiveHost: Bool {
+        nowPlaying.modalVideoPresenters.last == presenterID
+    }
+
     func body(content: Content) -> some View {
         content
             .environment(\.videoTransitionNamespace, videoTransition)
-            .videoPagePresenter(isActive: { nowPlaying.modalVideoPresenters.last == presenterID }, namespace: videoTransition)
-            .interactiveDismissDisabled(nowPlaying.isExpanded)
+            .background { Color.clear }
+            .modifier(ModalVideoZoomHostWrapper(isActive: { isActiveHost }, namespace: videoTransition, hostID: presenterID))
+            .interactiveDismissDisabled(nowPlaying.hasPresentedLayers(forHost: presenterID, isActiveHost: isActiveHost))
             .onAppear { nowPlaying.registerModalVideoPresenter(presenterID) }
             .onDisappear { nowPlaying.unregisterModalVideoPresenter(presenterID) }
+    }
+}
+
+private struct ModalVideoZoomHostWrapper: ViewModifier {
+    let isActive: () -> Bool
+    let namespace: Namespace.ID
+    let hostID: UUID
+
+    func body(content: Content) -> some View {
+        VideoZoomNavigationHost(isActive: isActive, namespace: namespace, explicitHostID: hostID, root: content)
+            .ignoresSafeArea()
     }
 }
 
 private struct VideoZoomNavigationHost<Root: View>: View {
     let isActive: () -> Bool
     let namespace: Namespace.ID
+    let explicitHostID: UUID?
     let root: Root
 
     @Environment(NowPlayingStore.self) private var nowPlaying
     @State private var zoomSources = VideoZoomSourceRegistry()
+    @State private var generatedHostID = UUID()
 
-    private var shouldPresent: Bool {
-        isActive() && nowPlaying.videoPresentation != nil
+    private var hostID: UUID { explicitHostID ?? generatedHostID }
+
+    private var desiredLayers: [NowPlayingStore.VideoLayerDescriptor] {
+        nowPlaying.presentedLayers(forHost: hostID, isActiveHost: isActive())
     }
 
     var body: some View {
         VideoZoomNavigationContainer(
-            shouldPresent: shouldPresent,
-            isLive: nowPlaying.livePlayer != nil,
-            livePlayerID: nowPlaying.livePlayer.map(ObjectIdentifier.init),
+            desiredLayers: desiredLayers,
+            hostID: hostID,
             nowPlaying: nowPlaying,
             zoomSources: zoomSources,
             namespace: namespace,
@@ -61,16 +80,15 @@ private struct VideoZoomNavigationHost<Root: View>: View {
 }
 
 private struct VideoZoomNavigationContainer<Root: View>: UIViewControllerRepresentable {
-    let shouldPresent: Bool
-    let isLive: Bool
-    let livePlayerID: ObjectIdentifier?
+    let desiredLayers: [NowPlayingStore.VideoLayerDescriptor]
+    let hostID: UUID
     let nowPlaying: NowPlayingStore
     let zoomSources: VideoZoomSourceRegistry
     let namespace: Namespace.ID
     let root: Root
 
     func makeCoordinator() -> VideoZoomNavigationCoordinator {
-        VideoZoomNavigationCoordinator(nowPlaying: nowPlaying, zoomSources: zoomSources, namespace: namespace)
+        VideoZoomNavigationCoordinator(nowPlaying: nowPlaying, zoomSources: zoomSources, namespace: namespace, hostID: hostID)
     }
 
     func makeUIViewController(context: Context) -> VideoZoomNavigationController {
@@ -84,9 +102,7 @@ private struct VideoZoomNavigationContainer<Root: View>: UIViewControllerReprese
         context.coordinator.navigationController = nav
         context.coordinator.update(
             environment: context.environment,
-            shouldPresent: shouldPresent,
-            isLive: isLive,
-            livePlayerID: livePlayerID
+            desiredLayers: desiredLayers
         )
         return nav
     }
@@ -95,9 +111,7 @@ private struct VideoZoomNavigationContainer<Root: View>: UIViewControllerReprese
         context.coordinator.rootController?.rootView = makeRootView(environment: context.environment)
         context.coordinator.update(
             environment: context.environment,
-            shouldPresent: shouldPresent,
-            isLive: isLive,
-            livePlayerID: livePlayerID
+            desiredLayers: desiredLayers
         )
     }
 
@@ -193,18 +207,16 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     private weak var nowPlaying: NowPlayingStore?
     private let zoomSources: VideoZoomSourceRegistry
     private let namespace: Namespace.ID
+    private let hostID: UUID
     private var latestEnvironment = EnvironmentValues()
-    private var desiredPresentation = false
-    private var desiredIsLive = false
-    private var desiredLivePlayerID: ObjectIdentifier?
-    private var activeControllerIsLive = false
-    private var activeLivePlayerID: ObjectIdentifier?
+    private var desiredLayers: [NowPlayingStore.VideoLayerDescriptor] = []
     private var interactionGeneration = 0
 
-    init(nowPlaying: NowPlayingStore, zoomSources: VideoZoomSourceRegistry, namespace: Namespace.ID) {
+    init(nowPlaying: NowPlayingStore, zoomSources: VideoZoomSourceRegistry, namespace: Namespace.ID, hostID: UUID = UUID()) {
         self.nowPlaying = nowPlaying
         self.zoomSources = zoomSources
         self.namespace = namespace
+        self.hostID = hostID
     }
 
     func handleHostDismantled() {
@@ -216,87 +228,193 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         }
     }
 
-    func update(environment: EnvironmentValues, shouldPresent: Bool, isLive: Bool, livePlayerID: ObjectIdentifier?) {
+    func update(environment: EnvironmentValues, desiredLayers: [NowPlayingStore.VideoLayerDescriptor]) {
         latestEnvironment = environment
-        desiredPresentation = shouldPresent
-        desiredIsLive = isLive
-        desiredLivePlayerID = livePlayerID
+        self.desiredLayers = desiredLayers
         if let nav = navigationController {
             syncPresentationIfNeeded(in: nav)
         }
     }
 
     func syncPresentationIfNeeded(in nav: UINavigationController) {
-        if desiredPresentation {
-            if let existing = activeVideoController {
-                let matchesContent = activeControllerIsLive == desiredIsLive
-                    && (!desiredIsLive || activeLivePlayerID == desiredLivePlayerID)
-                if matchesContent {
-                    if nav.viewControllers.contains(where: { $0 === existing }) {
-                        return
-                    }
-                    if !existing.hasCommittedDismissal,
-                       nav.transitionCoordinator?.viewController(forKey: .from) === existing {
-                        return
+        guard let root = rootController else { return }
+        let currentStack = nav.viewControllers.dropFirst().compactMap { $0 as? VideoZoomPageController }
+
+        if desiredLayers.isEmpty {
+            if let top = nav.topViewController,
+               top !== root,
+               !top.isMovingFromParent {
+                for (index, vc) in currentStack.enumerated() {
+                    vc.hasCommittedDismissal = true
+                    if index < currentStack.count - 1 {
+                        vc.isSuperseded = true
                     }
                 }
-            }
-            // 对齐 NeoMusic：退出缩放已提交并在收尾（transitionCoordinator 未归零）时
-            // 不阻塞新的 push，直接交由 UIKit 导航栈打断收尾并立即展开新页面。
-            if nav.viewControllers.count == 1 {
-                pushVideoPage(in: nav)
-            } else if let root = rootController {
-                pushVideoPage(in: nav, replacingStackRoot: root)
-            }
-        } else {
-            if let top = nav.topViewController,
-               top !== rootController,
-               !top.isMovingFromParent {
-                (top as? VideoZoomPageController)?.hasCommittedDismissal = true
                 let animated = nav.viewIfLoaded?.window != nil
                 nav.popToRootViewController(animated: animated)
-                if nav.transitionCoordinator == nil {
-                    scheduleRootSettlement(in: nav)
+                if let coordinator = nav.transitionCoordinator {
+                    coordinator.animate(alongsideTransition: nil) { [weak self, weak nav, weak root] _ in
+                        guard let self, let nav, let root else { return }
+                        self.scheduleSettlement(in: nav, expectedTop: root)
+                    }
+                } else {
+                    scheduleSettlement(in: nav, expectedTop: root)
                 }
             }
+            return
         }
+
+        for layer in desiredLayers {
+            nowPlaying?.assignHost(hostID, toLayer: layer.id)
+        }
+
+        var matchedCount = 0
+        let pairLimit = min(currentStack.count, desiredLayers.count)
+        while matchedCount < pairLimit {
+            let vc = currentStack[matchedCount]
+            let desired = desiredLayers[matchedCount]
+            let isTopDesired = matchedCount == desiredLayers.count - 1
+            let matchesLive = !isTopDesired || (vc.isLive == desired.isLive && (!desired.isLive || vc.livePlayerID == desired.livePlayerID))
+            guard vc.layerID == desired.id,
+                  !vc.hasCommittedDismissal,
+                  !vc.isSuperseded,
+                  matchesLive else {
+                break
+            }
+            matchedCount += 1
+        }
+
+        // 1. 栈已完全对齐（含顶层正在进行未提交的交互式退场手势，或底层从挂起态恢复活跃）。
+        if matchedCount == currentStack.count && matchedCount == desiredLayers.count {
+            if let top = currentStack.last, nowPlaying?.activeLayerID == top.layerID, nowPlaying?.isExpanded == true {
+                activeVideoController = top
+                hasActiveVideoSession = true
+            }
+            return
+        }
+
+        // 2. 目标栈是当前栈的严格前缀（如从视频 B 退回视频 A 所在的 UP 主主页）。
+        if matchedCount == desiredLayers.count && currentStack.count > desiredLayers.count {
+            let target: UIViewController = matchedCount > 0 ? currentStack[matchedCount - 1] : root
+            if let top = nav.topViewController,
+               top !== target,
+               !top.isMovingFromParent {
+                for index in matchedCount..<currentStack.count {
+                    currentStack[index].hasCommittedDismissal = true
+                    if index < currentStack.count - 1 {
+                        currentStack[index].isSuperseded = true
+                    }
+                }
+                let animated = nav.viewIfLoaded?.window != nil
+                nav.popToViewController(target, animated: animated)
+                if let coordinator = nav.transitionCoordinator {
+                    coordinator.animate(alongsideTransition: nil) { [weak self, weak nav, weak target] _ in
+                        guard let self, let nav, let target else { return }
+                        self.scheduleSettlement(in: nav, expectedTop: target)
+                    }
+                } else {
+                    scheduleSettlement(in: nav, expectedTop: target)
+                }
+            }
+            return
+        }
+
+        // 3. 在当前栈顶直接压入一层新视频页（从浏览层打开视频 A，或从 UP 主主页 zoom 打开视频 B）。
+        if matchedCount == currentStack.count && desiredLayers.count == currentStack.count + 1 {
+            let parentVC: UIViewController = currentStack.last ?? root
+            let parentRegistry: VideoZoomSourceRegistry = currentStack.last?.childZoomSources ?? zoomSources
+            guard let controller = makeVideoController(
+                for: desiredLayers[matchedCount],
+                parentVC: parentVC,
+                parentRegistry: parentRegistry
+            ) else { return }
+            activeVideoController = controller
+            hasActiveVideoSession = true
+            nav.pushViewController(controller, animated: true)
+            return
+        }
+
+        // 4. 中途打断退场动画或跨层替换：保留公共前缀，替换变化后缀。
+        for index in matchedCount..<currentStack.count {
+            currentStack[index].isSuperseded = true
+        }
+        let prefix = Array(currentStack.prefix(matchedCount))
+        var parentVC: UIViewController = prefix.last ?? root
+        var parentRegistry: VideoZoomSourceRegistry = prefix.last?.childZoomSources ?? zoomSources
+        var suffix: [VideoZoomPageController] = []
+        for index in matchedCount..<desiredLayers.count {
+            guard let controller = makeVideoController(
+                for: desiredLayers[index],
+                parentVC: parentVC,
+                parentRegistry: parentRegistry
+            ) else { break }
+            suffix.append(controller)
+            parentVC = controller
+            parentRegistry = controller.childZoomSources
+        }
+        let nextTop = suffix.last ?? prefix.last
+        activeVideoController = nextTop
+        hasActiveVideoSession = nowPlaying?.isExpanded == true && nextTop != nil
+        nav.setViewControllers([root] + prefix + suffix, animated: true)
     }
 
-    private func pushVideoPage(in nav: UINavigationController, replacingStackRoot root: UIViewController? = nil) {
-        guard let nowPlaying else { return }
-        activeVideoController?.isSuperseded = true
+    private func makeVideoController(
+        for layer: NowPlayingStore.VideoLayerDescriptor,
+        parentVC: UIViewController,
+        parentRegistry: VideoZoomSourceRegistry
+    ) -> VideoZoomPageController? {
+        guard let nowPlaying else { return nil }
         interactionGeneration += 1
 
         let dismissPolicy = VideoZoomDismissPolicy()
         let layoutActivity = VideoPageLayoutActivity()
-        let isLive = desiredIsLive || nowPlaying.livePlayer != nil
+        let childZoomSources = VideoZoomSourceRegistry()
         let content = makeVideoRootView(
-            isLive: isLive,
+            layerID: layer.id,
+            isLive: layer.isLive,
             nowPlaying: nowPlaying,
+            childZoomSources: childZoomSources,
             layoutActivity: layoutActivity,
             dismissPolicy: dismissPolicy,
             environment: latestEnvironment
         )
 
         let controller = VideoZoomPageController(
+            layerID: layer.id,
+            entrySourceID: layer.entrySourceID,
+            isLive: layer.isLive,
+            livePlayerID: layer.livePlayerID,
+            childZoomSources: childZoomSources,
+            parentZoomSources: parentRegistry,
+            parentViewControllerForMiniAnchor: parentVC,
             rootView: content,
             dismissPolicy: dismissPolicy,
             layoutActivity: layoutActivity
         )
         controller.onDidAppear = { [weak self, weak controller, weak nowPlaying] in
-            guard let self, let controller, self.activeVideoController === controller else { return }
-            self.zoomSources.restoreAllSourceGeometries(reattachIfNeeded: true)
-            nowPlaying?.videoPageDidAppear()
+            guard let self, let controller, let nowPlaying,
+                  nowPlaying.activeLayerID == controller.layerID,
+                  nowPlaying.isExpanded else { return }
+            self.activeVideoController = controller
+            self.hasActiveVideoSession = true
+            (controller.parentZoomSources ?? self.zoomSources).restoreAllSourceGeometries(reattachIfNeeded: true)
+            nowPlaying.videoPageDidAppear()
         }
         controller.onInteractivePopBegan = { [weak self, weak controller, weak nowPlaying] in
-            guard let self, let controller, self.activeVideoController === controller else { return 0 }
+            guard let self, let controller, let nowPlaying,
+                  nowPlaying.activeLayerID == controller.layerID else { return 0 }
+            self.activeVideoController = controller
+            self.hasActiveVideoSession = true
             self.interactionGeneration += 1
-            nowPlaying?.videoPageInteractionBegan()
+            nowPlaying.videoPageInteractionBegan()
             return self.interactionGeneration
         }
         controller.onInteractivePopCommitted = { [weak self, weak controller, weak nowPlaying] in
-            guard let self, let controller, self.activeVideoController === controller else { return }
-            nowPlaying?.dismissVideoPage()
+            guard let self, let controller, let nowPlaying,
+                  nowPlaying.activeLayerID == controller.layerID else { return }
+            self.activeVideoController = controller
+            self.hasActiveVideoSession = true
+            nowPlaying.dismissVideoPage()
         }
         controller.onInteractivePopEnded = { [weak self, weak controller, weak nowPlaying] generation, cancelled in
             // 若旧取消/退场动画收尾时已有更新一次手势或新 push 开始，不能覆盖新交互状态。
@@ -325,24 +443,14 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
             self?.resolveZoomSourceView(for: controller)
         }
 
-        activeVideoController = controller
-        activeControllerIsLive = isLive
-        activeLivePlayerID = isLive ? nowPlaying.livePlayer.map(ObjectIdentifier.init) : nil
-        hasActiveVideoSession = true
-        // 必须始终以 `animated: true` 推入，UIKit 才会为 `.zoom` 安装交互式滑动/下拉退场手势；
-        // 从画中画恢复时由 `resolveZoomSourceView` 返回全屏锚点，实现平滑淡入且保留完整手势。
-        if let root {
-            nav.setViewControllers([root, controller], animated: true)
-        } else {
-            nav.pushViewController(controller, animated: true)
-        }
+        return controller
     }
 
-    private func ensureMiniPlayerZoomAnchor() -> UIView? {
-        guard let rootView = rootController?.view, let nowPlaying else { return nil }
-        let safeTop = rootView.window?.safeAreaInsets.top ?? rootView.safeAreaInsets.top
-        let safeBottom = rootView.window?.safeAreaInsets.bottom ?? rootView.safeAreaInsets.bottom
-        let containerSize = rootView.window?.bounds.size ?? rootView.bounds.size
+    private func ensureMiniPlayerZoomAnchor(in hostController: UIViewController? = nil) -> UIView? {
+        guard let hostView = (hostController ?? rootController)?.view, let nowPlaying else { return nil }
+        let safeTop = hostView.window?.safeAreaInsets.top ?? hostView.safeAreaInsets.top
+        let safeBottom = hostView.window?.safeAreaInsets.bottom ?? hostView.safeAreaInsets.bottom
+        let containerSize = hostView.window?.bounds.size ?? hostView.bounds.size
         let targetFrame = FloatingMiniPlayerLayout.frame(
             for: nowPlaying.miniPlayerPosition.corner,
             in: containerSize,
@@ -351,17 +459,38 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
             aspectRatio: nowPlaying.miniPlayerAspectRatio,
             isCasting: nowPlaying.isCastingActive
         )
-        if miniPlayerZoomAnchorView.superview !== rootView {
+        if miniPlayerZoomAnchorView.superview !== hostView {
             miniPlayerZoomAnchorView.removeFromSuperview()
-            rootView.addSubview(miniPlayerZoomAnchorView)
+            hostView.addSubview(miniPlayerZoomAnchorView)
         }
-        let converted = rootView.window.map { rootView.convert(targetFrame, from: $0) } ?? targetFrame
+        let converted = hostView.window.map { hostView.convert(targetFrame, from: $0) } ?? targetFrame
         miniPlayerZoomAnchorView.frame = converted
         return miniPlayerZoomAnchorView
     }
 
     private func resolveZoomSourceView(for controller: VideoZoomPageController?) -> UIView? {
-        resolvedZoomSourceView(isEntering: controller?.isMovingToParent == true)
+        let isEntering = controller?.isMovingToParent == true
+        guard let controller else {
+            return resolvedZoomSourceView(isEntering: isEntering)
+        }
+        guard let nowPlaying else { return nil }
+        if isEntering, nowPlaying.usesMiniPlayerZoomTransition,
+           let anchor = ensureMiniPlayerZoomAnchor(in: controller.parentViewControllerForMiniAnchor) {
+            return anchor
+        }
+        let registry = controller.parentZoomSources ?? zoomSources
+        if let view = registry.sourceView(for: controller.entrySourceID) {
+            return view
+        }
+        let preferredID = nowPlaying.activeTransitionSourceID
+        if preferredID != controller.entrySourceID, let view = registry.sourceView(for: preferredID) {
+            return view
+        }
+        let fallbackID = nowPlaying.transitionSourceID
+        if fallbackID != controller.entrySourceID, fallbackID != preferredID, let view = registry.sourceView(for: fallbackID) {
+            return view
+        }
+        return nil
     }
 
     func resolvedZoomSourceView(isEntering: Bool) -> UIView? {
@@ -385,8 +514,10 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     }
 
     private func makeVideoRootView(
+        layerID: UUID,
         isLive: Bool,
         nowPlaying: NowPlayingStore,
+        childZoomSources: VideoZoomSourceRegistry,
         layoutActivity: VideoPageLayoutActivity,
         dismissPolicy: VideoZoomDismissPolicy,
         environment: EnvironmentValues
@@ -395,16 +526,21 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
             if isLive, let player = nowPlaying.livePlayer {
                 LiveRoomView(player: player, keepsPlaybackOnDismiss: true, onReturn: nowPlaying.dismissVideoPage)
             } else {
-                VideoPage(layoutActivity: layoutActivity)
+                VideoPage(layerID: layerID, layoutActivity: layoutActivity)
             }
         }
         .appTheme()
         .appTextSize()
         .environment(\.videoTransitionNamespace, namespace)
-        .environment(\.videoZoomSources, zoomSources)
+        .environment(\.videoZoomSources, childZoomSources)
         .environment(\.videoZoomDismissPolicy, dismissPolicy)
         .modifier(VideoPageEnvironmentBridge(source: environment, nowPlaying: nowPlaying))
         return AnyView(base)
+    }
+
+    private func zoomRegistry(for viewController: UIViewController) -> VideoZoomSourceRegistry? {
+        if viewController === rootController { return zoomSources }
+        return (viewController as? VideoZoomPageController)?.childZoomSources
     }
 
     func navigationController(_ navigationController: UINavigationController,
@@ -413,46 +549,65 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         if !navigationController.isNavigationBarHidden {
             navigationController.setNavigationBarHidden(true, animated: false)
         }
-        guard viewController === rootController else { return }
-        let activeTarget = nowPlaying.flatMap {
-            zoomSources.registeredView(for: $0.activeTransitionSourceID)
-                ?? zoomSources.registeredView(for: $0.transitionSourceID)
+        let poppedVC = navigationController.transitionCoordinator?.viewController(forKey: .from) as? VideoZoomPageController
+        guard viewController === rootController || poppedVC != nil,
+              let targetRegistry = zoomRegistry(for: viewController) else { return }
+        let activeTarget: UIView?
+        if let poppedVC {
+            activeTarget = targetRegistry.registeredView(for: poppedVC.entrySourceID)
+        } else {
+            activeTarget = nowPlaying.flatMap {
+                targetRegistry.registeredView(for: $0.activeTransitionSourceID)
+                    ?? targetRegistry.registeredView(for: $0.transitionSourceID)
+            }
         }
-        zoomSources.restoreAllSourceGeometries(excluding: activeTarget, reattachIfNeeded: false)
-        navigationController.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] context in
-            guard let self, !context.isCancelled else { return }
-            self.zoomSources.restoreAllSourceGeometries(reattachIfNeeded: true)
+        targetRegistry.restoreAllSourceGeometries(excluding: activeTarget, reattachIfNeeded: false)
+        navigationController.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self, weak navigationController, weak viewController] context in
+            guard !context.isCancelled else { return }
+            targetRegistry.restoreAllSourceGeometries(reattachIfNeeded: true)
+            if let self, let navigationController, let viewController,
+               viewController === self.rootController || self.nowPlaying?.isExpanded == false {
+                self.scheduleSettlement(in: navigationController, expectedTop: viewController)
+            }
         }
     }
 
     func navigationController(_ navigationController: UINavigationController,
                               didShow viewController: UIViewController,
                               animated: Bool) {
-        if viewController === rootController,
-           navigationController.topViewController === viewController,
+        if navigationController.topViewController === viewController,
            navigationController.transitionCoordinator == nil {
-            zoomSources.restoreAllSourceGeometries(reattachIfNeeded: true)
+            zoomRegistry(for: viewController)?.restoreAllSourceGeometries(reattachIfNeeded: true)
         }
-        guard viewController === rootController else { return }
-        scheduleRootSettlement(in: navigationController)
+        let landedOnSuspendedLayer: Bool = {
+            guard let videoVC = viewController as? VideoZoomPageController else { return false }
+            return nowPlaying?.activeLayerID != videoVC.layerID
+        }()
+        guard viewController === rootController || landedOnSuspendedLayer else { return }
+        scheduleSettlement(in: navigationController, expectedTop: viewController)
     }
 
-    private func scheduleRootSettlement(in navigationController: UINavigationController) {
+    private func scheduleSettlement(in navigationController: UINavigationController, expectedTop: UIViewController) {
         // 与 NeoMusic 一致：被中途打断的缩放转场可能在新交互启动后才回调 didShow，
         // 放到下一轮主线程事件核对当前真实栈顶后再结算。
-        DispatchQueue.main.async { [weak self, weak navigationController] in
-            guard let self, let navigationController, let root = self.rootController else { return }
-            guard navigationController.topViewController === root else { return }
+        DispatchQueue.main.async { [weak self, weak navigationController, weak expectedTop] in
+            guard let self, let navigationController, let expectedTop else { return }
+            guard navigationController.topViewController === expectedTop else { return }
             if let destination = navigationController.transitionCoordinator?.viewController(forKey: .to),
-               destination !== root {
+               destination !== expectedTop {
                 return
             }
-            let hadVideo = self.hasActiveVideoSession
-            self.hasActiveVideoSession = false
-            self.activeVideoController = nil
-            self.zoomSources.restoreAllSourceGeometries(reattachIfNeeded: true)
-            if hadVideo {
-                self.nowPlaying?.finishDismissal()
+            self.zoomRegistry(for: expectedTop)?.restoreAllSourceGeometries(reattachIfNeeded: true)
+            let shouldFinish = expectedTop === self.rootController || self.nowPlaying?.isExpanded == false
+            if shouldFinish {
+                let hadVideo = self.hasActiveVideoSession
+                self.hasActiveVideoSession = false
+                if expectedTop === self.rootController {
+                    self.activeVideoController = nil
+                }
+                if hadVideo {
+                    self.nowPlaying?.finishDismissal()
+                }
             }
             self.syncPresentationIfNeeded(in: navigationController)
         }
@@ -461,6 +616,13 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
 
 /// 承载视频页 / 直播间的 UIKit 托管控制器：直接挂接只读触摸起点探针与交互生命周期。
 final class VideoZoomPageController: UIHostingController<AnyView> {
+    let layerID: UUID
+    let entrySourceID: String
+    let isLive: Bool
+    let livePlayerID: ObjectIdentifier?
+    let childZoomSources: VideoZoomSourceRegistry
+    weak var parentZoomSources: VideoZoomSourceRegistry?
+    weak var parentViewControllerForMiniAnchor: UIViewController?
     let dismissPolicy: VideoZoomDismissPolicy
     let touchProbe = VideoZoomTouchProbe()
     private(set) var isResizing = false
@@ -475,10 +637,24 @@ final class VideoZoomPageController: UIHostingController<AnyView> {
     private var appearanceGeneration = 0
 
     init(
+        layerID: UUID,
+        entrySourceID: String,
+        isLive: Bool,
+        livePlayerID: ObjectIdentifier?,
+        childZoomSources: VideoZoomSourceRegistry,
+        parentZoomSources: VideoZoomSourceRegistry?,
+        parentViewControllerForMiniAnchor: UIViewController?,
         rootView: AnyView,
         dismissPolicy: VideoZoomDismissPolicy,
         layoutActivity: VideoPageLayoutActivity
     ) {
+        self.layerID = layerID
+        self.entrySourceID = entrySourceID
+        self.isLive = isLive
+        self.livePlayerID = livePlayerID
+        self.childZoomSources = childZoomSources
+        self.parentZoomSources = parentZoomSources
+        self.parentViewControllerForMiniAnchor = parentViewControllerForMiniAnchor
         self.dismissPolicy = dismissPolicy
         super.init(rootView: rootView)
         view.backgroundColor = .clear
@@ -569,6 +745,7 @@ private struct VideoPageEnvironmentBridge: ViewModifier {
             .environment(\.applicationStores, source.applicationStores)
             .environment(\.castSession, source.castSession)
             .environment(\.offlineCacheNavigation, source.offlineCacheNavigation)
+            .environment(\.searchTabNavigation, source.searchTabNavigation)
             .environment(\.videoPreparation, source.videoPreparation)
             .environment(\.videoFiltering, source.videoFiltering)
             .environment(\.hidesPortraitVideos, source.hidesPortraitVideos)

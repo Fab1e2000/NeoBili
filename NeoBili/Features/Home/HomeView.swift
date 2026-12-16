@@ -100,10 +100,11 @@ struct HomeView: View {
                 hidesPortraitVideos: hidesPortraitVideos,
                 isRefreshing: refresh.isRefreshing,
                 isInteractionEnabled: !(refresh.isRefreshing && refresh.contentOpacity < 1),
-                exposureEnabled: isSelected && scenePhase == .active && !nowPlaying.isExpanded
+                exposureEnabled: isSelected && scenePhase == .active && !nowPlaying.hasOpenVideoLayer
                     && !isMinePresented && viewModel.sheet == nil
                     && !refresh.isRefreshing && refresh.contentOpacity > 0.99 && tabContentOpacity > 0.99,
                 inlinePlaybackEnabled: isSelected && scenePhase == .active && !nowPlaying.hasMedia
+                    && !nowPlaying.hasOpenVideoLayer
                     && viewModel.sheet == nil && !refresh.isRefreshing && refresh.contentOpacity > 0.99 && tabContentOpacity > 0.99,
                 refreshDistance: HomeRefreshSettings.defaultDistance,
                 controller: feedController,
@@ -140,7 +141,7 @@ struct HomeView: View {
 
     /// 重复点「推荐」标签：不在顶部时回到顶部，已在顶部时刷新。
     private func scrollToTopOrRefresh() {
-        guard !nowPlaying.isExpanded, !isMinePresented,
+        guard !nowPlaying.hasOpenVideoLayer, !isMinePresented,
               shortcutTask == nil, !refresh.isRefreshing else { return }
         if feedController.isAwayFromTop {
             feedController.scrollToTop(animated: true)

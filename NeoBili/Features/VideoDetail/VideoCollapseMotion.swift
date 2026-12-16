@@ -24,8 +24,7 @@ final class VideoCollapseMotion {
     @ObservationIgnored let topScrollEdge = VideoTopScrollEdgeCoordinator()
     @ObservationIgnored private var context: VideoScrollContext?
     @ObservationIgnored private var contextOwner: UUID?
-    func scrollContext(store: NowPlayingStore, minimumHeight: CGFloat, reservation: CGFloat, enabled: Bool) -> VideoScrollContext {
-        let owner = store.descriptionScroll.id
+    func scrollContext(owner: UUID, store: NowPlayingStore, minimumHeight: CGFloat, reservation: CGFloat, enabled: Bool) -> VideoScrollContext {
         if contextOwner == owner, let context { return context }
         let context = VideoScrollContext(minimumContentHeight: minimumHeight, reservation: reservation,
             distance: { [weak self] in self?.distance ?? 0 }, isActive: { [weak store] section in

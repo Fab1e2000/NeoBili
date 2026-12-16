@@ -778,6 +778,7 @@ final class DescriptionComponentCell: UICollectionViewCell {
 struct VideoDescriptionContent: View {
     let store: NowPlayingStore
     let viewModel: VideoDetailViewModel?
+    let scrollState: VideoDescriptionScrollState
     let components: [VideoDescriptionComponent]
     var showsRelated = true
     let consume: (CGFloat) -> CGFloat
@@ -815,7 +816,7 @@ struct VideoDescriptionContent: View {
         }] : [])
         let rows = components + (videos.isEmpty ? status : [])
         VideoDescriptionCollection(videos: videos, components: rows, footers: videos.isEmpty ? [] : status,
-                                   scrollState: store.descriptionScroll, onSelect: store.openRelated,
+                                   scrollState: scrollState, onSelect: store.openRelated,
                                    loadsEmptyPage: loadsEmptyPage, manualPageRequest: manualPageRequest,
                                    onReachEnd: { [weak viewModel] manual in
                                        if manual { await viewModel?.retryRelated(hasVisibleRows: hasVisibleRows) }

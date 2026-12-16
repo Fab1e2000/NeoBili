@@ -20,6 +20,7 @@ extension View {
 private struct CommentLinkHost: ViewModifier {
     @Environment(\.applicationServices) private var services
     @Environment(\.openCommentAuthor) private var openCommentAuthor
+    @Environment(\.searchTabNavigation) private var searchTabNavigation
     let fallback: BiliLinkFallback
     let beforeOpeningVideo: () -> Void
     @Environment(NowPlayingStore.self) private var store
@@ -98,9 +99,13 @@ private struct CommentLinkHost: ViewModifier {
             let room = LiveRoom(roomID: roomID, title: String(localized: "直播间 \(roomID)"), username: "")
             store.openLive(room, from: "link-live-\(roomID)")
         case .dynamic(let id):
-            dynamicSheet = DynamicSheetDestination(dynamicID: id, hostsVideoPresentation: !store.isExpanded)
+            dynamicSheet = DynamicSheetDestination(dynamicID: id, hostsVideoPresentation: true)
         case .search(let keyword):
-            searchSheet = SearchSheetDestination(keyword: keyword, hostsVideoPresentation: !store.isExpanded)
+            if let searchTabNavigation {
+                searchTabNavigation.search(keyword)
+            } else {
+                searchSheet = SearchSheetDestination(keyword: keyword, hostsVideoPresentation: !store.isExpanded)
+            }
         }
     }
 

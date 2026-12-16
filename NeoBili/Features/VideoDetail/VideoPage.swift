@@ -22,6 +22,7 @@ struct VideoPage: View {
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.searchTabNavigation) private var searchTabNavigation
 
     /// 横屏全屏仍以实际方向为准；竖屏全屏不旋转，单独记录它的显示意图。
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -37,19 +38,85 @@ struct VideoPage: View {
 
     private let offlineCache: OfflineCacheStore
 
+    private let layerID: UUID?
     private let layoutActivity: VideoPageLayoutActivity?
 
-    init(offlineCache: OfflineCacheStore = .shared, layoutActivity: VideoPageLayoutActivity? = nil) {
+    init(layerID: UUID? = nil, offlineCache: OfflineCacheStore = .shared, layoutActivity: VideoPageLayoutActivity? = nil) {
+        self.layerID = layerID
         self.offlineCache = offlineCache
         self.layoutActivity = layoutActivity
     }
 
-    private var viewModel: VideoDetailViewModel? { store.presentedDetailModel }
+    private var isActiveLayer: Bool {
+        guard let layerID else { return true }
+        return store.activeLayerID == layerID
+    }
+
+    private var suspendedSnapshot: NowPlayingStore.SuspendedVideoLayer? {
+        guard let layerID, !isActiveLayer else { return nil }
+        return store.suspendedLayer(for: layerID)
+    }
+
+    private var viewModel: VideoDetailViewModel? {
+        isActiveLayer ? store.presentedDetailModel : suspendedSnapshot?.detailViewModel
+    }
+
+    private var pageRoute: VideoDetailRoute? {
+        isActiveLayer ? store.route : suspendedSnapshot?.route
+    }
+
+    private var pagePlayer: PlayerViewModel? {
+        isActiveLayer ? store.player : nil
+    }
+
+    private var pageOffline: OfflinePlaybackDescriptor? {
+        isActiveLayer ? store.offline : nil
+    }
+
+    private var pageCommentsModel: CommentsViewModel? {
+        isActiveLayer ? store.commentsViewModel : suspendedSnapshot?.commentsViewModel
+    }
+
+    private var pageCommentScrollBox: CommentScrollBox {
+        isActiveLayer ? store.commentScrollBox : (suspendedSnapshot?.commentScrollBox ?? store.commentScrollBox)
+    }
+
+    private var pageSection: VideoPageSection {
+        isActiveLayer ? store.section : (suspendedSnapshot?.section ?? .description)
+    }
+
+    private var pageIsDescriptionExpanded: Bool {
+        isActiveLayer ? store.isDescriptionExpanded : (suspendedSnapshot?.isDescriptionExpanded ?? false)
+    }
+
+    private var pageDescriptionScroll: VideoDescriptionScrollState {
+        isActiveLayer ? store.descriptionScroll : (suspendedSnapshot?.descriptionScroll ?? store.descriptionScroll)
+    }
+
+    private var pageAwaitsEntrance: Bool {
+        isActiveLayer ? store.awaitsPageEntrance : false
+    }
+
+    private var pageIsReplacingVideo: Bool {
+        isActiveLayer ? store.isReplacingVideo : false
+    }
+
+    private var pageHoldsReplacementLayout: Bool {
+        isActiveLayer ? store.holdsReplacementLayout : false
+    }
+
+    private var pageActiveCid: Int? {
+        isActiveLayer ? store.activeCid : suspendedSnapshot?.selectedCid
+    }
+
+    private var pageIsWaitingForPlayback: Bool {
+        isActiveLayer ? store.isWaitingForPlayback : false
+    }
 
     private var isFullScreen: Bool { isPortraitFullScreen || verticalSizeClass == .compact }
     private var isPortraitVideo: Bool { VideoFullscreenOrientation.preferred(for: inlineAspectRatio) == .portrait }
     private var isCastingCurrentVideo: Bool {
-        guard let player = store.player else { return false }
+        guard let player = pagePlayer else { return false }
         let mediaID = player.castMediaID
         return castSession?.isCasting(mediaID: mediaID) == true
     }
@@ -57,6 +124,7 @@ struct VideoPage: View {
     /// 首帧前以及重取播放地址期间属于加载，不能套用暂停后的隐藏／染色行为；
     /// 投屏期间按播放态约束：横屏视频保持固定展开，竖屏视频最多收缩至默认横视频尺寸，绝不收进标题栏。
     private var collapsePhase: InlineVideoPlaybackPhase {
+        guard isActiveLayer else { return .loading }
         if isCastingCurrentVideo { return .playing }
         return store.dismissalPlaybackPhase ?? InlineVideoPlaybackPhase(
             isPlaying: store.player?.isPlaying == true,
@@ -116,7 +184,7 @@ struct VideoPage: View {
                     VideoTagSearchPage(keyword: route.keyword)
                 }
         }
-        .task { if store.offline != nil { offlineCache.connect() } }
+        .task { if pageOffline != nil { offlineCache.connect() } }
         .onAppear {
             installCommentTimeJump()
             if let session = castSession {
@@ -130,11 +198,21 @@ struct VideoPage: View {
                 path.wrappedValue.append(FollowedUp(mid: mid, uname: member.uname, face: member.avatar, hasUpdate: false))
             }
         }
+        .onChange(of: spacePath.isEmpty) { wasEmpty, isEmpty in
+            guard let layerID else { return }
+            store.setLayerHasSubpage(layerID, hasSubpage: !isEmpty)
+            if !wasEmpty, isEmpty {
+                store.restoreSuspendedLayerIfNeeded(layerID)
+            }
+        }
         .onDisappear {
             // 播放画面由 cover 的 onDismiss 在原生缩小动画完成后交给小窗。
-            endFullScreenOrientation()
+            if isActiveLayer || isFullScreen {
+                endFullScreenOrientation()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
+            guard isActiveLayer else { return }
             if phase != .active { store.player?.savePlaybackProgress() }
         }
     }
@@ -227,12 +305,12 @@ struct VideoPage: View {
             let standardHeight = Self.inlineVideoHeight(for: layoutSize)
             let target = InlineVideoCollapseLayout(expandedHeight: fullHeight, standardHeight: standardHeight,
                                                    allowsCompact: isPortraitVideo)
-            let owner = store.descriptionScroll.id
-            let holdsLayout = store.holdsReplacementLayout
+            let owner = pageDescriptionScroll.id
+            let holdsLayout = pageHoldsReplacementLayout
             // 内容身份随换片立即变化。布局身份等画幅就绪才接手，届时与展开一起插值。
             let nextOwner = holdsLayout ? layoutOwner : owner
             let change = VideoLayoutChange(owner: nextOwner, ratio: inlineAspectRatio)
-            let hasDetailError = store.player != nil && viewModel?.errorMessage != nil
+            let hasDetailError = pagePlayer != nil && viewModel?.errorMessage != nil
             VideoCollapseShell(
                 collapseMotion: collapseMotion,
                 target: target,
@@ -249,6 +327,9 @@ struct VideoPage: View {
                 geometrySize: geometry.size,
                 safeAreaInsets: geometry.safeAreaInsets,
                 store: store,
+                selectedSection: pageSection,
+                awaitsPageEntrance: pageAwaitsEntrance,
+                player: pagePlayer,
                 themeColor: themeColor,
                 contentCornerRadius: contentCornerRadius,
                 showsSectionBar: showsSectionBar,
@@ -262,7 +343,7 @@ struct VideoPage: View {
                 onExpand: {
                     withAnimation(.easeInOut(duration: 0.25)) {
                         collapseMotion.distance = 0
-                        store.player?.play()
+                        pagePlayer?.play()
                     }
                 },
                 video: videoArea(expandedHeight: fullHeight),
@@ -298,8 +379,9 @@ struct VideoPage: View {
             withAnimation(.easeOut(duration: 0.15)) { transitioningFullscreen = false }
         }
         .onChange(of: store.descriptionScroll.id) {
+            guard isActiveLayer else { return }
             controlsVisibility.isVisible = false
-            spacePath = NavigationPath()
+            if !spacePath.isEmpty { spacePath = NavigationPath() }
             // 切到新视频时，如果上一条视频正收起在粉色标题栏或半折叠态，立刻平滑展开，
             // 避免等待未知画幅期间顶部卡死在折叠状态。
             if collapseMotion.distance > 0 {
@@ -309,10 +391,11 @@ struct VideoPage: View {
             }
         }
         .onChange(of: store.activeCid) { old, _ in
+            guard isActiveLayer else { return }
             if old != nil, !store.holdsReplacementLayout { collapseMotion.distance = 0; controlsVisibility.isVisible = false }
         }
         .onChange(of: collapsePhase) { _, phase in
-            guard !store.holdsReplacementLayout else { return }
+            guard isActiveLayer, !store.holdsReplacementLayout else { return }
             if phase == .loading {
                 // 换源／重试时立即恢复完整画面，不能残留暂停时的粉色栏。
                 clampVideoCollapse()
@@ -323,13 +406,17 @@ struct VideoPage: View {
             }
         }
         .onChange(of: isCastingCurrentVideo) { _, casting in
+            guard isActiveLayer else { return }
             if casting {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     collapseMotion.distance = collapseLayout.constrainedDistance(collapseMotion.distance, for: .playing)
                 }
             }
         }
-        .onChange(of: inlineAspectRatio) { updateFullScreenOrientation() }
+        .onChange(of: inlineAspectRatio) {
+            guard isActiveLayer else { return }
+            updateFullScreenOrientation()
+        }
         .onChange(of: verticalSizeClass) { _, sizeClass in
             if sizeClass == .compact, !isPortraitVideo { isPortraitFullScreen = false }
         }
@@ -339,7 +426,7 @@ struct VideoPage: View {
         // 操作结果统一交给那个非模态浮层。用 alert 的话，视频页本身是
         // fullScreenCover，弹窗会和它抢 present，页面会被弹走。
         .onChange(of: viewModel?.actionMessage) { _, message in
-            guard let message else { return }
+            guard isActiveLayer, let message else { return }
             feedback.show(message)
             viewModel?.actionMessage = nil
         }
@@ -348,7 +435,7 @@ struct VideoPage: View {
     }
 
     private var layoutAnimation: Animation? {
-        guard !reduceMotion, !isFullScreen, !requestsFullscreenOrientation, !store.awaitsPageEntrance,
+        guard isActiveLayer, !reduceMotion, !isFullScreen, !requestsFullscreenOrientation, !pageAwaitsEntrance,
               !store.isVideoPageInteractionInProgress, !store.isVideoPageDismissalInProgress,
               spacePath.isEmpty, layoutActivity?.permitsAnimation != false else { return nil }
         return VideoPageAnimation.height
@@ -356,31 +443,31 @@ struct VideoPage: View {
 
     @ViewBuilder
     private var detailErrorBanner: some View {
-        if store.player != nil, let message = viewModel?.errorMessage {
+        if pagePlayer != nil, let message = viewModel?.errorMessage {
             InlineLoadFailure(title: "视频详情加载失败", message: message, onRetry: store.retryDetail)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { detailErrorHeight = $0 }
         }
     }
 
     private var showsSectionBar: Bool {
-        store.offline == nil
+        pageOffline == nil
     }
 
     @ViewBuilder
     private var sectionBarView: some View {
         if showsSectionBar {
-            let commentsModel = store.commentsViewModel
+            let commentsModel = pageCommentsModel
             let displayedSort = commentsModel?.pendingSort ?? commentsModel?.sort ?? .hot
             let isSorting = commentsModel?.pendingSort != nil && commentsModel?.pendingSort != commentsModel?.sort
             let resolvedCommentCount = commentsModel?.displayCount
-                ?? store.detailViewModel?.detail?.stat.reply
-                ?? store.route?.replyCount
+                ?? viewModel?.detail?.stat.reply
+                ?? pageRoute?.replyCount
                 ?? 0
             VideoSectionBar(
-                selection: Binding(get: { store.section }, set: { store.section = $0 }),
+                selection: Binding(get: { pageSection }, set: { if isActiveLayer { store.section = $0 } }),
                 commentCount: resolvedCommentCount,
                 showsComments: true,
-                showsDanmaku: store.offline == nil,
+                showsDanmaku: pageOffline == nil,
                 commentSort: displayedSort,
                 isSortingComments: isSorting,
                 onSelectCommentSort: commentsModel.map { model in
@@ -395,22 +482,22 @@ struct VideoPage: View {
     }
 
     private var onlinePosterUpgradeURL: URL? {
-        guard !store.awaitsPageEntrance, store.offline == nil else { return nil }
-        return viewModel?.detail?.secureCoverURL ?? store.route?.secureCoverURL
+        guard !pageAwaitsEntrance, pageOffline == nil else { return nil }
+        return viewModel?.detail?.secureCoverURL ?? pageRoute?.secureCoverURL
     }
 
     @ViewBuilder
     private func videoArea(expandedHeight: CGFloat) -> some View {
-        if let player = store.player {
+        if let player = pagePlayer {
             InlineVideoPlayer(
                 viewModel: player,
                 controlsVisible: Binding(
                     get: { controlsVisibility.isVisible },
                     set: { controlsVisibility.isVisible = $0 }
                 ),
-                coverURL: store.offline?.coverURL ?? store.route?.secureCoverURL ?? viewModel?.detail?.secureCoverURL,
+                coverURL: pageOffline?.coverURL ?? pageRoute?.secureCoverURL ?? viewModel?.detail?.secureCoverURL,
                 posterUpgradeURL: onlinePosterUpgradeURL,
-                isReplacement: store.isReplacingVideo,
+                isReplacement: pageIsReplacingVideo,
                 isFullScreen: isFullScreen,
                 onToggleFullScreen: toggleFullScreen,
                 transitioningFullscreen: transitioningFullscreen,
@@ -420,26 +507,26 @@ struct VideoPage: View {
                 collapseMotion: collapseMotion,
                 controlsSafeAreaInsets: isFullScreen ? controlsSafeArea : EdgeInsets(),
                 onDismiss: store.goBack,
-                videoTitle: viewModel?.detail?.title ?? store.route?.title ?? "",
-                videoSubtitle: viewModel?.detail?.owner.name ?? store.route?.artist ?? "",
+                videoTitle: viewModel?.detail?.title ?? pageRoute?.title ?? "",
+                videoSubtitle: viewModel?.detail?.owner.name ?? pageRoute?.artist ?? "",
                 shareURL: onlineShareURL,
                 onCache: onlineCacheAction,
-                hasEpisodes: !store.awaitsPageEntrance && store.hasCurrentEpisodes,
+                hasEpisodes: !pageAwaitsEntrance && store.hasCurrentEpisodes,
                 leadingReturnEdgeWidth: spacePath.isEmpty && !isFullScreen ? VideoZoomDismissPolicy.defaultLeadingReturnWidth : 0
             )
         } else {
-            // 等待详情或等待用户点播放时都保留列表封面。
+            // 等待详情、挂起在栈底或等待用户点播放时都保留列表封面。
             ZStack {
                 Color.black
 
-                let coverURL = store.route?.secureCoverURL ?? viewModel?.detail?.secureCoverURL
-                if coverURL != nil || store.isReplacingVideo {
+                let coverURL = pageRoute?.secureCoverURL ?? viewModel?.detail?.secureCoverURL
+                if coverURL != nil || pageIsReplacingVideo {
                     VideoPlaybackPoster(url: coverURL, upgradeURL: onlinePosterUpgradeURL,
-                                        isReplacement: store.isReplacingVideo)
+                                        isReplacement: pageIsReplacingVideo)
                         .aspectRatio(contentMode: .fit)
                 }
 
-                if let message = viewModel?.errorMessage {
+                if isActiveLayer, let message = viewModel?.errorMessage {
                     ContentUnavailableView {
                         Label("视频详情加载失败", systemImage: "exclamationmark.triangle")
                     } description: {
@@ -448,29 +535,31 @@ struct VideoPage: View {
                         Button("重试", systemImage: "arrow.clockwise", action: store.retryDetail)
                     }
                 }
-                if viewModel?.errorMessage == nil {
+                if isActiveLayer, viewModel?.errorMessage == nil {
                     VideoPlaceholderControlsTapLayer(
                         visibility: controlsVisibility,
-                        isWaitingForPlayback: store.isWaitingForPlayback
+                        isWaitingForPlayback: pageIsWaitingForPlayback
                     )
                 }
             }
             .overlay {
-                VideoPlaceholderChromeOverlay(
-                    visibility: controlsVisibility,
-                    isWaitingForPlayback: store.isWaitingForPlayback,
-                    hasError: viewModel?.errorMessage != nil,
-                    title: viewModel?.detail?.title ?? store.route?.title ?? "",
-                    subtitle: viewModel?.detail?.owner.name ?? store.route?.artist ?? "",
-                    isFullScreen: isFullScreen,
-                    isCompact: collapseMotion.isCompact,
-                    safeAreaInsets: isFullScreen ? controlsSafeArea : EdgeInsets(),
-                    bvid: store.route?.bvid,
-                    onBack: { if isFullScreen { toggleFullScreen() } else { store.goBack() } },
-                    onTogglePlayback: store.requestPlayback,
-                    onToggleFullScreen: toggleFullScreen,
-                    onToggleCompact: compactVideoAction
-                )
+                if isActiveLayer {
+                    VideoPlaceholderChromeOverlay(
+                        visibility: controlsVisibility,
+                        isWaitingForPlayback: pageIsWaitingForPlayback,
+                        hasError: viewModel?.errorMessage != nil,
+                        title: viewModel?.detail?.title ?? pageRoute?.title ?? "",
+                        subtitle: viewModel?.detail?.owner.name ?? pageRoute?.artist ?? "",
+                        isFullScreen: isFullScreen,
+                        isCompact: collapseMotion.isCompact,
+                        safeAreaInsets: isFullScreen ? controlsSafeArea : EdgeInsets(),
+                        bvid: pageRoute?.bvid,
+                        onBack: { if isFullScreen { toggleFullScreen() } else { store.goBack() } },
+                        onTogglePlayback: store.requestPlayback,
+                        onToggleFullScreen: toggleFullScreen,
+                        onToggleCompact: compactVideoAction
+                    )
+                }
             }
         }
     }
@@ -482,9 +571,9 @@ struct VideoPage: View {
     }
 
     private var canInteractWithVideoCollapse: Bool {
-        store.isExpanded && !store.isVideoPageInteractionInProgress
-            && spacePath.isEmpty && !isFullScreen && store.route != nil
-            && store.player?.errorMessage == nil && viewModel?.errorMessage == nil
+        isActiveLayer && store.isExpanded && !store.isVideoPageInteractionInProgress
+            && spacePath.isEmpty && !isFullScreen && pageRoute != nil
+            && pagePlayer?.errorMessage == nil && viewModel?.errorMessage == nil
     }
 
     private func consumeVideoScroll(_ distance: CGFloat) -> CGFloat {
@@ -520,11 +609,11 @@ struct VideoPage: View {
     /// 简介和评论使用原生横向 ScrollView 分页，与选项栏共享选中状态。
     /// 容器不预留页码指示器区域，纵向滚动仍由各自列表持有。
     private var sectionPages: some View {
-        let selection = Binding(get: { store.section }, set: { store.section = $0 })
-        return VideoSectionPager(selection: selection, showsComments: store.offline == nil,
+        let selection = Binding(get: { pageSection }, set: { if isActiveLayer { store.section = $0 } })
+        return VideoSectionPager(selection: selection, showsComments: pageOffline == nil,
             description: descriptionSection.environment(\.commentTimeJump, commentTimeJump),
-            comments: VisibleCommentsPage(selected: store.section == .comments,
-                                          entranceComplete: !store.awaitsPageEntrance) {
+            comments: VisibleCommentsPage(selected: pageSection == .comments,
+                                          entranceComplete: !pageAwaitsEntrance) {
                 commentsSection
             })
     }
@@ -532,13 +621,14 @@ struct VideoPage: View {
     private var contentFade: Animation? { reduceMotion ? nil : .easeInOut(duration: VideoPageAnimation.contentDuration) }
 
     private var commentsSection: some View {
-        let model = store.commentsViewModel
+        let model = pageCommentsModel
         let modelIdentity = model.map(ObjectIdentifier.init)
+        let scrollBox = pageCommentScrollBox
         return ZStack {
             if let model {
                 CommentsView(viewModel: model,
-                             initialOffset: store.commentScrollBox.offset,
-                             onOffsetChanged: { [box = store.commentScrollBox] in box.offset = $0 },
+                             initialOffset: scrollBox.offset,
+                             onOffsetChanged: { [box = scrollBox] in box.offset = $0 },
                              collapseConsume: consumeVideoScroll, canCollapse: canConsumeVideoScroll)
                     .environment(\.commentTimeJump, commentTimeJump)
                     .id(ObjectIdentifier(model))
@@ -552,20 +642,20 @@ struct VideoPage: View {
     }
 
     private var isDescriptionReady: Bool {
-        if store.offline != nil { return true }
+        if pageOffline != nil { return true }
         return viewModel?.detail != nil && viewModel?.isPresentationReady == true
     }
 
     @ViewBuilder private var descriptionSection: some View {
-        let ready = !store.awaitsPageEntrance && isDescriptionReady
+        let ready = !pageAwaitsEntrance && isDescriptionReady
         ZStack {
             if ready {
                 loadedDescriptionSection
                     .transition(.opacity)
             } else {
                 VideoDescriptionLoadingBlank(
-                    ownerID: store.descriptionScroll.id,
-                    hasError: store.offline == nil && viewModel?.errorMessage != nil,
+                    ownerID: pageDescriptionScroll.id,
+                    hasError: pageOffline == nil && viewModel?.errorMessage != nil,
                     consume: consumeVideoScroll,
                     canConsume: canConsumeVideoScroll,
                     contentFade: contentFade
@@ -578,17 +668,18 @@ struct VideoPage: View {
 
     private var loadedDescriptionSection: some View {
         VideoDescriptionContent(store: store, viewModel: viewModel,
-                                components: store.offline.map(offlineInfoComponents)
+                                scrollState: pageDescriptionScroll,
+                                components: pageOffline.map(offlineInfoComponents)
                                     ?? viewModel?.detail.map(infoComponents)
                                     ?? [],
-                                showsRelated: store.offline == nil,
+                                showsRelated: pageOffline == nil,
                                 consume: consumeVideoScroll, canConsume: canConsumeVideoScroll)
     }
 
     private func offlineInfoComponents(_ descriptor: OfflinePlaybackDescriptor) -> [VideoDescriptionComponent] {
         let entries = offlineCache.entries(in: descriptor.entry.video.groupID)
         return OfflineDescriptionComponents.make(descriptor, entries: entries, contentInset: Self.contentInset,
-            descriptionExpanded: Binding(get: { store.isDescriptionExpanded }, set: { store.isDescriptionExpanded = $0 }),
+            descriptionExpanded: Binding(get: { pageIsDescriptionExpanded }, set: { if isActiveLayer { store.isDescriptionExpanded = $0 } }),
             onShowParts: { sheet = .init(content: .offlineParts(entries)) })
     }
 
@@ -608,7 +699,7 @@ struct VideoPage: View {
 
     private func infoComponents(_ detail: VideoDetail) -> [VideoDescriptionComponent] {
         VideoDescriptionComponents(viewModel: viewModel, contentInset: Self.contentInset,
-            descriptionExpanded: Binding(get: { store.isDescriptionExpanded }, set: { store.isDescriptionExpanded = $0 }),
+            descriptionExpanded: Binding(get: { pageIsDescriptionExpanded }, set: { if isActiveLayer { store.isDescriptionExpanded = $0 } }),
             currentEpisodeIndex: currentEpisodeIndex, currentPartIndex: currentPartIndex,
             followPhase: detailFollowPhase(for: detail.owner.mid),
             showsFollowButton: showsFollowButton(for: detail.owner.mid),
@@ -626,13 +717,19 @@ struct VideoPage: View {
                 spacePath.append(FollowedUp(mid: detail.owner.mid, uname: detail.owner.name,
                     face: detail.owner.face, hasUpdate: false))
             },
-            onOpenTag: { spacePath.append(VideoTagSearchRoute(keyword: $0.tagName)) },
+            onOpenTag: { tag in
+                if let searchTabNavigation {
+                    searchTabNavigation.search(tag.tagName)
+                } else {
+                    spacePath.append(VideoTagSearchRoute(keyword: tag.tagName))
+                }
+            },
             onShowSeason: {
                 guard let season = detail.ugcSeason else { return }
                 sheet = .init(content: .season(season))
             }, onShowParts: {
                 guard detail.pages.count > 1 else { return }
-                sheet = .init(content: .parts(.init(parts: detail.pages, coverURL: store.route?.secureCoverURL)))
+                sheet = .init(content: .parts(.init(parts: detail.pages, coverURL: pageRoute?.secureCoverURL)))
             },
             onCopyBvid: { _ in
                 feedback.show(String(localized: "已复制 BV 号"))
@@ -678,18 +775,18 @@ struct VideoPage: View {
     }
 
     private var onlineShareURL: URL? {
-        guard store.offline == nil, let route = store.route else { return nil }
+        guard pageOffline == nil, let route = pageRoute else { return nil }
         return URL(string: "https://www.bilibili.com/video/\(route.bvid)")
     }
 
     private var onlineCacheAction: (() -> Void)? {
-        guard store.offline == nil else { return nil }
+        guard pageOffline == nil else { return nil }
         return showCacheSelection
     }
 
     /// 详情加载好之后即可启用「发弹幕」；加载期间按钮常驻在位但变淡禁用。
     private var sendDanmakuAction: (() -> Void)? {
-        guard store.offline == nil, store.detailViewModel?.detail != nil else { return nil }
+        guard isActiveLayer, pageOffline == nil, viewModel?.detail != nil else { return nil }
         return openDanmakuComposer
     }
 
@@ -729,7 +826,7 @@ struct VideoPage: View {
 
     /// 当前这一集在合集里排第几，用于折叠行右侧的「12/41」。
     private func currentEpisodeIndex(in season: UgcSeason) -> Int? {
-        guard let bvid = store.route?.bvid else { return nil }
+        guard let bvid = pageRoute?.bvid else { return nil }
         var offset = 0
         for section in season.sections ?? [] {
             let episodes = section.episodes ?? []
@@ -743,14 +840,14 @@ struct VideoPage: View {
 
     /// 当前播放的分P排第几（从 1 开始），用于折叠行右侧的「P3/12」。
     private func currentPartIndex(in detail: VideoDetail) -> Int? {
-        let cid = store.activeCid ?? detail.cid
+        let cid = pageActiveCid ?? detail.cid
         guard let index = detail.pages.firstIndex(where: { $0.cid == cid }) else { return nil }
         return index + 1
     }
 
     /// 播放内核给出的实际画幅优先；首帧前用当前分P尺寸，避免切到竖屏P仍显示横屏画幅。
     private var inlineAspectRatio: Double? {
-        store.inlineAspectRatio
+        isActiveLayer ? store.inlineAspectRatio : suspendedSnapshot?.inlineAspectRatio
     }
 
     static func inlineVideoHeight(
@@ -824,6 +921,9 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
     let geometrySize: CGSize
     let safeAreaInsets: EdgeInsets
     let store: NowPlayingStore
+    let selectedSection: VideoPageSection
+    let awaitsPageEntrance: Bool
+    let player: PlayerViewModel?
     let themeColor: Color
     let contentCornerRadius: CGFloat
     let showsSectionBar: Bool
@@ -877,12 +977,13 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
                                            - (hasDetailError ? detailErrorHeight : 0))
                     ZStack(alignment: .top) {
                         ZStack {
-                            if store.awaitsPageEntrance && store.section == .description {
+                            if awaitsPageEntrance && selectedSection == .description {
                                 // 系统 zoom 期间保持干净留白，动画停稳后再挂载滚动画布并整体淡入。
                                 Color.clear
                                     .transition(.opacity)
                             } else {
                                 VideoSectionCanvas(
+                                    owner: owner,
                                     height: canvasHeight,
                                     minimumHeight: max(0, canvasHeight - effectiveBarHeight
                                                        - (layout.expandedHeight - layout.minimumHeight)
@@ -890,7 +991,7 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
                                     // 原生列表持有逻辑折叠距离，顶部预留同时计入悬浮顶栏高度与本帧可见画幅。
                                     reservation: layout.containerHeight(for: offset) - layout.minimumHeight
                                         + effectiveBarHeight + collapseMotion.distance,
-                                    selectedSection: store.section,
+                                    selectedSection: selectedSection,
                                     enabled: canInteractWithVideoCollapse,
                                     store: store,
                                     motion: collapseMotion
@@ -900,7 +1001,7 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
                                 .transition(.opacity)
                             }
                         }
-                        .animation(contentFade, value: store.awaitsPageEntrance)
+                        .animation(contentFade, value: awaitsPageEntrance)
 
                         if showsSectionBar {
                             NativeVideoSectionBar(content: sectionBar, edge: collapseMotion.topScrollEdge)
@@ -930,7 +1031,7 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
                 if !isFullScreen {
                     CollapseChromeSlot(distance: offset, layout: layout, phase: phase,
                                        topInset: safeAreaInsets.top,
-                                       player: store.player, onBack: store.goBack, onExpand: onExpand)
+                                       player: player, onBack: store.goBack, onExpand: onExpand)
                 }
             }
             .onChange(of: hidden, initial: true) { _, isHidden in
@@ -1048,7 +1149,7 @@ private struct VideoSectionCanvas<Content: View>: View {
     private let context: VideoScrollContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(height: CGFloat, minimumHeight: CGFloat, reservation: CGFloat,
+    init(owner: UUID, height: CGFloat, minimumHeight: CGFloat, reservation: CGFloat,
          selectedSection: VideoPageSection, enabled: Bool,
          store: NowPlayingStore, motion: VideoCollapseMotion, @ViewBuilder content: () -> Content) {
         self.height = height
@@ -1058,7 +1159,7 @@ private struct VideoSectionCanvas<Content: View>: View {
         self.enabled = enabled
         self.topEdge = motion.topScrollEdge
         self.content = content()
-        context = motion.scrollContext(store: store, minimumHeight: minimumHeight, reservation: reservation, enabled: enabled)
+        context = motion.scrollContext(owner: owner, store: store, minimumHeight: minimumHeight, reservation: reservation, enabled: enabled)
     }
 
     var body: some View {

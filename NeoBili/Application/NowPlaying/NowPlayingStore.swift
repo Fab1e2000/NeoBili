@@ -72,10 +72,42 @@ final class NowPlayingStore {
         startPlayerIfPossible()
     }
 
+    /// 描述视频导航栈中的一层（已挂起的底层或当前活跃顶层）。
+    struct VideoLayerDescriptor: Identifiable, Equatable {
+        let id: UUID
+        let entrySourceID: String
+        let isLive: Bool
+        let livePlayerID: ObjectIdentifier?
+    }
+
+    /// 挂起在导航栈底层的视频页状态快照：释放解码器，同时保留页面内容、滚动位置与播放进度，
+    /// 供上层 UP 主主页左滑返回时无闪烁还原并自动续播。
+    struct SuspendedVideoLayer: Identifiable {
+        let id: UUID
+        let entrySourceID: String
+        let route: VideoDetailRoute
+        let selectedCid: Int?
+        let savedPlaybackTime: TimeInterval?
+        var detailViewModel: VideoDetailViewModel?
+        var commentsViewModel: CommentsViewModel?
+        let section: VideoPageSection
+        let isDescriptionExpanded: Bool
+        let descriptionScroll: VideoDescriptionScrollState
+        let commentScrollBox: CommentScrollBox
+        let history: PlaybackNavigationHistory
+        let visitedBvids: Set<String>
+        let inlineAspectRatio: Double?
+    }
+
+    private static let maxDetailedSuspendedLayers = 8
+
     func openLive(_ room: LiveRoom, from sourceID: String) {
+        if shouldNestNewPresentation {
+            suspendActiveLayer()
+        }
         let isSameRoom = livePlayer?.room.roomID == room.roomID
         if !isSameRoom {
-            close()
+            closeActiveMedia(cancellingOfflineOpen: true)
             let services = dependencies.services
             let model = LivePlayerModel(room: room,
                 roomLoader: { try await services.streaming.roomInfo(roomID: $0) },
@@ -126,8 +158,77 @@ final class NowPlayingStore {
     let miniPlayerPosition: FloatingMiniPlayerPositionStore
 
     private(set) var modalVideoPresenters: [UUID] = []
+    private(set) var activeLayerID: UUID?
+    private(set) var suspendedLayers: [SuspendedVideoLayer] = []
+    @ObservationIgnored private var layerHosts: [UUID: UUID] = [:]
+    @ObservationIgnored private var layersWithSubpage: Set<UUID> = []
     private(set) var isMiniPlayerPresented = false
     private(set) var isCastMiniPlayerDismissed = false
+
+    /// 任一视频层（含底下已挂起、上层正显示 UP 主主页的层）仍覆盖在浏览层之上。
+    var hasOpenVideoLayer: Bool { isExpanded || !suspendedLayers.isEmpty }
+
+    private var activeLayerHasSubpage: Bool {
+        activeLayerID.map { layersWithSubpage.contains($0) } ?? false
+    }
+
+    private var shouldNestNewPresentation: Bool {
+        guard isExpanded, livePlayer == nil, offline == nil, route != nil else { return false }
+        if activeLayerHasSubpage { return true }
+        if let activeModal = modalVideoPresenters.last,
+           let activeLayerID,
+           layerHosts[activeLayerID] != activeModal {
+            return true
+        }
+        return false
+    }
+
+    func setLayerHasSubpage(_ id: UUID, hasSubpage: Bool) {
+        if hasSubpage {
+            layersWithSubpage.insert(id)
+        } else {
+            layersWithSubpage.remove(id)
+        }
+    }
+
+    func suspendedLayer(for id: UUID) -> SuspendedVideoLayer? {
+        suspendedLayers.last(where: { $0.id == id })
+    }
+
+    func assignHost(_ hostID: UUID, toLayer layerID: UUID) {
+        layerHosts[layerID] = hostID
+    }
+
+    func presentedLayers(forHost hostID: UUID, isActiveHost: Bool) -> [VideoLayerDescriptor] {
+        var layers: [VideoLayerDescriptor] = []
+        for layer in suspendedLayers {
+            let assigned = layerHosts[layer.id]
+            if assigned == hostID || (assigned == nil && isActiveHost) {
+                layers.append(VideoLayerDescriptor(
+                    id: layer.id,
+                    entrySourceID: layer.entrySourceID,
+                    isLive: false,
+                    livePlayerID: nil
+                ))
+            }
+        }
+        if isExpanded, let id = activeLayerID {
+            let assigned = layerHosts[id]
+            if assigned == hostID || (assigned == nil && isActiveHost) {
+                layers.append(VideoLayerDescriptor(
+                    id: id,
+                    entrySourceID: presentationState.entrySourceID,
+                    isLive: livePlayer != nil,
+                    livePlayerID: livePlayer.map(ObjectIdentifier.init)
+                ))
+            }
+        }
+        return layers
+    }
+
+    func hasPresentedLayers(forHost hostID: UUID, isActiveHost: Bool) -> Bool {
+        !presentedLayers(forHost: hostID, isActiveHost: isActiveHost).isEmpty
+    }
 
     func registerModalVideoPresenter(_ id: UUID) {
         guard !modalVideoPresenters.contains(id) else { return }
@@ -211,6 +312,9 @@ final class NowPlayingStore {
         if expandFromMini {
             awaitsPageEntrance = false
         }
+        if !isExpanded || activeLayerID == nil {
+            activeLayerID = UUID()
+        }
         isCastMiniPlayerDismissed = false
         activeSession?.surfacePresentation = .page
         isMiniPlayerPresented = false
@@ -286,10 +390,15 @@ final class NowPlayingStore {
 
     // MARK: - 打开与关闭
 
-    /// 从推荐页或搜索页的卡片打开。
-    /// 点的是正在播的那个视频时只重新显示，不重新加载，进度也不会丢。
+    /// 从推荐页、搜索页或 UP 主主页的卡片打开。
+    /// 若当前视频页正展示 UP 主主页等子页面，则挂起当前层并从新卡片原地 zoom 压入新视频层；
+    /// 否则点的是正在播的那个视频时只重新显示，不重新加载，进度也不会丢。
     func open(_ newRoute: VideoDetailRoute, from sourceID: String) {
-        if livePlayer != nil || offline != nil { close() }
+        if shouldNestNewPresentation {
+            suspendActiveLayer()
+        } else if livePlayer != nil || offline != nil {
+            closeActiveMedia(cancellingOfflineOpen: true)
+        }
         isVideoPageDismissalInProgress = false
         isVideoPageInteractionInProgress = false
         dismissalPlaybackPhase = nil
@@ -308,9 +417,109 @@ final class NowPlayingStore {
         requestPageExpansion(from: sourceID)
     }
 
+    /// 将当前活跃视频页挂起到栈底：保存播放进度与页面状态，立刻释放解码器。
+    private func suspendActiveLayer() {
+        guard let route, let layerID = activeLayerID else { return }
+        player?.savePlaybackProgress()
+        let savedTime: TimeInterval? = {
+            if let current = player?.currentTime, current.isFinite, current > 0 {
+                return current
+            }
+            return pendingStartTime
+        }()
+        let snapshot = SuspendedVideoLayer(
+            id: layerID,
+            entrySourceID: presentationState.entrySourceID,
+            route: route,
+            selectedCid: activeCid,
+            savedPlaybackTime: savedTime,
+            detailViewModel: detailViewModel,
+            commentsViewModel: commentsViewModel,
+            section: section,
+            isDescriptionExpanded: isDescriptionExpanded,
+            descriptionScroll: descriptionScroll,
+            commentScrollBox: commentScrollBox,
+            history: history,
+            visitedBvids: visitedBvids,
+            inlineAspectRatio: inlineAspectRatio
+        )
+        suspendedLayers.append(snapshot)
+        trimBuriedSuspendedLayerCaches()
+        let preservedHost = layerHosts[layerID]
+        closeActiveMedia(cancellingOfflineOpen: true)
+        if let preservedHost {
+            layerHosts[layerID] = preservedHost
+        }
+    }
+
+    private func trimBuriedSuspendedLayerCaches() {
+        let excess = suspendedLayers.count - Self.maxDetailedSuspendedLayers
+        guard excess > 0 else { return }
+        for index in 0..<excess {
+            suspendedLayers[index].detailViewModel = nil
+            suspendedLayers[index].commentsViewModel = nil
+        }
+    }
+
+    /// 从 UP 主主页返回挂起的底层视频页时调用：清理上层小窗残留，还原页面状态并自动继续播放。
+    func restoreSuspendedLayerIfNeeded(_ layerID: UUID) {
+        guard !isExpanded, let index = suspendedLayers.lastIndex(where: { $0.id == layerID }),
+              index == suspendedLayers.count - 1 else {
+            return
+        }
+        let snapshot = suspendedLayers.remove(at: index)
+        let preservedHost = layerHosts[snapshot.id]
+        closeActiveMedia(cancellingOfflineOpen: true)
+        if let preservedHost {
+            layerHosts[snapshot.id] = preservedHost
+        }
+        route = snapshot.route
+        selectedCid = snapshot.selectedCid
+        pendingStartTime = snapshot.savedPlaybackTime
+        detailViewModel = snapshot.detailViewModel
+        commentsViewModel = snapshot.commentsViewModel
+        section = snapshot.section
+        isDescriptionExpanded = snapshot.isDescriptionExpanded
+        descriptionScroll = snapshot.descriptionScroll
+        commentScrollBox = snapshot.commentScrollBox
+        history = snapshot.history
+        visitedBvids = snapshot.visitedBvids
+        activeLayerID = snapshot.id
+        awaitsPageEntrance = false
+        entranceAspectRatio = nil
+        usesMiniPlayerZoomTransition = false
+        isVideoPageDismissalInProgress = false
+        isVideoPageInteractionInProgress = false
+        dismissalPlaybackPhase = nil
+        isMiniPlayerPresented = false
+        isCastMiniPlayerDismissed = false
+        presentationState.prepareSource(snapshot.entrySourceID)
+        isExpanded = true
+        presentationState.completeEntrance(returningTo: snapshot.entrySourceID)
+        hasRequestedPlayback = true
+
+        if detailViewModel == nil {
+            let cached = preparationCache.cachedDetail(for: snapshot.route.bvid)
+            let viewModel = detailModelFactory(snapshot.route, cached)
+            detailViewModel = viewModel
+            loadDetail(viewModel)
+            loadTasks = [
+                Task { await viewModel.loadRelated() },
+                Task { await viewModel.loadEntryExtras() }
+            ]
+        } else if detailViewModel?.detail == nil {
+            retryDetail()
+        }
+        if commentsViewModel == nil {
+            buildCommentsIfNeeded(since: nil)
+        }
+        startPlayerIfPossible()
+        pipCoordinator?.syncState()
+    }
+
     /// 评论视频链接保留返回路径；同一视频不重建播放会话，但支持定位分 P 或起播时间。
     func openCommentVideo(_ newRoute: VideoDetailRoute) {
-        guard isExpanded, route != nil, livePlayer == nil else {
+        guard isExpanded, !shouldNestNewPresentation, route != nil, livePlayer == nil else {
             open(newRoute, from: "comment-link")
             return
         }
@@ -451,11 +660,27 @@ final class NowPlayingStore {
         awaitsPageEntrance = false
         usesMiniPlayerZoomTransition = true
         isCastMiniPlayerDismissed = false
+        if !isExpanded || activeLayerID == nil {
+            activeLayerID = UUID()
+        }
         presentationState.prepareSource(presentationState.entrySourceID)
         activeSession?.surfacePresentation = .page
         isMiniPlayerPresented = false
         isExpanded = true
         pipCoordinator?.syncState()
+    }
+
+    /// 跳转到其他顶层标签（如点击视频标签进入搜索页或查看离线缓存）时收起全部视频层；
+    /// 若当前顶层正在播放且开启了悬浮小窗，仍按常规退场交由小窗续播。
+    func dismissAllVideoPages() {
+        for layer in suspendedLayers {
+            layerHosts.removeValue(forKey: layer.id)
+        }
+        suspendedLayers.removeAll()
+        layersWithSubpage.removeAll()
+        if isExpanded {
+            dismissVideoPage()
+        }
     }
 
     func expandMiniPlayer() {
@@ -478,12 +703,20 @@ final class NowPlayingStore {
         }
     }
 
-    /// 关闭视频页并彻底停止播放。
+    /// 关闭当前活跃播放会话并彻底停止播放（保留已挂起的底层视频页）。
     func close() {
-        close(cancellingOfflineOpen: true)
+        closeActiveMedia(cancellingOfflineOpen: true)
     }
 
-    private func close(cancellingOfflineOpen: Bool) {
+    /// 关闭全部视频层与播放会话（如切换账号时调用）。
+    func closeAll() {
+        suspendedLayers.removeAll()
+        layersWithSubpage.removeAll()
+        layerHosts.removeAll()
+        closeActiveMedia(cancellingOfflineOpen: true)
+    }
+
+    private func closeActiveMedia(cancellingOfflineOpen: Bool) {
         pipCoordinator?.stopProgrammatically()
         releaseOffline(cancellingPendingOpen: cancellingOfflineOpen)
         awaitsPageEntrance = false
@@ -500,6 +733,11 @@ final class NowPlayingStore {
         pendingStartTime = nil
         history.reset()
         visitedBvids.removeAll()
+        if let activeLayerID {
+            layersWithSubpage.remove(activeLayerID)
+            layerHosts.removeValue(forKey: activeLayerID)
+        }
+        activeLayerID = nil
         isExpanded = false
         isMiniPlayerPresented = false
         isCastMiniPlayerDismissed = false
@@ -516,8 +754,13 @@ final class NowPlayingStore {
     func finishDismissal() {
         guard !isExpanded else { return }
         usesMiniPlayerZoomTransition = false
+        if let activeLayerID {
+            layersWithSubpage.remove(activeLayerID)
+            layerHosts.removeValue(forKey: activeLayerID)
+        }
+        activeLayerID = nil
         guard shouldKeepSessionOnDismiss else {
-            close(cancellingOfflineOpen: false)
+            closeActiveMedia(cancellingOfflineOpen: false)
             return
         }
         isVideoPageDismissalInProgress = false
@@ -528,7 +771,7 @@ final class NowPlayingStore {
             isMiniPlayerPresented = true
             pipCoordinator?.syncState()
         } else {
-            close()
+            closeActiveMedia(cancellingOfflineOpen: true)
         }
     }
 
@@ -783,7 +1026,7 @@ final class NowPlayingStore {
         guard offlineOpenRequest == request, !Task.isCancelled else {
             await service.releasePlayback(descriptor.leaseID); return
         }
-        close(cancellingOfflineOpen: false)
+        closeActiveMedia(cancellingOfflineOpen: false)
         offline = descriptor; offlineService = service
         section = .description
         isDescriptionExpanded = false

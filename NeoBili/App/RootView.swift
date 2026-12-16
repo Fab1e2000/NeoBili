@@ -13,6 +13,7 @@ extension EnvironmentValues {
 struct RootView: View {
     @State private var nowPlaying: NowPlayingStore
     @State private var cacheNavigation: OfflineCacheNavigation
+    @State private var searchNavigation = SearchTabNavigation()
     private let offlineCache: OfflineCacheStore
     @State private var account = AccountStore()
     @State private var feedback = ActionFeedback()
@@ -59,6 +60,63 @@ struct RootView: View {
     }
 
     var body: some View {
+        tabContent
+            .environment(nowPlaying)
+            .environment(\.offlineCacheNavigation, cacheNavigation)
+            .environment(\.searchTabNavigation, searchNavigation)
+            .environment(\.videoPreparation, nowPlaying.preparationCache)
+            .environment(account)
+            .environment(feedback)
+            .environment(\.castSession, castSession)
+            .environment(appUpdate)
+            .environment(themeIcon)
+            .environment(\.videoTransitionNamespace, videoTransition)
+            .environment(\.isMinePresented, isMinePresented)
+            .environment(\.tabContentOpacity, tabContentOpacity)
+            .environment(\.hidesPortraitVideos, hidesPortraitVideos)
+            .appTextSize()
+            // 冷启动时用 Keychain 里可能存在的登录凭据恢复会话；
+            // 「我的」页在恢复完成前不会闪出登录按钮。
+            .task { await account.restoreSessionIfNeeded() }
+            .task { await appUpdate.checkAutomaticallyIfNeeded() }
+            .task(id: "\(themeID)-\(scenePhase == .active)") {
+                guard scenePhase == .active else { return }
+                // Coalesce rapid taps before asking the system to change the icon.
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                await themeIcon.apply(themeID: themeID)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await account.retrySessionIfNeeded() } }
+                else { nowPlaying.player?.savePlaybackProgress() }
+            }
+            .onChange(of: animatesPageEntrance) { _, enabled in
+                if !enabled { finishTabEntrance() }
+            }
+            .onChange(of: account.sessionID) {
+                if nowPlaying.offline == nil { nowPlaying.closeAll() }
+                Task { await OfflineCacheComposition.repository.accountDidChange() }
+            }
+            .onChange(of: cacheNavigation.requestID) { _, request in
+                guard request != nil else { return }
+                if nowPlaying.hasOpenVideoLayer { nowPlaying.dismissAllVideoPages() }
+                switchTab(to: .offlineCache)
+            }
+            .onChange(of: searchNavigation.request) { _, request in
+                guard let request else { return }
+                if isMinePresented { isMinePresented = false }
+                if nowPlaying.hasOpenVideoLayer { nowPlaying.dismissAllVideoPages() }
+                switchTab(to: .search)
+                search.submit(keyword: request.keyword)
+            }
+            // 当前页被隐藏时切到第一个仍显示的标签。
+            .onChange(of: visibleTabs) { _, visible in
+                if displayedTab != .search, !visible.contains(displayedTab), let first = visible.first {
+                    switchTab(to: first)
+                }
+            }
+    }
+
+    private var tabContent: some View {
         TabView(selection: tabSelection) {
             // 顺序和显示与否来自设置；各页以自身为 id，调整顺序不会重建页面和丢失状态。
             ForEach(visibleTabs) { tab in
@@ -77,7 +135,7 @@ struct RootView: View {
         }
         .background {
             TabReselectionObserver {
-                guard !nowPlaying.isExpanded, !isMinePresented else { return }
+                guard !nowPlaying.hasOpenVideoLayer, !isMinePresented else { return }
                 if displayedTab == .search {
                     isSearchFocused = true
                 } else {
@@ -134,51 +192,6 @@ struct RootView: View {
         .overlay(alignment: .topTrailing) { PerformanceDemoControl(store: nowPlaying) }
         #endif
         .modifier(AppAuthorizationRecovery(account: account))
-        .environment(nowPlaying)
-        .environment(\.offlineCacheNavigation, cacheNavigation)
-        .environment(\.videoPreparation, nowPlaying.preparationCache)
-        .environment(account)
-        .environment(feedback)
-        .environment(\.castSession, castSession)
-        .environment(appUpdate)
-        .environment(themeIcon)
-        .environment(\.videoTransitionNamespace, videoTransition)
-        .environment(\.isMinePresented, isMinePresented)
-        .environment(\.tabContentOpacity, tabContentOpacity)
-        .environment(\.hidesPortraitVideos, hidesPortraitVideos)
-        .appTextSize()
-        // 冷启动时用 Keychain 里可能存在的登录凭据恢复会话；
-        // 「我的」页在恢复完成前不会闪出登录按钮。
-        .task { await account.restoreSessionIfNeeded() }
-        .task { await appUpdate.checkAutomaticallyIfNeeded() }
-        .task(id: "\(themeID)-\(scenePhase == .active)") {
-            guard scenePhase == .active else { return }
-            // Coalesce rapid taps before asking the system to change the icon.
-            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-            await themeIcon.apply(themeID: themeID)
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await account.retrySessionIfNeeded() } }
-            else { nowPlaying.player?.savePlaybackProgress() }
-        }
-        .onChange(of: animatesPageEntrance) { _, enabled in
-            if !enabled { finishTabEntrance() }
-        }
-        .onChange(of: account.sessionID) {
-            if nowPlaying.offline == nil { nowPlaying.close() }
-            Task { await OfflineCacheComposition.repository.accountDidChange() }
-        }
-        .onChange(of: cacheNavigation.requestID) { _, request in
-            guard request != nil else { return }
-            if nowPlaying.isExpanded { nowPlaying.dismissVideoPage() }
-            switchTab(to: .offlineCache)
-        }
-        // 当前页被隐藏时切到第一个仍显示的标签。
-        .onChange(of: visibleTabs) { _, visible in
-            if displayedTab != .search, !visible.contains(displayedTab), let first = visible.first {
-                switchTab(to: first)
-            }
-        }
     }
 
     @ViewBuilder

@@ -29,6 +29,7 @@ private struct FollowingPage: View {
     @Environment(AccountStore.self) private var account
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.videoTransitionNamespace) private var videoTransition
+    @Environment(\.searchTabNavigation) private var searchTabNavigation
     @Environment(\.tabContentOpacity) private var tabContentOpacity
     @Environment(\.videoFiltering) private var filtering
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
@@ -107,6 +108,9 @@ private struct FollowingPage: View {
                         onOpenUp: { path.append(.space($0)) }
                     )
                 }
+            }
+            .onChange(of: searchTabNavigation?.request?.id) { _, requestID in
+                if requestID != nil { detailEntry = nil }
             }
             .fullScreenCover(item: $detailEntry) { entry in
                 NavigationStack {
