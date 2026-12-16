@@ -39,6 +39,12 @@ final class PlayerSurfaceOwnership {
     }
 
     private var observers: [WeakObserver] = []
+    /// 当 `.page` 或 `.mini` 宿主完成入窗布局时通知外部（供系统画中画在图层入窗后立即绑定）。
+    var onPageHostMounted: (() -> Void)?
+
+    func notifyHostMounted() {
+        onPageHostMounted?()
+    }
 
     func addObserver(_ observer: any PlayerSurfaceOwnershipObserver) {
         observers.removeAll { $0.value == nil }

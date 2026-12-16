@@ -1,6 +1,8 @@
-import CoreMedia
+import CoreGraphics
 import Foundation
 import NeoBiliDomain
+import SwiftUI
+import UIKit
 import XCTest
 @testable import NeoBili
 
@@ -13,109 +15,134 @@ final class SystemPiPTests: XCTestCase {
         return defaults
     }
 
-    func testDefaultPlaybackWindowSettingIsEnabled() {
+    func testSplitPlaybackWindowSettingsDefaultToEnabled() {
         let defaults = makeDefaults()
         XCTAssertTrue(PlaybackWindowSettings.defaultValue)
+        XCTAssertTrue(PlaybackWindowSettings.defaultAutoBackgroundPiP)
         XCTAssertTrue(PlaybackWindowSettings.isEnabled(in: defaults))
+        XCTAssertTrue(PlaybackWindowSettings.isAutoBackgroundPiPEnabled(in: defaults))
+
+        defaults.set(false, forKey: PlaybackWindowSettings.storageKey)
+        XCTAssertFalse(PlaybackWindowSettings.isEnabled(in: defaults))
+        XCTAssertTrue(PlaybackWindowSettings.isAutoBackgroundPiPEnabled(in: defaults))
+
+        defaults.set(false, forKey: PlaybackWindowSettings.autoBackgroundPiPKey)
+        XCTAssertFalse(PlaybackWindowSettings.isAutoBackgroundPiPEnabled(in: defaults))
     }
 
-    func testInAppDismissPolicyMatchesUnifiedPiPRules() {
-        // 开启小窗 + 播放中 -> 区分点播与直播
+    func testInAppMiniPlayerPolicyMatchesRules() {
         XCTAssertEqual(
-            PiPPolicy.inAppDismissMode(miniPlayerEnabled: true, hasMedia: true, isPlaying: true, isLive: false, isCasting: false),
+            PiPPolicy.inAppMiniPlayerMode(inAppEnabled: true, hasMedia: true, isPlaying: true, isLive: false, isCasting: false),
             .video
         )
         XCTAssertEqual(
-            PiPPolicy.inAppDismissMode(miniPlayerEnabled: true, hasMedia: true, isPlaying: true, isLive: true, isCasting: false),
+            PiPPolicy.inAppMiniPlayerMode(inAppEnabled: true, hasMedia: true, isPlaying: true, isLive: true, isCasting: false),
             .live
         )
-        // 暂停或尚未开播 -> 绝不弹小窗
+        // 暂停或尚未开播 -> 绝不弹应用内小窗
         XCTAssertNil(
-            PiPPolicy.inAppDismissMode(miniPlayerEnabled: true, hasMedia: true, isPlaying: false, isLive: false, isCasting: false)
+            PiPPolicy.inAppMiniPlayerMode(inAppEnabled: true, hasMedia: true, isPlaying: false, isLive: false, isCasting: false)
         )
-        // 关闭小窗开关 -> 不弹小窗
+        // 关闭应用内小窗开关 -> 不弹小窗
         XCTAssertNil(
-            PiPPolicy.inAppDismissMode(miniPlayerEnabled: false, hasMedia: true, isPlaying: true, isLive: false, isCasting: false)
+            PiPPolicy.inAppMiniPlayerMode(inAppEnabled: false, hasMedia: true, isPlaying: true, isLive: false, isCasting: false)
         )
-        // 投屏中 -> 不受总开关限制，也无论暂停与否，App 内退出均展示占位小窗
+        // 投屏中 -> 不受应用内小窗开关限制，也不受本地暂停限制
         XCTAssertEqual(
-            PiPPolicy.inAppDismissMode(miniPlayerEnabled: false, hasMedia: true, isPlaying: false, isLive: false, isCasting: true),
-            .castingPlaceholder
+            PiPPolicy.inAppMiniPlayerMode(inAppEnabled: false, hasMedia: true, isPlaying: false, isLive: false, isCasting: true),
+            .casting
         )
     }
 
-    func testBackgroundAutoPiPPolicyAndBackgroundDismissal() {
+    func testBackgroundAutoPiPPolicyAllowsVideoPageAndFloatingMiniPlayer() {
+        // 停留在视频页或应用内浮窗且播放中 -> 允许系统自动画中画
         XCTAssertTrue(
             PiPPolicy.allowsAutomaticBackgroundPiP(
-                miniPlayerEnabled: true, hasMedia: true, isExpanded: true, isPlaying: true, isCasting: false
+                autoBackgroundPiPEnabled: true, hasMedia: true, isPlaying: true, isCasting: false, isVisibleInApp: true
             )
         )
-        // 投屏中切出应用绝不自动弹占位小窗
+        // 投屏中切出应用绝不弹系统画中画
         XCTAssertFalse(
             PiPPolicy.allowsAutomaticBackgroundPiP(
-                miniPlayerEnabled: true, hasMedia: true, isExpanded: true, isPlaying: true, isCasting: true
+                autoBackgroundPiPEnabled: true, hasMedia: true, isPlaying: true, isCasting: true, isVisibleInApp: true
             )
         )
-        // 开关关闭时切出应用不弹画中画（仅保留后台纯音频）
+        // 关闭自动画中画开关 -> 不弹画中画（仅保留后台纯音频）
         XCTAssertFalse(
             PiPPolicy.allowsAutomaticBackgroundPiP(
-                miniPlayerEnabled: false, hasMedia: true, isExpanded: true, isPlaying: true, isCasting: false
+                autoBackgroundPiPEnabled: false, hasMedia: true, isPlaying: true, isCasting: false, isVisibleInApp: true
             )
         )
         // 暂停时不弹画中画
         XCTAssertFalse(
             PiPPolicy.allowsAutomaticBackgroundPiP(
-                miniPlayerEnabled: true, hasMedia: true, isExpanded: true, isPlaying: false, isCasting: false
+                autoBackgroundPiPEnabled: true, hasMedia: true, isPlaying: false, isCasting: false, isVisibleInApp: true
             )
         )
-        // 仅投屏占位小窗在切出 App 时自动收起；普通视频与直播画中画无缝延续到应用外
-        XCTAssertTrue(PiPPolicy.shouldDismissOnAppBackground(activeMode: .castingPlaceholder))
-        XCTAssertFalse(PiPPolicy.shouldDismissOnAppBackground(activeMode: .video))
-        XCTAssertFalse(PiPPolicy.shouldDismissOnAppBackground(activeMode: .live))
     }
 
-    func testCloseActionDistinguishesMediaCastRestoreProgrammaticAndLock() {
+    func testSystemPiPCloseActionDistinguishesUserCloseRestoreProgrammaticAndLock() {
         XCTAssertEqual(
-            PiPPolicy.closeAction(activeMode: .video, wasRestoreRequested: false, wasProgrammaticStop: false, isScreenLocked: false),
+            PiPPolicy.systemPiPCloseAction(wasRestoreRequested: false, wasProgrammaticStop: false, isScreenLocked: false),
             .closeMediaSession
         )
         XCTAssertEqual(
-            PiPPolicy.closeAction(activeMode: .live, wasRestoreRequested: false, wasProgrammaticStop: false, isScreenLocked: false),
-            .closeMediaSession
-        )
-        // 投屏占位小窗点 × 只关小窗，不打断电视投屏
-        XCTAssertEqual(
-            PiPPolicy.closeAction(activeMode: .castingPlaceholder, wasRestoreRequested: false, wasProgrammaticStop: false, isScreenLocked: false),
-            .dismissCastingPlaceholderOnly
-        )
-        // 恢复全屏、程序切源或锁屏均不触发关闭会话
-        XCTAssertEqual(
-            PiPPolicy.closeAction(activeMode: .video, wasRestoreRequested: true, wasProgrammaticStop: false, isScreenLocked: false),
+            PiPPolicy.systemPiPCloseAction(wasRestoreRequested: true, wasProgrammaticStop: false, isScreenLocked: false),
             .none
         )
         XCTAssertEqual(
-            PiPPolicy.closeAction(activeMode: .video, wasRestoreRequested: false, wasProgrammaticStop: true, isScreenLocked: false),
+            PiPPolicy.systemPiPCloseAction(wasRestoreRequested: false, wasProgrammaticStop: true, isScreenLocked: false),
             .none
         )
         XCTAssertEqual(
-            PiPPolicy.closeAction(activeMode: .video, wasRestoreRequested: false, wasProgrammaticStop: false, isScreenLocked: true),
+            PiPPolicy.systemPiPCloseAction(wasRestoreRequested: false, wasProgrammaticStop: false, isScreenLocked: true),
             .none
         )
     }
 
-    func testPlayerVideoOutputStateArbitratesMetalAndPiP() {
+    func testFloatingMiniPlayerLayoutSizingAndFourCornerSnapping() {
+        let landscape = FloatingMiniPlayerLayout.size(forAspectRatio: 16.0 / 9.0, isCasting: false)
+        XCTAssertEqual(landscape, CGSize(width: 196, height: 110))
+
+        let portrait = FloatingMiniPlayerLayout.size(forAspectRatio: 9.0 / 16.0, isCasting: false)
+        XCTAssertEqual(portrait.width, 114)
+        XCTAssertGreaterThanOrEqual(portrait.height, 190)
+
+        let castSize = FloatingMiniPlayerLayout.size(forAspectRatio: 9.0 / 16.0, isCasting: true)
+        XCTAssertEqual(castSize, CGSize(width: 196, height: 110))
+
+        let container = CGSize(width: 393, height: 852)
+        let bounds = FloatingMiniPlayerLayout.safeBounds(in: container, safeAreaTop: 59, safeAreaBottom: 34)
+        XCTAssertEqual(FloatingMiniPlayerLayout.nearestCorner(to: CGPoint(x: 40, y: 100), in: bounds), .topLeading)
+        XCTAssertEqual(FloatingMiniPlayerLayout.nearestCorner(to: CGPoint(x: 350, y: 100), in: bounds), .topTrailing)
+        XCTAssertEqual(FloatingMiniPlayerLayout.nearestCorner(to: CGPoint(x: 40, y: 700), in: bounds), .bottomLeading)
+        XCTAssertEqual(FloatingMiniPlayerLayout.nearestCorner(to: CGPoint(x: 350, y: 700), in: bounds), .bottomTrailing)
+
+        let br = FloatingMiniPlayerLayout.frame(
+            for: .bottomTrailing,
+            in: container,
+            safeAreaTop: 59,
+            safeAreaBottom: 34,
+            aspectRatio: 16.0 / 9.0,
+            isCasting: false
+        )
+        XCTAssertEqual(br.maxX, container.width - FloatingMiniPlayerLayout.horizontalMargin, accuracy: 0.5)
+        XCTAssertLessThan(br.maxY, container.height - 34 - FloatingMiniPlayerLayout.defaultBottomTabBarClearance)
+    }
+
+    func testPlayerVideoOutputStateArbitratesBackgroundAudioAndPiP() {
         var state = PlayerVideoOutputState()
         XCTAssertTrue(state.isMetalVideoEnabled)
         XCTAssertTrue(state.isEnabled)
 
-        // 进入系统画中画且 App 退到后台：关闭前台 Metal，保持画中画输出活跃
+        // 应用外系统画中画活跃时保持视频输出
         state.presentation = .mini
         state.isPiPActive = true
         state.isBackgrounded = true
         XCTAssertFalse(state.isMetalVideoEnabled)
         XCTAssertTrue(state.isEnabled)
 
-        // 未开启画中画退后台（或锁屏）：关闭视频输出，只保留后台音频
+        // 锁屏或关闭自动画中画退后台：关闭视频输出，保留纯音频
         state.isPiPActive = false
         state.presentation = .page
         state.isBackgrounded = true
@@ -123,67 +150,43 @@ final class SystemPiPTests: XCTestCase {
         XCTAssertFalse(state.isEnabled)
     }
 
-    func testSampleBufferBuilderDimensionsAndPlaceholderBuffers() {
-        let landscape = PiPSampleBufferBuilder.targetSize(forAspectRatio: 16.0 / 9.0)
-        XCTAssertEqual(landscape.width, 640)
-        XCTAssertEqual(landscape.height, 360)
-
-        let portrait = PiPSampleBufferBuilder.targetSize(forAspectRatio: 9.0 / 16.0)
-        XCTAssertEqual(portrait.width, 360)
-        XCTAssertEqual(portrait.height, 640)
-
-        let black = PiPSampleBufferBuilder.makeBlackSampleBuffer(aspectRatio: 16.0 / 9.0)
-        XCTAssertNotNil(black)
-        if let black, let imageBuffer = CMSampleBufferGetImageBuffer(black) {
-            XCTAssertEqual(CVPixelBufferGetWidth(imageBuffer), 640)
-            XCTAssertEqual(CVPixelBufferGetHeight(imageBuffer), 360)
-        }
-
-        let castBuffer = PiPSampleBufferBuilder.makeCastingPlaceholderSampleBuffer(
-            title: "测试投屏视频标题",
-            deviceName: "客厅电视",
-            isPlaying: true,
-            isConnecting: false
-        )
-        XCTAssertNotNil(castBuffer)
-        if let castBuffer, let imageBuffer = CMSampleBufferGetImageBuffer(castBuffer) {
-            XCTAssertEqual(CVPixelBufferGetWidth(imageBuffer), 640)
-            XCTAssertEqual(CVPixelBufferGetHeight(imageBuffer), 360)
-        }
-    }
-
-    func testStoreDismissalOnlyKeepsPlayingMediaOrActiveCast() async throws {
+    func testStoreFloatingMiniPlayerLifecycleAndCastDismissal() async throws {
         let defaults = makeDefaults()
         defaults.set(true, forKey: PlaybackWindowSettings.storageKey)
         defaults.set(true, forKey: DetailPlaybackSettings.storageKey)
         let store = NowPlayingStore(defaults: defaults, dependencies: .isolated(defaults: defaults))
         defer { store.close() }
 
-        // 1. 暂停态退出：即使开启小窗播放也直接关闭会话
+        // 1. 暂停态退出：即使开启应用内小窗也直接关闭会话
         store.open(.init(bvid: "BV1PAUSED", cid: 11, title: "暂停测试"), from: "card-1")
         let pausedPlayer = try XCTUnwrap(store.player)
         pausedPlayer.session.onEvent?(.playing(false))
+        XCTAssertFalse(store.willEnterMiniPlayerOnDismiss)
         store.dismissVideoPage()
         store.finishDismissal()
         XCTAssertFalse(store.hasMedia)
-        XCTAssertFalse(store.isMiniPlayerPresented)
+        XCTAssertFalse(store.showsInAppMiniPlayer)
 
-        // 2. 播放态退出：保留会话并切到小窗态，随后恢复展开回全屏页
+        // 2. 播放态退出：退场期间隐藏浮窗（视频页先 zoom 回原卡片），落定后浮窗淡入接管图层
         store.open(.init(bvid: "BV1PLAYING", cid: 12, title: "播放测试"), from: "card-2")
         let playingPlayer = try XCTUnwrap(store.player)
         playingPlayer.session.onEvent?(.playing(true))
+        XCTAssertTrue(store.willEnterMiniPlayerOnDismiss)
         store.dismissVideoPage()
+        XCTAssertFalse(store.showsInAppMiniPlayer)
         store.finishDismissal()
         XCTAssertTrue(store.hasMedia)
-        XCTAssertTrue(store.isMiniPlayerPresented)
+        XCTAssertTrue(store.showsInAppMiniPlayer)
         XCTAssertEqual(playingPlayer.session.surfacePresentation, .mini)
 
-        store.expandFromPiP()
+        // 点击浮窗展开：启用小窗 zoom 起点并归还 .page
+        store.expandFromMiniPlayer()
         XCTAssertTrue(store.isExpanded)
-        XCTAssertFalse(store.isMiniPlayerPresented)
+        XCTAssertTrue(store.usesMiniPlayerZoomTransition)
+        XCTAssertFalse(store.showsInAppMiniPlayer)
         XCTAssertEqual(playingPlayer.session.surfacePresentation, .page)
 
-        // 3. 关闭总开关但在投屏中退出：仍保留会话供投屏占位小窗使用
+        // 3. 关闭应用内小窗开关但在投屏中退出：仍显示投屏浮窗，点 × 只隐藏浮窗不断开电视投屏
         defaults.set(false, forKey: PlaybackWindowSettings.storageKey)
         let endpoint = URL(string: "http://192.168.1.9/av")!
         let device = CastDevice(id: "tv-1", name: "客厅电视", location: endpoint, avTransportControlURL: endpoint)
@@ -206,12 +209,143 @@ final class SystemPiPTests: XCTestCase {
 
         store.dismissVideoPage()
         store.finishDismissal()
-        XCTAssertTrue(store.hasMedia)
-        XCTAssertTrue(store.isMiniPlayerPresented)
+        XCTAssertTrue(store.showsInAppMiniPlayer)
+
+        store.dismissCastMiniPlayer()
+        XCTAssertFalse(store.showsInAppMiniPlayer)
+        XCTAssertTrue(castSession.isCastModeActive)
+    }
+
+    func testDismissZoomTargetsOriginalCardAndMiniPlayerAppearsAfterZoomCompletes() async throws {
+        let defaults = makeDefaults()
+        defaults.set(true, forKey: PlaybackWindowSettings.storageKey)
+        defaults.set(true, forKey: DetailPlaybackSettings.storageKey)
+        let store = NowPlayingStore(defaults: defaults, dependencies: .isolated(defaults: defaults))
+        defer { store.close() }
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let rootController = UIHostingController(rootView: AnyView(Color.clear))
+        window.rootViewController = rootController
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let cardView = VideoZoomSourceContainerView(frame: CGRect(x: 16, y: 120, width: 175, height: 150))
+        cardView.homeSuperview = rootController.view
+        rootController.view.addSubview(cardView)
+
+        let registry = VideoZoomSourceRegistry()
+        registry.register(cardView, for: "card-return-zoom")
+
+        let coordinator = VideoZoomNavigationCoordinator(
+            nowPlaying: store,
+            zoomSources: registry,
+            namespace: Namespace().wrappedValue
+        )
+        coordinator.rootController = rootController
+
+        store.open(.init(bvid: "BV1ZOOMCARD", cid: 99, title: "卡片缩放返回测试"), from: "card-return-zoom")
+        let player = try XCTUnwrap(store.player)
+        player.session.onEvent?(.playing(true))
+        store.videoPageDidAppear()
+        XCTAssertTrue(store.willEnterMiniPlayerOnDismiss)
+
+        // 1. 退场期间：zoom 目标必须是原卡片（不能迁移到小窗角落），且小窗保持隐藏。
+        store.dismissVideoPage()
+        XCTAssertTrue(coordinator.resolvedZoomSourceView(isEntering: false) === cardView)
+        XCTAssertFalse(store.showsInAppMiniPlayer)
+
+        // 2. zoom 完成后：小窗才允许挂载淡入。
+        store.finishDismissal()
+        XCTAssertTrue(store.showsInAppMiniPlayer)
+
+        // 3. 点击小窗重新展开：进场 zoom 起点为小窗角落锚点（不再是原卡片）。
+        store.expandFromMiniPlayer()
+        let miniAnchor = coordinator.resolvedZoomSourceView(isEntering: true)
+        XCTAssertNotNil(miniAnchor)
+        XCTAssertFalse(miniAnchor === cardView)
+        XCTAssertFalse(store.showsInAppMiniPlayer)
+
+        // 4. 从小窗展开后再次退出：退场 zoom 目标依然是原卡片。
+        store.videoPageDidAppear()
+        store.dismissVideoPage()
+        XCTAssertTrue(coordinator.resolvedZoomSourceView(isEntering: false) === cardView)
+    }
+
+    func testFloatingMiniPlayerWindowControllerFadesInAfterMountAndHidesOnDismiss() async throws {
+        let defaults = makeDefaults()
+        defaults.set(true, forKey: PlaybackWindowSettings.storageKey)
+        defaults.set(true, forKey: DetailPlaybackSettings.storageKey)
+        let store = NowPlayingStore(defaults: defaults, dependencies: .isolated(defaults: defaults))
+        defer { store.close() }
+        let castSession = CastSessionModel(service: CastService(
+            startCastingOperation: { _, _ in },
+            stopOperation: { _ in },
+            stopServerOperation: {}
+        ), pollInterval: .seconds(60), recentDefaults: nil)
+        let pipCoordinator = SystemPiPCoordinator()
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let controller = FloatingMiniPlayerWindowController()
+        controller.attach(
+            to: window,
+            store: store,
+            castSession: castSession,
+            positionStore: store.miniPlayerPosition,
+            pipCoordinator: pipCoordinator
+        )
+        defer { controller.detach() }
+
+        let overlay = try XCTUnwrap(window.subviews.last)
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(overlay.alpha, 0, accuracy: 0.001, "未挂载小窗时浮窗宿主应保持透明")
+
+        // 1. 退场 zoom 进行期间：小窗未挂载，宿主保持透明。
+        store.open(.init(bvid: "BV1FADEIN", cid: 101, title: "淡入测试"), from: "card-fade")
+        let player = try XCTUnwrap(store.player)
+        player.session.onEvent?(.firstFrame)
+        player.session.onEvent?(.playing(true))
+        store.dismissVideoPage()
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertFalse(store.showsInAppMiniPlayer)
+        XCTAssertEqual(overlay.alpha, 0, accuracy: 0.001)
+
+        // 2. zoom 完成后：store 释放退场标志，小窗挂载并淡入到 alpha=1。
+        store.finishDismissal()
+        XCTAssertTrue(store.showsInAppMiniPlayer)
+        for _ in 0..<20 {
+            if overlay.alpha >= 0.99 { break }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(overlay.alpha, 1, accuracy: 0.001, "zoom 完成后浮窗应淡入至可见")
+
+        // 3. 模拟系统画中画隐藏与恢复：保持挂载、先隐藏再立即恢复可见。
+        controller.updateVisibility(mounted: true, visuallyActive: false)
+        XCTAssertEqual(overlay.alpha, 0, accuracy: 0.001)
+        controller.updateVisibility(mounted: true, visuallyActive: true)
+        XCTAssertEqual(overlay.alpha, 1, accuracy: 0.001)
+
+        // 4. 点击展开回视频页后立即隐藏，避免残留黑框。
+        store.expandFromMiniPlayer()
+        for _ in 0..<20 {
+            if overlay.alpha <= 0.01 { break }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(overlay.alpha, 0, accuracy: 0.001)
     }
 
     func testMP4SegmentIndexParserAndHLSPlaylistGeneration() {
-        // 构造标准 ftyp (16B) + moov (24B) + sidx v0 (含 2 个分片)
         var data = Data()
         func appendBE32(_ value: UInt32) {
             var big = value.bigEndian
@@ -222,38 +356,30 @@ final class SystemPiPTests: XCTestCase {
             withUnsafeBytes(of: &big) { data.append(contentsOf: $0) }
         }
 
-        // ftyp (16 bytes)
         appendBE32(16)
         data.append(contentsOf: "ftyp".utf8)
         data.append(contentsOf: Data(repeating: 0, count: 8))
-        // moov (24 bytes) -> initEnd = 40
         appendBE32(24)
         data.append(contentsOf: "moov".utf8)
         data.append(contentsOf: Data(repeating: 0, count: 16))
-        // sidx v0: header(8) + ver/flags(4) + refID(4) + timescale(4) + ept(4) + firstOffset(4) + reserved(2) + count(2) + 2*12 = 56 bytes
         appendBE32(56)
         data.append(contentsOf: "sidx".utf8)
-        appendBE32(0)           // version 0 + flags 0
-        appendBE32(1)           // reference_ID
-        appendBE32(1000)        // timescale = 1000
-        appendBE32(0)           // earliest_presentation_time
-        appendBE32(0)           // first_offset = 0 (starts right after sidx end = 96)
-        appendBE16(0)           // reserved
-        appendBE16(2)           // reference_count = 2
-        // segment 0: size 10000, duration 2000 (2.0s)
+        appendBE32(0)
+        appendBE32(1)
+        appendBE32(1000)
+        appendBE32(0)
+        appendBE32(0)
+        appendBE16(0)
+        appendBE16(2)
         appendBE32(10_000)
         appendBE32(2_000)
         appendBE32(0x8000_0000)
-        // segment 1: size 12345, duration 3500 (3.5s)
         appendBE32(12_345)
         appendBE32(3_500)
         appendBE32(0x8000_0000)
 
-        // 截断头部时应返回 needsMoreBytes(96)
-        let truncated = MP4SegmentIndexParser.parse(headerData: data.prefix(60))
-        XCTAssertEqual(truncated, .needsMoreBytes(requiredByteCount: 96))
+        XCTAssertEqual(MP4SegmentIndexParser.parse(headerData: data.prefix(60)), .needsMoreBytes(requiredByteCount: 96))
 
-        // 完整头部应准确解析出 init 和 2 个分片
         guard case .parsed(let index) = MP4SegmentIndexParser.parse(headerData: data) else {
             return XCTFail("未能解析合法 sidx")
         }

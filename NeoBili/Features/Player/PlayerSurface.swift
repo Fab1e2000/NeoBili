@@ -98,6 +98,16 @@ final class PlayerSurfaceContainerController: UIViewController, PlayerSurfaceOwn
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         reclaimContentIfNeeded()
+        notifyPageHostIfReady()
+    }
+
+    private func notifyPageHostIfReady() {
+        guard let content,
+              content.parent === self,
+              view.window != nil,
+              view.bounds.width > 1,
+              view.bounds.height > 1 else { return }
+        ownership?.notifyHostMounted()
     }
 
     private func reclaimContentIfNeeded() {
@@ -152,5 +162,7 @@ final class PlayerSurfaceContainerController: UIViewController, PlayerSurfaceOwn
             content.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         content.didMove(toParent: self)
+        view.layoutIfNeeded()
+        notifyPageHostIfReady()
     }
 }

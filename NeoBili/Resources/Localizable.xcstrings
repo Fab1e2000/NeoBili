@@ -1727,6 +1727,16 @@
         }
       }
     },
+    "切出应用自动画中画": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto Picture in Picture"
+          }
+        }
+      }
+    },
     "切换后完全退出并重新打开应用生效。混合推荐交错显示移动端与网页结果，并去除重复视频。移动端沿用当前 iOS 登录身份。": {
       "extractionState": "stale",
       "localizations": {
@@ -3462,6 +3472,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld selected"
+          }
+        }
+      }
+    },
+    "应用内小窗": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In-App Mini Player"
           }
         }
       }

@@ -18,11 +18,13 @@ struct RootView: View {
     @State private var feedback = ActionFeedback()
     @State private var castSession = CastSessionModel(service: ApplicationServices.live.cast)
     @State private var pipCoordinator = SystemPiPCoordinator()
+    @State private var floatingMiniPlayerHost = FloatingMiniPlayerWindowController()
     @State private var appUpdate: AppUpdateStore
     @State private var themeIcon = ThemeIconController(endpoint: .uiKit)
     @AppStorage(MainTabSettings.orderKey) private var tabOrder = MainTabSettings.stored(MainTabSettings.defaultOrder)
     @AppStorage(MainTabSettings.hiddenKey) private var hiddenTabs: String?
     @AppStorage(PlaybackWindowSettings.storageKey) private var miniPlayerEnabled = PlaybackWindowSettings.defaultValue
+    @AppStorage(PlaybackWindowSettings.autoBackgroundPiPKey) private var autoBackgroundPiPEnabled = PlaybackWindowSettings.defaultAutoBackgroundPiP
     @AppStorage(AppTheme.storageKey) private var themeID = AppTheme.defaultID
     @State private var search = SearchViewModel()
     @State private var isSearchFocused = false
@@ -95,6 +97,7 @@ struct RootView: View {
             OnlinePlaybackOfflineBridge(nowPlaying: nowPlaying, offlineCache: offlineCache)
         }
         .onChange(of: miniPlayerEnabled) { nowPlaying.applyMiniPlayerSetting() }
+        .onChange(of: autoBackgroundPiPEnabled) { pipCoordinator.syncState() }
         // 提示浮层只包住 TabView，不要包住下面那个 fullScreenCover。
         //
         // 浮层内部带一个 `.animation(value:)`，把它套在 cover 外面时，每次提示
@@ -104,16 +107,25 @@ struct RootView: View {
         // 视频页由最外层持有，播放器和整页状态统一由 NowPlayingStore 管理；
         // 视频页退出后由 store 将播放器交给小窗，关闭小窗时才释放。
         .videoPagePresenter(isActive: { !isMinePresented && nowPlaying.modalVideoPresenters.isEmpty }, namespace: videoTransition)
-        // 画中画锚点与状态桥接必须放在 videoPagePresenter 之外：推入视频页时 UINavigationController
-        // 会摘除 rootController 的视图树，放在外层才能在视频页播放期间持续同步画中画就绪态。
+        // 应用内悬浮小窗与系统画中画状态桥接放在 videoPagePresenter 之外：
+        // 推入视频页时 UINavigationController 会摘除 rootController 的视图树，放在外层才能持续同步。
         .background {
-            SystemPiPHostView(coordinator: pipCoordinator)
-                .frame(width: 1, height: 1)
+            FloatingMiniPlayerHostAnchor(
+                controller: floatingMiniPlayerHost,
+                store: nowPlaying,
+                castSession: castSession,
+                positionStore: nowPlaying.miniPlayerPosition,
+                pipCoordinator: pipCoordinator
+            )
+            .frame(width: 1, height: 1)
             SystemPiPStateBridge(
                 coordinator: pipCoordinator,
+                floatingHost: floatingMiniPlayerHost,
                 nowPlaying: nowPlaying,
                 castSession: castSession,
-                miniPlayerEnabled: miniPlayerEnabled
+                miniPlayerEnabled: miniPlayerEnabled,
+                autoBackgroundPiPEnabled: autoBackgroundPiPEnabled,
+                isMinePresented: isMinePresented
             )
         }
         // 「我的」页面由根部统一呈现；各页头像通过环境里的 openMine 打开它。
@@ -298,35 +310,25 @@ private struct OnlinePlaybackOfflineBridge: View {
 
 private struct SystemPiPStateBridge: View {
     let coordinator: SystemPiPCoordinator
+    let floatingHost: FloatingMiniPlayerWindowController
     let nowPlaying: NowPlayingStore
     let castSession: CastSessionModel
     let miniPlayerEnabled: Bool
+    let autoBackgroundPiPEnabled: Bool
+    let isMinePresented: Bool
 
     private var syncToken: Int {
         var hasher = Hasher()
         hasher.combine(miniPlayerEnabled)
+        hasher.combine(autoBackgroundPiPEnabled)
+        hasher.combine(isMinePresented)
         hasher.combine(nowPlaying.hasMedia)
         hasher.combine(nowPlaying.isExpanded)
+        hasher.combine(nowPlaying.showsInAppMiniPlayer)
         hasher.combine(nowPlaying.isPlaying)
         hasher.combine(nowPlaying.livePlayer != nil)
         hasher.combine(nowPlaying.activeSession.map(ObjectIdentifier.init))
-        if let ratio = nowPlaying.inlineAspectRatio, ratio.isFinite {
-            hasher.combine(Int((ratio * 100).rounded()))
-        } else {
-            hasher.combine(-1)
-        }
-        if let duration = nowPlaying.player?.duration, duration.isFinite {
-            hasher.combine(Int(duration))
-        } else {
-            hasher.combine(-1)
-        }
-        hasher.combine(nowPlaying.player?.playbackRate ?? 1.0)
         hasher.combine(castSession.isCastModeActive)
-        hasher.combine(castSession.transportState.isPlaying)
-        let isConnecting: Bool = if case .connecting = castSession.phase { true } else { false }
-        hasher.combine(isConnecting)
-        hasher.combine(castSession.activeDevice?.id)
-        hasher.combine(castSession.activeMedia?.title)
         return hasher.finalize()
     }
 
@@ -344,6 +346,9 @@ private struct SystemPiPStateBridge: View {
                 nowPlaying.pipCoordinator = coordinator
                 nowPlaying.castSession = castSession
                 coordinator.syncState()
+                if nowPlaying.showsInAppMiniPlayer {
+                    floatingHost.bringToFrontIfNeeded()
+                }
             }
     }
 }

@@ -17,7 +17,8 @@ private final class TransitionSourceSlot {
 }
 
 /// 视频、直播及详情页面的持久状态。
-/// 开启小窗播放时，播放中退出详情自动进入系统画中画；关闭、暂停或未开播退出时在转场完成后释放。
+/// 开启「应用内小窗」时，播放中退出详情先 zoom 回原卡片，缩放完成后由应用内可拖拽悬浮小窗淡入接管；
+/// 切出应用时由「切出应用自动画中画」决定是否无缝拉起系统画中画。
 @MainActor
 @Observable
 final class NowPlayingStore {
@@ -72,20 +73,24 @@ final class NowPlayingStore {
     }
 
     func openLive(_ room: LiveRoom, from sourceID: String) {
-        if livePlayer?.room.roomID != room.roomID {
+        let isSameRoom = livePlayer?.room.roomID == room.roomID
+        if !isSameRoom {
             close()
             let services = dependencies.services
             let model = LivePlayerModel(room: room,
                 roomLoader: { try await services.streaming.roomInfo(roomID: $0) },
                 playbackLoader: { try await services.streaming.playback(roomID: $0, quality: $1) },
                 systemMedia: dependencies.systemMedia)
+            model.session.surfaceOwnership.onPageHostMounted = { [weak self] in
+                self?.pipCoordinator?.syncState()
+            }
             livePlayer = model
             model.requestLoad()
         }
         isVideoPageDismissalInProgress = false
         isVideoPageInteractionInProgress = false
         dismissalPlaybackPhase = nil
-        requestPageExpansion(from: sourceID)
+        requestPageExpansion(from: sourceID, reusingActiveMiniPlayer: isSameRoom)
     }
 
     /// Per-ID transition source slots: opening/dismissing a video invalidates at most
@@ -118,9 +123,11 @@ final class NowPlayingStore {
     @ObservationIgnored weak var pipCoordinator: SystemPiPCoordinator?
     @ObservationIgnored weak var castSession: CastSessionModel?
     var settingsDefaults: UserDefaults { defaults }
+    let miniPlayerPosition: FloatingMiniPlayerPositionStore
 
     private(set) var modalVideoPresenters: [UUID] = []
     private(set) var isMiniPlayerPresented = false
+    private(set) var isCastMiniPlayerDismissed = false
 
     func registerModalVideoPresenter(_ id: UUID) {
         guard !modalVideoPresenters.contains(id) else { return }
@@ -134,12 +141,28 @@ final class NowPlayingStore {
     private(set) var isVideoPageDismissalInProgress = false
     private(set) var isVideoPageInteractionInProgress = false
     private(set) var dismissalPlaybackPhase: InlineVideoPlaybackPhase?
+    /// 为 true 时进场 zoom 起点迁移为应用内悬浮小窗位置（而非首页卡片）。
+    private(set) var usesMiniPlayerZoomTransition = false
 
-    private var isCastingActive: Bool { castSession?.isCastModeActive == true }
+    var isCastingActive: Bool { castSession?.isCastModeActive == true }
+
+    /// 退出视频页后是否会进入应用内悬浮小窗（退场 zoom 仍回落到原卡片，完成后浮窗淡入）。
+    var willEnterMiniPlayerOnDismiss: Bool { shouldKeepSessionOnDismiss }
+
+    /// 应用内悬浮小窗是否应显示（视频页退场缩放进行中保持隐藏，避免双画面重叠，zoom 落定后淡入接管图层）。
+    var showsInAppMiniPlayer: Bool {
+        guard !isExpanded, !isVideoPageDismissalInProgress else { return false }
+        if isCastingActive { return !isCastMiniPlayerDismissed }
+        return isMiniPlayerPresented && hasMedia
+    }
+
+    var miniPlayerAspectRatio: Double? {
+        livePlayer?.displayAspectRatio ?? activeSession?.displayAspectRatio ?? inlineAspectRatio
+    }
 
     private var shouldKeepSessionOnDismiss: Bool {
-        PiPPolicy.inAppDismissMode(
-            miniPlayerEnabled: PlaybackWindowSettings.isEnabled(in: defaults),
+        PiPPolicy.inAppMiniPlayerMode(
+            inAppEnabled: PlaybackWindowSettings.isEnabled(in: defaults),
             hasMedia: hasMedia,
             isPlaying: isPlaying || dismissalPlaybackPhase == .playing,
             isLive: livePlayer != nil,
@@ -180,13 +203,19 @@ final class NowPlayingStore {
         return slot.source
     }
 
-    /// 进场直接从点击的卡片原地 zoom 展开；如果当前有活跃的系统画中画，先以程序方式平滑收起。
-    private func requestPageExpansion(from cardID: String) {
-        pipCoordinator?.stopProgrammatically(resumingForegroundPage: true)
+    /// 进场从点击的卡片原地 zoom 展开；如果正在悬浮小窗中点回同一条视频，则直接从小窗位置 zoom 展开。
+    private func requestPageExpansion(from cardID: String, reusingActiveMiniPlayer: Bool = false) {
         presentationState.prepareSource(cardID)
+        let expandFromMini = reusingActiveMiniPlayer && showsInAppMiniPlayer && !isExpanded
+        usesMiniPlayerZoomTransition = expandFromMini
+        if expandFromMini {
+            awaitsPageEntrance = false
+        }
+        isCastMiniPlayerDismissed = false
         activeSession?.surfacePresentation = .page
         isMiniPlayerPresented = false
         isExpanded = true
+        pipCoordinator?.syncState()
     }
 
     /// 视频页里点相关视频是就地替换，这里记着来路，供左上角返回按钮逐级回退。
@@ -211,6 +240,7 @@ final class NowPlayingStore {
         // configuration 形参保留给测试注入使用；线上路径每次都读 `.current`。
         _ = configuration
         self.defaults = defaults
+        self.miniPlayerPosition = FloatingMiniPlayerPositionStore(defaults: defaults)
         self.dependencies = dependencies
         self.offlineGroupEntryIDsProvider = offlineGroupEntryIDsProvider ?? { groupID in
             OfflineCacheStore.shared.entries(in: groupID).map(\.id)
@@ -265,9 +295,12 @@ final class NowPlayingStore {
         dismissalPlaybackPhase = nil
         if route?.bvid == newRoute.bvid {
             applyInPlaceNavigation(from: newRoute)
-            requestPageExpansion(from: sourceID)
+            requestPageExpansion(from: sourceID, reusingActiveMiniPlayer: true)
             return
         }
+        // 打开另一条完全不同的视频时，旧悬浮小窗直接原地消失，新视频从新卡片原生 zoom 展开。
+        isMiniPlayerPresented = false
+        isCastMiniPlayerDismissed = false
         history.reset()
         visitedBvids.removeAll()
         if !isExpanded { awaitsPageEntrance = true }
@@ -348,6 +381,7 @@ final class NowPlayingStore {
               !isVideoPageDismissalInProgress else { return }
         awaitsPageEntrance = false
         entranceAspectRatio = nil
+        usesMiniPlayerZoomTransition = false
         presentationState.completeEntrance(returningTo: presentationState.entrySourceID)
     }
 
@@ -369,9 +403,6 @@ final class NowPlayingStore {
         if cancelled, hasMedia {
             let wasDismissing = isVideoPageDismissalInProgress
             let resume = wasDismissing && dismissalPlaybackPhase == .playing
-            if wasDismissing {
-                pipCoordinator?.stopProgrammatically(resumingForegroundPage: true)
-            }
             isExpanded = true
             isMiniPlayerPresented = false
             isVideoPageDismissalInProgress = false
@@ -387,8 +418,8 @@ final class NowPlayingStore {
         }
     }
 
-    /// 退出播放页：播放中且开启小窗（或正在投屏）时保持会话并在转场结束后拉起系统画中画；
-    /// 否则立即暂停并在转场结束后释放会话。
+    /// 退出播放页：播放中且开启「应用内小窗」（或正在投屏）时保留会话，
+    /// 原生 zoom 动画先缩回原卡片，落定后由应用内浮窗淡入接管图层；否则暂停并在转场结束后释放会话。
     func dismissVideoPage() {
         guard !isVideoPageDismissalInProgress else { return }
         player?.savePlaybackProgress()
@@ -404,42 +435,37 @@ final class NowPlayingStore {
             livePlayer?.pause()
             player?.pause()
         }
+        if isCastingActive {
+            isCastMiniPlayerDismissed = false
+        }
         isMiniPlayerPresented = keepsSession
         isExpanded = false
-        // 提交退出的同一帧立即启动系统画中画，与页面退场动画并行，避免等退场结束造成明显延迟。
-        if keepsSession {
-            pipCoordinator?.startInAppPiPIfNeeded()
-        }
     }
 
-    func expandFromPiP() {
+    /// 点击应用内悬浮小窗或从应用外画中画点恢复按钮时调用：从小窗位置原生 zoom 展开回播放页。
+    func expandFromMiniPlayer() {
         guard hasMedia else { return }
         isVideoPageDismissalInProgress = false
         isVideoPageInteractionInProgress = false
         dismissalPlaybackPhase = nil
+        awaitsPageEntrance = false
+        usesMiniPlayerZoomTransition = true
+        isCastMiniPlayerDismissed = false
         presentationState.prepareSource(presentationState.entrySourceID)
         activeSession?.surfacePresentation = .page
         isMiniPlayerPresented = false
         isExpanded = true
+        pipCoordinator?.syncState()
     }
 
     func expandMiniPlayer() {
-        pipCoordinator?.stopProgrammatically(resumingForegroundPage: true)
-        expandFromPiP()
+        expandFromMiniPlayer()
     }
 
-    func pipDidBecomeActive() {
-        isMiniPlayerPresented = true
-        activeSession?.surfacePresentation = .mini
-    }
-
-    func pipDidBecomeInactive() {
-        if isExpanded {
-            activeSession?.surfacePresentation = .page
-            isMiniPlayerPresented = false
-        } else {
-            isMiniPlayerPresented = false
-        }
+    /// 投屏浮窗点「×」时仅隐藏应用内投屏浮窗，不停止电视投屏。
+    func dismissCastMiniPlayer() {
+        isCastMiniPlayerDismissed = true
+        isMiniPlayerPresented = false
     }
 
     func applyMiniPlayerSetting() {
@@ -476,9 +502,11 @@ final class NowPlayingStore {
         visitedBvids.removeAll()
         isExpanded = false
         isMiniPlayerPresented = false
+        isCastMiniPlayerDismissed = false
         isVideoPageDismissalInProgress = false
         isVideoPageInteractionInProgress = false
         dismissalPlaybackPhase = nil
+        usesMiniPlayerZoomTransition = false
     }
 
     /// Called after the system dismissal animation ends.
@@ -487,6 +515,7 @@ final class NowPlayingStore {
     /// stale callback must not tear down the new route and player.
     func finishDismissal() {
         guard !isExpanded else { return }
+        usesMiniPlayerZoomTransition = false
         guard shouldKeepSessionOnDismiss else {
             close(cancellingOfflineOpen: false)
             return
@@ -497,8 +526,7 @@ final class NowPlayingStore {
         if hasMedia {
             activeSession?.surfacePresentation = .mini
             isMiniPlayerPresented = true
-            pipCoordinator?.startInAppPiPIfNeeded()
-            pipCoordinator?.ensureMediaParkedIfNeeded()
+            pipCoordinator?.syncState()
         } else {
             close()
         }
@@ -671,7 +699,11 @@ final class NowPlayingStore {
             self.handlePlaybackEnded(for: newPlayer)
         }
         newPlayer.session.surfacePresentation = isMiniPlayerPresented && !isVideoPageDismissalInProgress ? .mini : .page
+        newPlayer.session.surfaceOwnership.onPageHostMounted = { [weak self] in
+            self?.pipCoordinator?.syncState()
+        }
         player = newPlayer
+        pipCoordinator?.syncState()
         refreshSystemMediaMetadata()
         playerLoadTask = Task(priority: .userInitiated) {
             guard !Task.isCancelled else { return }
@@ -744,7 +776,7 @@ final class NowPlayingStore {
             isVideoPageDismissalInProgress = false
             isVideoPageInteractionInProgress = false
             dismissalPlaybackPhase = nil
-            requestPageExpansion(from: sourceID)
+            requestPageExpansion(from: sourceID, reusingActiveMiniPlayer: true)
             return
         }
         let descriptor = try await service.playback(id)
@@ -768,7 +800,11 @@ final class NowPlayingStore {
             guard let self, let model else { return }
             self.handlePlaybackEnded(for: model)
         }
+        model.session.surfaceOwnership.onPageHostMounted = { [weak self] in
+            self?.pipCoordinator?.syncState()
+        }
         player = model
+        pipCoordinator?.syncState()
         model.updateSystemMediaMetadata(title: video.displayTitle, artist: video.author, artworkURL: descriptor.coverURL)
         playerLoadTask = Task { await model.load() }
         requestPageExpansion(from: sourceID)

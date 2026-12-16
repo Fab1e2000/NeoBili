@@ -174,6 +174,18 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     weak var navigationController: VideoZoomNavigationController?
     weak var rootController: UIHostingController<AnyView>?
     private weak var activeVideoController: VideoZoomPageController?
+    /// 与应用内悬浮小窗位置、尺寸和圆角完全同步的原生 `.zoom` 定位锚点：
+    /// 点击悬浮小窗恢复视频页时，原生缩放转场从浮窗所在角落矩形展开。
+    private let miniPlayerZoomAnchorView: UIView = {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.backgroundColor = .clear
+        view.clipsToBounds = true
+        view.layer.cornerRadius = FloatingMiniPlayerLayout.cornerRadius
+        view.layer.cornerCurve = .continuous
+        return view
+    }()
     /// 独立于 weak 控制器的生命周期标记：pop 动画进行中 `viewControllers.count` 已变为 1，
     /// 且动画结束瞬间控制器可能先于 `didShow` 的下一轮主线程回调析构，必须由值类型状态驱动收尾清理。
     private var hasActiveVideoSession = false
@@ -309,14 +321,16 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
                 in: hostView
             )
         }
-        controller.preferredTransition = .zoom(options: options) { [weak self] _ in
-            self?.resolveZoomSourceView()
+        controller.preferredTransition = .zoom(options: options) { [weak self, weak controller] _ in
+            self?.resolveZoomSourceView(for: controller)
         }
 
         activeVideoController = controller
         activeControllerIsLive = isLive
         activeLivePlayerID = isLive ? nowPlaying.livePlayer.map(ObjectIdentifier.init) : nil
         hasActiveVideoSession = true
+        // 必须始终以 `animated: true` 推入，UIKit 才会为 `.zoom` 安装交互式滑动/下拉退场手势；
+        // 从画中画恢复时由 `resolveZoomSourceView` 返回全屏锚点，实现平滑淡入且保留完整手势。
         if let root {
             nav.setViewControllers([root, controller], animated: true)
         } else {
@@ -324,8 +338,41 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         }
     }
 
-    private func resolveZoomSourceView() -> UIView? {
+    private func ensureMiniPlayerZoomAnchor() -> UIView? {
+        guard let rootView = rootController?.view, let nowPlaying else { return nil }
+        let safeTop = rootView.window?.safeAreaInsets.top ?? rootView.safeAreaInsets.top
+        let safeBottom = rootView.window?.safeAreaInsets.bottom ?? rootView.safeAreaInsets.bottom
+        let containerSize = rootView.window?.bounds.size ?? rootView.bounds.size
+        let targetFrame = FloatingMiniPlayerLayout.frame(
+            for: nowPlaying.miniPlayerPosition.corner,
+            in: containerSize,
+            safeAreaTop: safeTop,
+            safeAreaBottom: safeBottom,
+            aspectRatio: nowPlaying.miniPlayerAspectRatio,
+            isCasting: nowPlaying.isCastingActive
+        )
+        if miniPlayerZoomAnchorView.superview !== rootView {
+            miniPlayerZoomAnchorView.removeFromSuperview()
+            rootView.addSubview(miniPlayerZoomAnchorView)
+        }
+        let converted = rootView.window.map { rootView.convert(targetFrame, from: $0) } ?? targetFrame
+        miniPlayerZoomAnchorView.frame = converted
+        return miniPlayerZoomAnchorView
+    }
+
+    private func resolveZoomSourceView(for controller: VideoZoomPageController?) -> UIView? {
+        resolvedZoomSourceView(isEntering: controller?.isMovingToParent == true)
+    }
+
+    func resolvedZoomSourceView(isEntering: Bool) -> UIView? {
         guard let nowPlaying else { return nil }
+        if isEntering {
+            // 从悬浮小窗展开时迁移 zoom 起点到小窗所在角落矩形；从首页/列表点卡片进入保持原卡片缩放展开。
+            if nowPlaying.usesMiniPlayerZoomTransition, let anchor = ensureMiniPlayerZoomAnchor() {
+                return anchor
+            }
+        }
+        // 退场始终 zoom 回原卡片；缩放落定后再由应用内悬浮小窗淡入接管。
         let preferredID = nowPlaying.activeTransitionSourceID
         if let view = zoomSources.sourceView(for: preferredID) {
             return view
@@ -367,9 +414,10 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
             navigationController.setNavigationBarHidden(true, animated: false)
         }
         guard viewController === rootController else { return }
-        // 退场目标切换到迷你播放条时，原本用于进场的首页卡片已不再参与退场转场，
-        // 在露出列表前立即恢复其可见性与几何状态，避免卡片在退场结束瞬间闪白消失。
-        let activeTarget = nowPlaying.flatMap { zoomSources.registeredView(for: $0.activeTransitionSourceID) }
+        let activeTarget = nowPlaying.flatMap {
+            zoomSources.registeredView(for: $0.activeTransitionSourceID)
+                ?? zoomSources.registeredView(for: $0.transitionSourceID)
+        }
         zoomSources.restoreAllSourceGeometries(excluding: activeTarget, reattachIfNeeded: false)
         navigationController.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] context in
             guard let self, !context.isCancelled else { return }
