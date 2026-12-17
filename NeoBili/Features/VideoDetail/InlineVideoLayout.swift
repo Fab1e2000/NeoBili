@@ -4,6 +4,14 @@ import CoreGraphics
 /// 非全屏播放器按画面比例排版；较长的竖屏画面保留简介和评论的空间。
 enum InlineVideoLayout {
     static let defaultAspectRatio = 16.0 / 9.0
+    /// 展开高度明显高于标准 16:9 画幅（如 16:10、4:3、1:1 及竖屏）时允许在播放态缩至标准高度；
+    /// 16pt 阈值避免 1920×1088 等编码取整误差被误判为可缩小视频。
+    static let minimumCompactTravel: CGFloat = 16
+
+    static func allowsCompact(expandedHeight: CGFloat, standardHeight: CGFloat) -> Bool {
+        guard expandedHeight.isFinite, standardHeight.isFinite else { return false }
+        return expandedHeight - standardHeight >= minimumCompactTravel
+    }
 
     /// 接口宽高是编码尺寸，旋转 90/270 度后才是用户最终看到的画幅。
     static func aspectRatio(width: Int, height: Int, rotation: Int = 0) -> Double? {

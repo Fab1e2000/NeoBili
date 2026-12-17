@@ -208,4 +208,34 @@ final class VideoEntranceDimensionTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(80))
         XCTAssertTrue(slowModel.isPresentationReady)
     }
+
+    func testTallerThanStandardVideosAllowCompactWhileNearStandardAndUltrawideStayFixed() {
+        let container = CGSize(width: 393, height: 852)
+        let standardHeight = InlineVideoLayout.height(for: container)
+
+        func makeCollapseLayout(aspectRatio: Double) -> InlineVideoCollapseLayout {
+            let expanded = InlineVideoLayout.height(for: container, aspectRatio: aspectRatio)
+            let allows = InlineVideoLayout.allowsCompact(expandedHeight: expanded, standardHeight: standardHeight)
+            return InlineVideoCollapseLayout(expandedHeight: expanded, standardHeight: standardHeight, allowsCompact: allows)
+        }
+
+        // 介于 16:9 与竖屏之间的比例（如 16:10、4:3、1:1）以及竖屏都可缩至标准 16:9 高度。
+        for ratio in [16.0 / 10.0, 4.0 / 3.0, 1.0, 9.0 / 16.0] {
+            let layout = makeCollapseLayout(aspectRatio: ratio)
+            XCTAssertGreaterThan(layout.compactTravel, 0, "比例 \(ratio) 应支持在播放态缩至标准 16:9 高度")
+            XCTAssertEqual(layout.compactHeight, standardHeight, accuracy: 0.5)
+            XCTAssertEqual(layout.maximumDistance(for: .playing), layout.compactTravel, accuracy: 0.5)
+        }
+
+        // 4:3 和 1:1 全屏仍保持横屏，不受详情页可缩小逻辑影响。
+        XCTAssertEqual(VideoFullscreenOrientation.preferred(for: 4.0 / 3.0), .landscape)
+        XCTAssertEqual(VideoFullscreenOrientation.preferred(for: 1.0), .landscape)
+        XCTAssertEqual(VideoFullscreenOrientation.preferred(for: 9.0 / 16.0), .portrait)
+
+        // 16:9、轻微取整误差（1920×1088）与超宽屏（21:9）不触发播放态缩小。
+        for ratio in [16.0 / 9.0, 1920.0 / 1088.0, 21.0 / 9.0] {
+            let layout = makeCollapseLayout(aspectRatio: ratio)
+            XCTAssertEqual(layout.compactTravel, 0, accuracy: 0.001, "比例 \(ratio) 不应在播放态缩小")
+        }
+    }
 }

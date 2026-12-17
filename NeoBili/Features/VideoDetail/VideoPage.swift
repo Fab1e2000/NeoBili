@@ -302,8 +302,9 @@ struct VideoPage: View {
                 hidesPortraitVideos: hidesPortraitVideos
             )
             let standardHeight = Self.inlineVideoHeight(for: layoutSize)
+            let allowsCompact = InlineVideoLayout.allowsCompact(expandedHeight: fullHeight, standardHeight: standardHeight)
             let target = InlineVideoCollapseLayout(expandedHeight: fullHeight, standardHeight: standardHeight,
-                                                   allowsCompact: isPortraitVideo)
+                                                   allowsCompact: allowsCompact)
             let owner = pageDescriptionScroll.id
             let holdsLayout = pageHoldsReplacementLayout
             // 内容身份随换片立即变化。布局身份等画幅就绪才接手，届时与展开一起插值。
@@ -315,7 +316,7 @@ struct VideoPage: View {
                 target: target,
                 previousLayout: collapseLayout,
                 standardHeight: standardHeight,
-                allowsCompact: isPortraitVideo,
+                allowsCompact: allowsCompact,
                 phase: collapsePhase,
                 holdsLayout: holdsLayout,
                 resets: nextOwner != layoutOwner,
@@ -601,7 +602,7 @@ struct VideoPage: View {
     }
 
     private var compactVideoAction: (() -> Void)? {
-        guard canInteractWithVideoCollapse, isPortraitVideo, collapseLayout.compactTravel > 0 else { return nil }
+        guard canInteractWithVideoCollapse, collapseLayout.compactTravel > 0 else { return nil }
         return { toggleCompactVideo() }
     }
 
