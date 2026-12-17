@@ -169,12 +169,41 @@ final class FloatingMiniPlayerPositionStore {
     }
 }
 
+/// 拖动悬浮小窗时底部居中关闭区域的几何与命中判定参数。
+struct MiniPlayerCloseZoneLayout: Equatable, Sendable {
+    /// 胶囊可见中心点。
+    let capsuleCenter: CGPoint
+    /// 胶囊尺寸（已按屏幕宽度约束）。
+    let capsuleSize: CGSize
+    /// 拖动期间允许小窗中心移动的范围（底边延伸至关闭区，便于把小窗拖入胶囊）。
+    let dragBounds: CGRect
+    /// 进入关闭激活态的手指命中区。
+    let enterHitRect: CGRect
+    /// 已激活后维持关闭态的手指滞回区（略大于进入区，防止在边界来回抖动）。
+    let exitHitRect: CGRect
+
+    var capsuleFrame: CGRect {
+        CGRect(
+            x: capsuleCenter.x - capsuleSize.width / 2,
+            y: capsuleCenter.y - capsuleSize.height / 2,
+            width: capsuleSize.width,
+            height: capsuleSize.height
+        )
+    }
+
+    func nextArmedState(for fingerPoint: CGPoint, currentlyArmed: Bool) -> Bool {
+        currentlyArmed ? exitHitRect.contains(fingerPoint) : enterHitRect.contains(fingerPoint)
+    }
+}
+
 /// 纯值几何计算：保证悬浮小窗与视频页 `.zoom` 定位锚点在横屏、竖屏、投屏与任意角落像素级一致。
 enum FloatingMiniPlayerLayout {
     static let cornerRadius: CGFloat = 16
     static let horizontalMargin: CGFloat = 12
     static let verticalMargin: CGFloat = 12
     static let defaultBottomTabBarClearance: CGFloat = 64
+    static let closeCapsuleHeight: CGFloat = 44
+    static let defaultCloseCapsuleSize = CGSize(width: 164, height: closeCapsuleHeight)
 
     static func size(
         forAspectRatio aspectRatio: Double?,
@@ -358,6 +387,110 @@ enum FloatingMiniPlayerLayout {
         return CGPoint(
             x: min(max(point.x, minX), maxX),
             y: min(max(point.y, minY), maxY)
+        )
+    }
+
+    static func closeZoneLayout(
+        in containerSize: CGSize,
+        safeAreaTop: CGFloat,
+        safeAreaBottom: CGFloat,
+        keyboardOverlap: CGFloat = 0,
+        capsuleSize: CGSize = defaultCloseCapsuleSize,
+        bottomClearance: CGFloat = defaultBottomTabBarClearance
+    ) -> MiniPlayerCloseZoneLayout {
+        let baseBounds = safeBounds(
+            in: containerSize,
+            safeAreaTop: safeAreaTop,
+            safeAreaBottom: safeAreaBottom,
+            bottomClearance: bottomClearance
+        )
+        let activeBounds = keyboardAdjustedBounds(
+            safeBounds: baseBounds,
+            in: containerSize,
+            keyboardOverlap: keyboardOverlap
+        )
+        let maxCapsuleWidth = max(containerSize.width - horizontalMargin * 2, 112)
+        let fittedWidth = min(max(capsuleSize.width, 112), maxCapsuleWidth)
+        let fittedHeight = max(capsuleSize.height, closeCapsuleHeight)
+        let fittedSize = CGSize(width: fittedWidth, height: fittedHeight)
+
+        let minCenterY = safeAreaTop + verticalMargin + fittedHeight / 2
+        let hasKeyboard = keyboardOverlap > 0.5
+        // 常规态放置在底部标签栏上方（与 safeBounds 底边对齐，不与标签栏重叠）；
+        // 键盘弹出时自动避让，悬浮在键盘正上方。
+        let bottomY: CGFloat = hasKeyboard
+            ? min(activeBounds.maxY, containerSize.height - keyboardOverlap - verticalMargin)
+            : baseBounds.maxY
+        let capsuleCenterY = max(minCenterY, bottomY - fittedHeight / 2)
+        let capsuleCenter = CGPoint(x: containerSize.width / 2, y: capsuleCenterY)
+        let capsuleTop = capsuleCenterY - fittedHeight / 2
+        let capsuleBottom = capsuleCenterY + fittedHeight / 2
+
+        let enterHalfWidth = min(fittedWidth / 2 + 16, containerSize.width * 0.30)
+        let enterTop = max(safeAreaTop + verticalMargin, capsuleTop - 16)
+        let enterBottom: CGFloat = hasKeyboard
+            ? min(containerSize.height, capsuleBottom + 24)
+            : containerSize.height
+        let enterHitRect = CGRect(
+            x: capsuleCenter.x - enterHalfWidth,
+            y: enterTop,
+            width: enterHalfWidth * 2,
+            height: max(enterBottom - enterTop, fittedHeight)
+        )
+
+        let exitHalfWidth = min(enterHalfWidth + 12, containerSize.width * 0.35)
+        let exitTop = max(safeAreaTop + verticalMargin, enterTop - 12)
+        let exitBottom: CGFloat = hasKeyboard
+            ? min(containerSize.height, enterBottom + 14)
+            : containerSize.height
+        let exitHitRect = CGRect(
+            x: capsuleCenter.x - exitHalfWidth,
+            y: exitTop,
+            width: exitHalfWidth * 2,
+            height: max(exitBottom - exitTop, fittedHeight)
+        )
+
+        let dragBottom: CGFloat = if hasKeyboard {
+            max(baseBounds.minY + 80, containerSize.height - keyboardOverlap)
+        } else {
+            max(baseBounds.minY + 80, min(containerSize.height - max(safeAreaBottom, 8), baseBounds.maxY + 36))
+        }
+        let dragBounds = CGRect(
+            x: baseBounds.minX,
+            y: baseBounds.minY,
+            width: baseBounds.width,
+            height: max(dragBottom - baseBounds.minY, 80)
+        )
+
+        return MiniPlayerCloseZoneLayout(
+            capsuleCenter: capsuleCenter,
+            capsuleSize: fittedSize,
+            dragBounds: dragBounds,
+            enterHitRect: enterHitRect,
+            exitHitRect: exitHitRect
+        )
+    }
+
+    static func armedCardScale(for cardSize: CGSize) -> CGFloat {
+        let longestSide = max(cardSize.width, cardSize.height)
+        guard longestSide > 1 else { return 0.78 }
+        return min(0.80, max(0.64, 160 / longestSide))
+    }
+
+    static func magneticCardCenter(
+        for rawCenter: CGPoint,
+        toward targetCenter: CGPoint,
+        containerSize: CGSize,
+        cardSize: CGSize,
+        scale: CGFloat
+    ) -> CGPoint {
+        let pullX = max(-16, min(16, (rawCenter.x - targetCenter.x) * 0.18))
+        let pullY = max(-16, min(16, (rawCenter.y - targetCenter.y) * 0.18))
+        let scaledHalfHeight = (cardSize.height * scale) / 2
+        let maxCenterY = containerSize.height - scaledHalfHeight + 16
+        return CGPoint(
+            x: targetCenter.x + pullX,
+            y: min(targetCenter.y + pullY, maxCenterY)
         )
     }
 }

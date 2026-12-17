@@ -299,6 +299,194 @@ final class SystemPiPTests: XCTestCase {
         XCTAssertEqual(store.miniPlayerPosition.keyboardOverlap, 0, accuracy: 0.5)
     }
 
+    func testFloatingMiniPlayerCloseZoneLayoutHysteresisMagnetAndKeyboardAvoidance() {
+        let container = CGSize(width: 393, height: 852)
+        let safeBounds = FloatingMiniPlayerLayout.safeBounds(in: container, safeAreaTop: 59, safeAreaBottom: 34)
+        let zone = FloatingMiniPlayerLayout.closeZoneLayout(
+            in: container,
+            safeAreaTop: 59,
+            safeAreaBottom: 34
+        )
+
+        // 底部居中胶囊位于底部标签栏上方（与 safeBounds 底边对齐，不与标签栏重叠）。
+        let tabBarTopY = container.height - 34 - FloatingMiniPlayerLayout.defaultBottomTabBarClearance
+        XCTAssertEqual(zone.capsuleCenter.x, container.width / 2, accuracy: 0.5)
+        XCTAssertEqual(zone.capsuleFrame.maxY, safeBounds.maxY, accuracy: 0.5)
+        XCTAssertLessThan(zone.capsuleFrame.maxY, tabBarTopY)
+
+        // 拖至左下、右下停靠区不触发关闭。
+        XCTAssertFalse(zone.nextArmedState(for: CGPoint(x: 40, y: safeBounds.maxY), currentlyArmed: false))
+        XCTAssertFalse(zone.nextArmedState(for: CGPoint(x: container.width - 40, y: safeBounds.maxY), currentlyArmed: false))
+
+        // 手指进入胶囊中心或略微超过底部边缘仍保持激活。
+        XCTAssertTrue(zone.nextArmedState(for: zone.capsuleCenter, currentlyArmed: false))
+        XCTAssertTrue(zone.nextArmedState(for: CGPoint(x: zone.capsuleCenter.x, y: container.height - 2), currentlyArmed: false))
+
+        // 滞回区边界点：未激活时不误入，已激活时保持不抖动，明显拉出后退出。
+        let hysteresisPoint = CGPoint(x: zone.capsuleCenter.x, y: zone.enterHitRect.minY - 6)
+        XCTAssertFalse(zone.nextArmedState(for: hysteresisPoint, currentlyArmed: false))
+        XCTAssertTrue(zone.nextArmedState(for: hysteresisPoint, currentlyArmed: true))
+        XCTAssertFalse(zone.nextArmedState(for: CGPoint(x: zone.capsuleCenter.x, y: safeBounds.midY), currentlyArmed: true))
+
+        // 键盘弹出时关闭胶囊自动上移到键盘正上方居中。
+        let keyboardZone = FloatingMiniPlayerLayout.closeZoneLayout(
+            in: container,
+            safeAreaTop: 59,
+            safeAreaBottom: 34,
+            keyboardOverlap: 336
+        )
+        XCTAssertEqual(keyboardZone.capsuleCenter.x, container.width / 2, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(
+            keyboardZone.capsuleFrame.maxY,
+            container.height - 336 - FloatingMiniPlayerLayout.verticalMargin + 0.5
+        )
+        XCTAssertLessThan(keyboardZone.capsuleCenter.y, zone.capsuleCenter.y)
+
+        // 磁吸中心向胶囊收敛，大号卡片按比例收敛缩放。
+        let standardSize = FloatingMiniPlayerLayout.size(forAspectRatio: 16.0 / 9.0, isCasting: false, sizePreset: .standard)
+        let largeSize = FloatingMiniPlayerLayout.size(forAspectRatio: 16.0 / 9.0, isCasting: false, sizePreset: .large)
+        let stdScale = FloatingMiniPlayerLayout.armedCardScale(for: standardSize)
+        let largeScale = FloatingMiniPlayerLayout.armedCardScale(for: largeSize)
+        XCTAssertLessThan(stdScale, 1)
+        XCTAssertLessThan(largeScale, stdScale)
+
+        let rawCenter = CGPoint(x: zone.capsuleCenter.x + 50, y: zone.capsuleCenter.y - 40)
+        let magnetic = FloatingMiniPlayerLayout.magneticCardCenter(
+            for: rawCenter,
+            toward: zone.capsuleCenter,
+            containerSize: container,
+            cardSize: standardSize,
+            scale: stdScale
+        )
+        XCTAssertLessThan(hypot(magnetic.x - zone.capsuleCenter.x, magnetic.y - zone.capsuleCenter.y), 25)
+    }
+
+    func testFloatingMiniPlayerDragToClosePreservesDockPositionAndSupportsCancelAndCast() async throws {
+        let defaults = makeDefaults()
+        defaults.set(true, forKey: PlaybackWindowSettings.storageKey)
+        defaults.set(true, forKey: DetailPlaybackSettings.storageKey)
+        let store = NowPlayingStore(defaults: defaults, dependencies: .isolated(defaults: defaults))
+        defer { store.close() }
+        let endpoint = URL(string: "http://192.168.1.9/av")!
+        let device = CastDevice(id: "tv-drag", name: "客厅电视", location: endpoint, avTransportControlURL: endpoint)
+        let castSession = CastSessionModel(service: CastService(
+            startCastingOperation: { _, _ in },
+            stopOperation: { _ in },
+            stopServerOperation: {}
+        ), pollInterval: .seconds(60), recentDefaults: nil)
+        store.castSession = castSession
+        let pipCoordinator = SystemPiPCoordinator()
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        // 预设初始停靠在左侧 25% 高度。
+        store.miniPlayerPosition.updateDock(edge: .leading, verticalRatio: 0.25)
+
+        let controller = FloatingMiniPlayerWindowController()
+        defer { controller.detach() }
+        controller.attach(
+            to: window,
+            store: store,
+            castSession: castSession,
+            positionStore: store.miniPlayerPosition,
+            pipCoordinator: pipCoordinator
+        )
+
+        store.open(.init(bvid: "BV1DRAGCLOSE", cid: 201, title: "拖关测试"), from: "card-drag")
+        let player = try XCTUnwrap(store.player)
+        player.session.onEvent?(.firstFrame)
+        player.session.onEvent?(.playing(true))
+        store.dismissVideoPage()
+        store.finishDismissal()
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(store.showsInAppMiniPlayer)
+
+        // 1. 拖进关闭区后又拖出再松手：进入时激活变红文案，拖出后恢复常态且不关闭视频。
+        controller.handleDragBegan(translation: .zero, fingerPoint: CGPoint(x: 80, y: 240))
+        let closeCenter = controller.closeZoneTestingState.center
+        XCTAssertTrue(controller.closeZoneTestingState.isVisible)
+        XCTAssertFalse(controller.closeZoneTestingState.isArmed)
+        XCTAssertEqual(controller.closeZoneTestingState.title, String(localized: "拖至此处关闭"))
+
+        controller.handleDragChanged(translation: CGPoint(x: 100, y: 500), fingerPoint: closeCenter)
+        XCTAssertTrue(controller.closeZoneTestingState.isArmed)
+        XCTAssertEqual(controller.closeZoneTestingState.title, String(localized: "松手关闭"))
+
+        controller.handleDragChanged(translation: CGPoint(x: 0, y: 0), fingerPoint: CGPoint(x: 80, y: 240))
+        XCTAssertFalse(controller.closeZoneTestingState.isArmed)
+        XCTAssertEqual(controller.closeZoneTestingState.title, String(localized: "拖至此处关闭"))
+
+        controller.handleDragEnded(velocity: .zero, isCancelled: false)
+        XCTAssertFalse(controller.closeZoneTestingState.isVisible)
+        XCTAssertTrue(store.showsInAppMiniPlayer)
+
+        // 2. 拖进关闭区但手势被系统取消：不关闭，不覆盖停靠位置。
+        store.miniPlayerPosition.updateDock(edge: .leading, verticalRatio: 0.25)
+        controller.handleDragBegan(translation: .zero, fingerPoint: CGPoint(x: 80, y: 240))
+        controller.handleDragChanged(translation: CGPoint(x: 100, y: 500), fingerPoint: closeCenter)
+        XCTAssertTrue(controller.closeZoneTestingState.isArmed)
+        controller.handleDragEnded(velocity: .zero, isCancelled: true)
+        XCTAssertTrue(store.showsInAppMiniPlayer)
+        XCTAssertEqual(store.miniPlayerPosition.edge, .leading)
+        XCTAssertEqual(store.miniPlayerPosition.verticalRatio, 0.25, accuracy: 0.001)
+
+        // 3. 拖进关闭区后正常松手：关闭播放并完整保留原本记忆的左侧 25% 停靠位置。
+        controller.handleDragBegan(translation: .zero, fingerPoint: CGPoint(x: 80, y: 240))
+        controller.handleDragChanged(translation: CGPoint(x: 100, y: 500), fingerPoint: closeCenter)
+        XCTAssertTrue(controller.closeZoneTestingState.isArmed)
+        controller.handleDragEnded(velocity: .zero, isCancelled: false)
+
+        for _ in 0..<25 {
+            if !store.showsInAppMiniPlayer { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(store.showsInAppMiniPlayer)
+        XCTAssertFalse(store.hasMedia)
+        XCTAssertEqual(store.miniPlayerPosition.edge, .leading)
+        XCTAssertEqual(store.miniPlayerPosition.verticalRatio, 0.25, accuracy: 0.001)
+
+        // 4. 投屏小窗：显示「拖至此处收起」/「松手收起」，松手仅收起浮窗而不中断电视投屏。
+        store.open(.init(bvid: "BV1CASTDRAG", cid: 202, title: "投屏拖关"), from: "card-cast-drag")
+        let castPlayer = try XCTUnwrap(store.player)
+        let started = await castSession.startCasting(
+            device: device,
+            media: CastMediaRequest(
+                id: castPlayer.castMediaID,
+                title: "投屏拖关",
+                kind: .offlineVideo,
+                startPosition: 0,
+                duration: 100,
+                source: .localFile(url: URL(fileURLWithPath: "/tmp/cast-drag.mp4"), mimeType: "video/mp4")
+            )
+        )
+        XCTAssertTrue(started)
+        store.dismissVideoPage()
+        store.finishDismissal()
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(store.showsInAppMiniPlayer)
+
+        controller.handleDragBegan(translation: .zero, fingerPoint: CGPoint(x: 80, y: 240))
+        let castCloseCenter = controller.closeZoneTestingState.center
+        XCTAssertEqual(controller.closeZoneTestingState.title, String(localized: "拖至此处收起"))
+        controller.handleDragChanged(translation: CGPoint(x: 100, y: 500), fingerPoint: castCloseCenter)
+        XCTAssertEqual(controller.closeZoneTestingState.title, String(localized: "松手收起"))
+        controller.handleDragEnded(velocity: .zero, isCancelled: false)
+
+        for _ in 0..<25 {
+            if !store.showsInAppMiniPlayer { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(store.showsInAppMiniPlayer)
+        XCTAssertTrue(castSession.isCastModeActive, "投屏小窗拖关应只收起浮窗、不中断电视投屏")
+    }
+
     func testPlayerVideoOutputStateArbitratesBackgroundAudioAndPiP() {
         var state = PlayerVideoOutputState()
         XCTAssertTrue(state.isMetalVideoEnabled)

@@ -4333,6 +4333,26 @@
         }
       }
     },
+    "拖至此处关闭" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag here to close"
+          }
+        }
+      }
+    },
+    "拖至此处收起" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag here to hide"
+          }
+        }
+      }
+    },
     "持续按住一键三连" : {
       "localizations" : {
         "en" : {
@@ -5636,6 +5656,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Release to cancel seeking"
+          }
+        }
+      }
+    },
+    "松手关闭" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Release to close"
+          }
+        }
+      }
+    },
+    "松手收起" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Release to hide"
           }
         }
       }
