@@ -6,6 +6,22 @@ import UIKit
 /// 卡片错位或冷启动首次退出后卡片短暂消失。
 final class VideoZoomSourceContainerView: UIView {
     weak var homeSuperview: UIView?
+    private var hasScheduledDeferredRestore = false
+
+    var isDisplacedFromHome: Bool {
+        guard let homeSuperview else { return false }
+        if superview !== homeSuperview { return true }
+        if transform != .identity || !CATransform3DIsIdentity(layer.transform) { return true }
+        if layer.anchorPoint != CGPoint(x: 0.5, y: 0.5) || layer.zPosition != 0 { return true }
+        if bounds != homeSuperview.bounds || frame != homeSuperview.bounds { return true }
+        if alpha < 0.99 || layer.opacity < 0.99 || isHidden || layer.isHidden { return true }
+        for child in subviews {
+            if child.transform != .identity || !CATransform3DIsIdentity(child.layer.transform) { return true }
+            if child.bounds != bounds || child.frame != bounds { return true }
+            if child.alpha < 0.99 || child.layer.opacity < 0.99 || child.isHidden || child.layer.isHidden { return true }
+        }
+        return false
+    }
 
     func restoreGeometryIfAtHome() {
         restoreToHome(reattachIfNeeded: false)
@@ -15,34 +31,84 @@ final class VideoZoomSourceContainerView: UIView {
         guard let homeSuperview else { return }
         if superview !== homeSuperview {
             guard reattachIfNeeded else { return }
-            homeSuperview.addSubview(self)
         }
-        if transform != .identity { transform = .identity }
-        if !CATransform3DIsIdentity(layer.transform) { layer.transform = CATransform3DIdentity }
-        if frame != homeSuperview.bounds { frame = homeSuperview.bounds }
-        if alpha < 1 { alpha = 1 }
-        if layer.opacity < 1 { layer.opacity = 1 }
-        if isHidden { isHidden = false }
-        if layer.isHidden { layer.isHidden = false }
-        for child in subviews {
-            if child.transform != .identity { child.transform = .identity }
-            if !CATransform3DIsIdentity(child.layer.transform) { child.layer.transform = CATransform3DIdentity }
-            if child.frame != bounds { child.frame = bounds }
-            if child.alpha < 1 { child.alpha = 1 }
-            if child.layer.opacity < 1 { child.layer.opacity = 1 }
-            if child.isHidden { child.isHidden = false }
-            if child.layer.isHidden { child.layer.isHidden = false }
+        let needsReset = reattachIfNeeded || isDisplacedFromHome
+            || homeSuperview.transform != .identity
+            || !CATransform3DIsIdentity(homeSuperview.layer.transform)
+        guard needsReset else { return }
+
+        UIView.performWithoutAnimation {
+            if superview !== homeSuperview {
+                homeSuperview.addSubview(self)
+            }
+            if homeSuperview.transform != .identity { homeSuperview.transform = .identity }
+            if !CATransform3DIsIdentity(homeSuperview.layer.transform) {
+                homeSuperview.layer.transform = CATransform3DIdentity
+            }
+            layer.removeAllAnimations()
+            if layer.anchorPoint != CGPoint(x: 0.5, y: 0.5) {
+                layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            }
+            if layer.zPosition != 0 { layer.zPosition = 0 }
+            if transform != .identity { transform = .identity }
+            if !CATransform3DIsIdentity(layer.transform) { layer.transform = CATransform3DIdentity }
+            let targetBounds = homeSuperview.bounds
+            if bounds != targetBounds { bounds = targetBounds }
+            let targetCenter = CGPoint(x: targetBounds.midX, y: targetBounds.midY)
+            if center != targetCenter { center = targetCenter }
+            if frame != targetBounds { frame = targetBounds }
+            if alpha < 1 { alpha = 1 }
+            if layer.opacity < 1 { layer.opacity = 1 }
+            if isHidden { isHidden = false }
+            if layer.isHidden { layer.isHidden = false }
+
+            for child in subviews {
+                child.layer.removeAllAnimations()
+                if child.layer.anchorPoint != CGPoint(x: 0.5, y: 0.5) {
+                    child.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+                }
+                if child.layer.zPosition != 0 { child.layer.zPosition = 0 }
+                if child.transform != .identity { child.transform = .identity }
+                if !CATransform3DIsIdentity(child.layer.transform) {
+                    child.layer.transform = CATransform3DIdentity
+                }
+                if child.bounds != bounds { child.bounds = bounds }
+                let childCenter = CGPoint(x: bounds.midX, y: bounds.midY)
+                if child.center != childCenter { child.center = childCenter }
+                if child.frame != bounds { child.frame = bounds }
+                if child.alpha < 1 { child.alpha = 1 }
+                if child.layer.opacity < 1 { child.layer.opacity = 1 }
+                if child.isHidden { child.isHidden = false }
+                if child.layer.isHidden { child.layer.isHidden = false }
+            }
         }
     }
 
     override func didMoveToSuperview() {
         super.didMoveToSuperview()
+        guard superview === homeSuperview else { return }
         restoreGeometryIfAtHome()
+        // UIKit 原生 .zoom 在把源视图放回原父视图后，可能紧接着再写回旧 center/transform；
+        // 在下一轮主线程事件复核一次，消除放回后残留的位移或重叠。
+        guard !hasScheduledDeferredRestore else { return }
+        hasScheduledDeferredRestore = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.hasScheduledDeferredRestore = false
+            self.restoreGeometryIfAtHome()
+        }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil {
+            restoreGeometryIfAtHome()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if superview === homeSuperview, isDisplacedFromHome {
             restoreGeometryIfAtHome()
         }
     }
@@ -61,6 +127,12 @@ final class VideoZoomSourceRegistry {
 
     private var entries: [String: WeakBox] = [:]
     private var containers: [ObjectIdentifier: WeakContainerBox] = [:]
+    /// 由导航宿主注入的权威转场状态探针（如 `navigationController?.transitionCoordinator != nil`）。
+    var isTransitionInProgress: (() -> Bool)?
+
+    var isTransitionActive: Bool {
+        isTransitionInProgress?() ?? false
+    }
 
     func register(_ view: UIView, for id: String) {
         guard !id.isEmpty else { return }

@@ -219,10 +219,18 @@ final class PlayerReturnGestureTests: XCTestCase {
         registry.register(childHost, for: "BV1DISPLACED")
         XCTAssertTrue(registry.registeredView(for: "BV1DISPLACED") === container)
 
-        // 模拟 UIKit 缩放转场把容器移到转场层且遗留位移、缩放与隐藏状态。
+        // 模拟 UIKit 缩放转场把容器移到转场层且遗留位移、bounds 偏移、锚点、动画与隐藏状态。
         other.addSubview(container)
+        container.layer.anchorPoint = CGPoint(x: 0.2, y: 0.8)
+        container.layer.zPosition = 99
+        container.bounds = CGRect(x: 0, y: 136, width: 180, height: 210)
         container.transform = CGAffineTransform(scaleX: 1.5, y: 1.5)
         container.frame = CGRect(x: 12, y: 240, width: 180, height: 210)
+        let anim = CABasicAnimation(keyPath: "position.y")
+        anim.fromValue = 240
+        anim.toValue = 376
+        anim.duration = 10
+        container.layer.add(anim, forKey: "zoomLeftover")
         container.alpha = 0
         container.isHidden = true
         childHost.alpha = 0
@@ -232,12 +240,37 @@ final class PlayerReturnGestureTests: XCTestCase {
 
         XCTAssertTrue(container.superview === home)
         XCTAssertEqual(container.transform, .identity)
+        XCTAssertEqual(container.layer.anchorPoint, CGPoint(x: 0.5, y: 0.5))
+        XCTAssertEqual(container.layer.zPosition, 0)
+        XCTAssertNil(container.layer.animation(forKey: "zoomLeftover"))
+        XCTAssertEqual(container.bounds, home.bounds)
         XCTAssertEqual(container.frame, home.bounds)
         XCTAssertEqual(container.alpha, 1, accuracy: 0.001)
         XCTAssertFalse(container.isHidden)
         XCTAssertEqual(childHost.alpha, 1, accuracy: 0.001)
         XCTAssertFalse(childHost.isHidden)
+        XCTAssertEqual(childHost.bounds, container.bounds)
         XCTAssertEqual(childHost.frame, container.bounds)
+        XCTAssertFalse(container.isDisplacedFromHome)
+    }
+
+    func testZoomSourceContainerHealsPostReparentCenterOverwriteOnNextTurn() async {
+        let home = UIView(frame: CGRect(x: 0, y: 0, width: 180, height: 210))
+        let other = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let container = VideoZoomSourceContainerView(frame: home.bounds)
+        container.homeSuperview = home
+        home.addSubview(container)
+
+        other.addSubview(container)
+        // 模拟 UIKit 把源视图放回原父视图后紧接着写回错位 frame（例如偏移 +136pt）。
+        home.addSubview(container)
+        container.frame = CGRect(x: 0, y: 136, width: 180, height: 210)
+        XCTAssertTrue(container.isDisplacedFromHome)
+
+        try? await Task.sleep(for: .milliseconds(30))
+
+        XCTAssertFalse(container.isDisplacedFromHome)
+        XCTAssertEqual(container.frame, home.bounds)
     }
 
     func testPlayerGestureInputReservesLeadingEdgeForReturnWhileKeepingTap() {
@@ -394,6 +427,125 @@ final class PlayerReturnGestureTests: XCTestCase {
                 let registered = registry.registeredView(for: "BV1COLD000\(index)")
                 XCTAssertTrue(registered is VideoZoomSourceContainerView,
                               "BV1COLD000\(index) 应保持为 VideoZoomSourceContainerView，实际为 \(String(describing: registered))")
+            }
+        }
+    }
+
+    func testScrolledHomeRightColumnExitKeepsCellAndZoomContainerAligned() async throws {
+        let suiteName = "scrolled-home-exit-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(true, forKey: PlaybackWindowSettings.storageKey)
+
+        let videos: [VideoSummary] = (1...12).map { index in
+            VideoSummary(
+                bvid: "BV1SCROLLED\(index)",
+                aid: index,
+                cid: index * 10,
+                title: "滚动退场测试卡片 \(index)",
+                pic: "",
+                desc: "",
+                duration: 120,
+                pubdate: 0,
+                owner: VideoOwner(mid: index, name: "UP \(index)", face: ""),
+                stat: VideoStat(view: 1000 * index, danmaku: 10, like: 0, favorite: 0, coin: 0, share: 0, reply: 5),
+                isLargeRecommendationCard: index == 1
+            )
+        }
+
+        let homeVM = HomeViewModel(
+            defaults: defaults,
+            source: .web,
+            fetchRecommendations: { _ in
+                RecommendationBatch(videos: videos, nextRequest: nil)
+            }
+        )
+        let store = NowPlayingStore(defaults: defaults, dependencies: .isolated(defaults: defaults))
+        defer { store.close() }
+
+        let root = ColdLaunchHomeHarness(viewModel: homeVM)
+            .defaultAppStorage(defaults)
+            .environment(store)
+            .environment(AccountStore())
+            .environment(ActionFeedback())
+            .environment(AppUpdateStore(service: ApplicationServices.live.appUpdate))
+            .environment(ThemeIconController(endpoint: .uiKit))
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let host = UIHostingController(rootView: root)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        try? await Task.sleep(for: .milliseconds(700))
+        host.view.layoutIfNeeded()
+
+        func findCollectionView(in view: UIView) -> UICollectionView? {
+            if let cv = view as? UICollectionView { return cv }
+            for sub in view.subviews {
+                if let found = findCollectionView(in: sub) { return found }
+            }
+            return nil
+        }
+
+        func findZoomNav(in vc: UIViewController) -> VideoZoomNavigationController? {
+            if let nav = vc as? VideoZoomNavigationController { return nav }
+            for child in vc.children {
+                if let found = findZoomNav(in: child) { return found }
+            }
+            return nil
+        }
+
+        let nav = try XCTUnwrap(findZoomNav(in: host))
+        let cv = try XCTUnwrap(findCollectionView(in: window))
+
+        // 模拟首页先向上滚动一段距离（大卡滚到顶栏后方），再打开右列首张卡片（videos[2]）。
+        cv.setContentOffset(CGPoint(x: 0, y: 120), animated: false)
+        cv.layoutIfNeeded()
+
+        let target = videos[2]
+        store.open(
+            VideoDetailRoute(bvid: target.bvid, cid: target.cid, cover: target.pic, title: target.title, artist: target.owner.name, aid: target.aid),
+            from: target.bvid
+        )
+        for _ in 0..<40 {
+            if nav.viewControllers.count == 2 { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(nav.viewControllers.count, 2)
+        try? await Task.sleep(for: .milliseconds(400))
+
+        // 模拟退场并等待动画彻底落定，同时验证退场中途滚动列表不会导致源容器滞留错位。
+        store.dismissVideoPage()
+        try? await Task.sleep(for: .milliseconds(150))
+        cv.setContentOffset(CGPoint(x: 0, y: 240), animated: false)
+        cv.layoutIfNeeded()
+
+        for _ in 0..<40 {
+            if nav.viewControllers.count == 1, nav.transitionCoordinator == nil, !store.isVideoPageDismissalInProgress {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        host.view.layoutIfNeeded()
+
+        for cell in cv.visibleCells {
+            guard let persistent = cell as? PersistentFeedHostingCell else { continue }
+            let container = try XCTUnwrap(persistent.contentView.subviews.first as? VideoZoomSourceContainerView,
+                                          "cell \(cell.frame) 缺少 VideoZoomSourceContainerView")
+            XCTAssertTrue(container.superview === persistent.contentView)
+            XCTAssertEqual(container.transform, .identity)
+            XCTAssertTrue(CATransform3DIsIdentity(container.layer.transform))
+            XCTAssertEqual(container.frame, persistent.contentView.bounds)
+            XCTAssertEqual(container.bounds, persistent.contentView.bounds)
+            for child in container.subviews {
+                XCTAssertEqual(child.frame, container.bounds)
+                XCTAssertEqual(child.transform, .identity)
             }
         }
     }

@@ -98,6 +98,7 @@ private struct VideoZoomNavigationContainer<Root: View>: UIViewControllerReprese
         let nav = VideoZoomNavigationController(rootViewController: rootController)
         nav.setNavigationBarHidden(true, animated: false)
         nav.delegate = context.coordinator
+        zoomSources.isTransitionInProgress = { [weak nav] in nav?.transitionCoordinator != nil }
         context.coordinator.rootController = rootController
         context.coordinator.navigationController = nav
         context.coordinator.update(
@@ -215,6 +216,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     private var desiredLayers: [NowPlayingStore.VideoLayerDescriptor] = []
     private var interactionGeneration = 0
     private var earlyMiniPlayerWorkItem: DispatchWorkItem?
+    private var postSettlementRestoreWorkItem: DispatchWorkItem?
 
     init(nowPlaying: NowPlayingStore, zoomSources: VideoZoomSourceRegistry, namespace: Namespace.ID, hostID: UUID = UUID()) {
         self.nowPlaying = nowPlaying
@@ -225,6 +227,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
 
     func handleHostDismantled() {
         cancelEarlyMiniPlayerReveal()
+        cancelPostSettlementRestore()
         miniPlayerZoomAnchorView.removeFromSuperview()
         guard hasActiveVideoSession else { return }
         hasActiveVideoSession = false
@@ -237,6 +240,11 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     private func cancelEarlyMiniPlayerReveal() {
         earlyMiniPlayerWorkItem?.cancel()
         earlyMiniPlayerWorkItem = nil
+    }
+
+    private func cancelPostSettlementRestore() {
+        postSettlementRestoreWorkItem?.cancel()
+        postSettlementRestoreWorkItem = nil
     }
 
     /// UIKit 原生 `.zoom` 弹簧退场在约 150~200ms 时视觉已落回卡片，但 `didShow` 会等弹性尾迹完全归零（600ms+）。
@@ -402,11 +410,15 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     ) -> VideoZoomPageController? {
         guard let nowPlaying else { return nil }
         cancelEarlyMiniPlayerReveal()
+        cancelPostSettlementRestore()
         interactionGeneration += 1
 
         let dismissPolicy = VideoZoomDismissPolicy()
         let layoutActivity = VideoPageLayoutActivity()
         let childZoomSources = VideoZoomSourceRegistry()
+        childZoomSources.isTransitionInProgress = { [weak nav = self.navigationController] in
+            nav?.transitionCoordinator != nil
+        }
         let content = makeVideoRootView(
             layerID: layer.id,
             isLive: layer.isLive,
@@ -624,10 +636,15 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         }
         targetRegistry.restoreAllSourceGeometries(excluding: activeTarget, reattachIfNeeded: false)
         navigationController.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self, weak navigationController, weak viewController] context in
-            guard !context.isCancelled else { return }
+            guard let self, let navigationController, let viewController else { return }
+            if context.isCancelled {
+                if navigationController.topViewController === viewController {
+                    targetRegistry.restoreAllSourceGeometries(reattachIfNeeded: true)
+                }
+                return
+            }
             targetRegistry.restoreAllSourceGeometries(reattachIfNeeded: true)
-            if let self, let navigationController, let viewController,
-               viewController === self.rootController || self.nowPlaying?.isExpanded == false {
+            if viewController === self.rootController || self.nowPlaying?.isExpanded == false {
                 self.scheduleSettlement(in: navigationController, expectedTop: viewController)
             }
         }
@@ -649,6 +666,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
     }
 
     private func scheduleSettlement(in navigationController: UINavigationController, expectedTop: UIViewController) {
+        let generation = interactionGeneration
         // 与 NeoMusic 一致：被中途打断的缩放转场可能在新交互启动后才回调 didShow，
         // 放到下一轮主线程事件核对当前真实栈顶后再结算。
         DispatchQueue.main.async { [weak self, weak navigationController, weak expectedTop] in
@@ -672,6 +690,24 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
                 }
             }
             self.syncPresentationIfNeeded(in: navigationController)
+
+            // UIKit 流体 .zoom 弹簧偶尔会在 didShow 后的下一帧或尾迹收束时二次写回源视图几何；
+            // 仅在无活跃转场且未发生新导航交互时补做一次轻复核，确保卡片绝不残留位移或重叠。
+            self.cancelPostSettlementRestore()
+            let sweep = DispatchWorkItem { [weak self, weak navigationController, weak expectedTop] in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          self.interactionGeneration == generation,
+                          let navigationController,
+                          let expectedTop,
+                          navigationController.topViewController === expectedTop,
+                          navigationController.transitionCoordinator == nil else { return }
+                    self.postSettlementRestoreWorkItem = nil
+                    self.zoomRegistry(for: expectedTop)?.restoreAllSourceGeometries(reattachIfNeeded: true)
+                }
+            }
+            self.postSettlementRestoreWorkItem = sweep
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: sweep)
         }
     }
 }

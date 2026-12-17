@@ -41,6 +41,11 @@ final class PersistentFeedHostingCell: UICollectionViewCell {
         }
     }
 
+    func restoreZoomContainerIfNeeded(reattachIfNeeded: Bool = false) {
+        guard zoomContainer.isDisplacedFromHome else { return }
+        zoomContainer.restoreToHome(reattachIfNeeded: reattachIfNeeded)
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         if let zoomSourceID {

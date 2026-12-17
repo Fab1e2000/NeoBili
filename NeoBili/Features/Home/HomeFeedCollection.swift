@@ -86,6 +86,7 @@ struct HomeFeedCollection: UIViewRepresentable {
         coordinator.update(environment: context.environment, hidesPortraitVideos: hidesPortraitVideos)
         let rowsChanged = coordinator.apply(rows)
         if rowsChanged || exposureStateChanged {
+            coordinator.restoreDisplacedVisibleCellsIfIdle()
             coordinator.scheduleExposureUpdate()
         }
     }
@@ -602,10 +603,20 @@ struct HomeFeedCollection: UIViewRepresentable {
         // MARK: UICollectionViewDelegate
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            restoreDisplacedVisibleCellsIfIdle()
             if CACurrentMediaTime() - lastObservationSample >= Self.observationInterval {
                 updateExposure()
             } else {
                 scheduleExposureUpdate()
+            }
+        }
+
+        func restoreDisplacedVisibleCellsIfIdle() {
+            guard exposureEnabled,
+                  !(environment.zoomSources?.isTransitionActive ?? false),
+                  let collectionView else { return }
+            for cell in collectionView.visibleCells {
+                (cell as? PersistentFeedHostingCell)?.restoreZoomContainerIfNeeded(reattachIfNeeded: true)
             }
         }
 
@@ -633,6 +644,9 @@ struct HomeFeedCollection: UIViewRepresentable {
             // old index path for a different card before didEndDisplaying.
             imagePrefetcher.willDisplay(cellID: ObjectIdentifier(cell), indexPath: indexPath)
             applyContentOpacity(to: cell)
+            if exposureEnabled, !(environment.zoomSources?.isTransitionActive ?? false) {
+                (cell as? PersistentFeedHostingCell)?.restoreZoomContainerIfNeeded(reattachIfNeeded: true)
+            }
             // 提前准备好的格子可能错过了重新配置：显示前核对一次入场起点。
             updateEntrance(of: cell, at: indexPath)
             // 显示到最后几行时翻页；是否真的需要加载仍由 ViewModel 按末尾可见视频判断。
