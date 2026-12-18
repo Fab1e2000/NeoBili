@@ -30,6 +30,21 @@ private final class TruncatingUpstreamProtocol: URLProtocol, @unchecked Sendable
 
 @MainActor
 final class PlaybackBugFixTests: XCTestCase {
+    func testDASHInitReusesOnlyVerifiedPrefix() throws {
+        let response = HTTPURLResponse(url: try XCTUnwrap(URL(string: "https://example.org/video")),
+                                       statusCode: 206, httpVersion: nil,
+                                       headerFields: ["Content-Range": "bytes 0-3/100"])
+        let prefix = Data([1, 2, 3, 4])
+        typealias Segment = LocalPlaybackProxyServer.InitSegment
+        let segment = try XCTUnwrap(Segment(prefix: prefix, response: response, range: 0..<2))
+        XCTAssertEqual(segment.data, Data([1, 2]))
+        XCTAssertEqual(segment.rangeHeader, "bytes=0-1")
+        XCTAssertEqual(segment.contentRange, "bytes 0-1/100")
+        XCTAssertNil(Segment(prefix: prefix, response: response, range: 0..<5))
+        XCTAssertNil(Segment(prefix: Data([1]), response: response, range: 0..<1))
+        XCTAssertNil(Segment(prefix: prefix, response: nil, range: 0..<1))
+    }
+
     private func makeDefaults() -> UserDefaults {
         let suite = "neobili.playback-bugfix-tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

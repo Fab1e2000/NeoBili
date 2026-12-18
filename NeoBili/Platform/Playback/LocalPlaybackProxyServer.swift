@@ -19,6 +19,28 @@ actor LocalPlaybackProxyServer {
         let url: URL
     }
 
+    // 只保留当前播放已下载的初始化片段，随路由一起释放。
+    struct InitSegment: Sendable {
+        let data: Data
+        let rangeHeader: String
+        let contentRange: String
+
+        init?(prefix: Data, response: HTTPURLResponse?, range: Range<UInt64>) {
+            guard let response, response.statusCode == 206,
+                  let value = response.value(forHTTPHeaderField: "Content-Range"),
+                  let total = UInt64(value.split(separator: "/").last ?? ""),
+                  total >= prefix.count, value == "bytes 0-\(prefix.count - 1)/\(total)",
+                  !range.isEmpty, range.upperBound <= prefix.count,
+                  range.upperBound - range.lowerBound <= 262_144 else { return nil }
+            data = prefix.subdata(in: Int(range.lowerBound)..<Int(range.upperBound))
+            let bounds = "\(range.lowerBound)-\(range.upperBound - 1)"
+            rangeHeader = "bytes=\(bounds)"
+            contentRange = "bytes \(bounds)/\(total)"
+        }
+    }
+
+    private typealias Track = (index: MP4SegmentIndex, segment: InitSegment?)
+
     private enum Route: Sendable {
         case dashHLS(
             masterPlaylist: Data,
@@ -27,6 +49,8 @@ actor LocalPlaybackProxyServer {
             videoURL: URL,
             audioURL: URL?,
             videoInitRange: Range<UInt64>,
+            videoInit: InitSegment?,
+            audioInit: InitSegment?,
             headers: [String: String]
         )
         case remoteMedia(url: URL, headers: [String: String], mimeType: String, isHLS: Bool)
@@ -170,13 +194,15 @@ actor LocalPlaybackProxyServer {
         headers: [String: String]
     ) async throws -> Route? {
         async let videoIndexTask = fetchSegmentIndex(for: videoURL, headers: headers)
-        async let audioIndexTask: MP4SegmentIndex? = {
+        async let audioIndexTask: Track? = {
             guard let audioURL else { return nil }
             return try await fetchSegmentIndex(for: audioURL, headers: headers)
         }()
 
-        guard let videoIndex = try await videoIndexTask else { return nil }
-        let audioIndex = try await audioIndexTask
+        guard let videoTrack = try await videoIndexTask else { return nil }
+        let audioTrack = try await audioIndexTask
+        let videoIndex = videoTrack.index
+        let audioIndex = audioTrack?.index
         if audioURL != nil, audioIndex == nil {
             return nil
         }
@@ -194,18 +220,21 @@ actor LocalPlaybackProxyServer {
             videoURL: videoURL,
             audioURL: audioURL,
             videoInitRange: videoIndex.initOffset..<(videoIndex.initOffset + videoIndex.initSize),
+            videoInit: videoTrack.segment,
+            audioInit: audioTrack?.segment,
             headers: headers
         )
     }
 
-    private func fetchSegmentIndex(for url: URL, headers: [String: String]) async throws -> MP4SegmentIndex? {
+    private func fetchSegmentIndex(for url: URL, headers: [String: String]) async throws -> Track? {
         var probeSize = 65_536
         for _ in 0..<3 {
-            let data = try await readPrefixBytes(from: url, count: probeSize, headers: headers)
+            let (data, response) = try await readPrefixBytes(from: url, count: probeSize, headers: headers)
             guard !data.isEmpty else { return nil }
             switch MP4SegmentIndexParser.parse(headerData: data) {
             case .parsed(let index):
-                return index
+                let range = index.initOffset..<(index.initOffset + index.initSize)
+                return (index, InitSegment(prefix: data, response: response, range: range))
             case .needsMoreBytes(let required):
                 guard required > data.count else { return nil }
                 probeSize = required
@@ -216,11 +245,11 @@ actor LocalPlaybackProxyServer {
         return nil
     }
 
-    private func readPrefixBytes(from url: URL, count: Int, headers: [String: String]) async throws -> Data {
+    private func readPrefixBytes(from url: URL, count: Int, headers: [String: String]) async throws -> (Data, HTTPURLResponse?) {
         if url.isFileURL {
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
-            return (try handle.read(upToCount: count)) ?? Data()
+            return ((try handle.read(upToCount: count)) ?? Data(), nil)
         }
         var request = URLRequest(url: url)
         request.setValue("bytes=0-\(max(count - 1, 0))", forHTTPHeaderField: "Range")
@@ -231,7 +260,7 @@ actor LocalPlaybackProxyServer {
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw PlayerSessionError.playbackFailed("HTTP \(http.statusCode)")
         }
-        return data
+        return (data, response as? HTTPURLResponse)
     }
 
     // MARK: - 监听器生命周期
@@ -519,7 +548,7 @@ actor LocalPlaybackProxyServer {
         let proxyPrefix = hostHeader.map { "http://\($0)/p/\(token)" } ?? "/p/\(token)"
 
         switch route {
-        case .dashHLS(let master, let videoM3U8, let audioM3U8, let videoURL, let audioURL, let videoInitRange, let headers):
+        case .dashHLS(let master, let videoM3U8, let audioM3U8, let videoURL, let audioURL, let videoInitRange, let videoInit, let audioInit, let headers):
             switch leaf {
             case "master.m3u8":
                 await sendStaticData(connection, data: master, contentType: "application/vnd.apple.mpegurl", isHead: isHead)
@@ -537,6 +566,7 @@ actor LocalPlaybackProxyServer {
                     url: videoURL,
                     headers: headers,
                     mimeType: "video/mp4",
+                    segment: videoInit,
                     rangeHeader: request.headers["range"],
                     isHead: isHead,
                     patchHEV1InitRange: videoInitRange,
@@ -549,6 +579,7 @@ actor LocalPlaybackProxyServer {
                         url: audioURL,
                         headers: headers,
                         mimeType: "audio/mp4",
+                        segment: audioInit,
                         rangeHeader: request.headers["range"],
                         isHead: isHead,
                         patchHEV1InitRange: nil,
@@ -619,12 +650,23 @@ actor LocalPlaybackProxyServer {
         url: URL,
         headers: [String: String],
         mimeType: String,
+        segment: InitSegment?,
         rangeHeader: String?,
         isHead: Bool,
         patchHEV1InitRange: Range<UInt64>?,
         upstreamSession: URLSession
     ) async {
-        if url.isFileURL {
+        if let segment, rangeHeader == segment.rangeHeader {
+            let head = [
+                "HTTP/1.1 206 Partial Content", "Content-Type: \(mimeType)",
+                "Accept-Ranges: bytes", "Content-Length: \(segment.data.count)",
+                "Content-Range: \(segment.contentRange)", "Connection: close", "", ""
+            ].joined(separator: "\r\n")
+            guard await send(connection, data: Data(head.utf8)), !isHead else { return }
+            var data = segment.data
+            if patchHEV1InitRange != nil { patchHEV1ToHVC1IfNeeded(&data) }
+            _ = await send(connection, data: data)
+        } else if url.isFileURL {
             await serveLocalFile(
                 connection: connection,
                 fileURL: url,
