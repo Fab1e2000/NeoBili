@@ -145,6 +145,9 @@ final class FloatingMiniPlayerPositionStore {
     /// 供触摸穿透层判断当前浮窗命中区域的窗口坐标矩形。
     @ObservationIgnored var currentHitRect: CGRect = .zero
 
+    /// 通过侧边过盈快捷展开时的一次性缩放起点矩形（使用一次即清空，不覆盖持久停靠记忆）。
+    @ObservationIgnored var transientExpandSourceFrame: CGRect?
+
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -196,6 +199,17 @@ struct MiniPlayerCloseZoneLayout: Equatable, Sendable {
     }
 }
 
+/// 左右侧边缘过盈拉拽（快捷回到视频页）的实时几何采样结果。
+struct MiniPlayerEdgeExpandSample: Equatable, Sendable {
+    let edge: MiniPlayerHorizontalEdge
+    /// 过盈深度归一化比例（0...1）。
+    let overdragProgress: CGFloat
+    /// 液态贴边状态下小窗卡片的中心横坐标（部分收进屏幕边缘）。
+    let tuckedCenterX: CGFloat
+    /// 小窗仍在屏幕内可见的凸出宽度（用于精准对齐液态颈部圆弧与展开图标）。
+    let visibleWidth: CGFloat
+}
+
 /// 纯值几何计算：保证悬浮小窗与视频页 `.zoom` 定位锚点在横屏、竖屏、投屏与任意角落像素级一致。
 enum FloatingMiniPlayerLayout {
     static let cornerRadius: CGFloat = 16
@@ -204,6 +218,8 @@ enum FloatingMiniPlayerLayout {
     static let defaultBottomTabBarClearance: CGFloat = 64
     static let closeCapsuleHeight: CGFloat = 44
     static let defaultCloseCapsuleSize = CGSize(width: 164, height: closeCapsuleHeight)
+    /// 左右边缘过盈蓄力触发回到视频页的保持时长（秒）。
+    static let edgeExpandHoldDuration: TimeInterval = 0.25
 
     static func size(
         forAspectRatio aspectRatio: Double?,
@@ -491,6 +507,64 @@ enum FloatingMiniPlayerLayout {
         return CGPoint(
             x: targetCenter.x + pullX,
             y: min(targetCenter.y + pullY, maxCenterY)
+        )
+    }
+
+    /// 判断拖动是否进入左右屏幕边缘的「过盈」触发区，并返回液态贴边所需的收进位置与可见宽度。
+    static func edgeExpandSample(
+        rawCenter: CGPoint,
+        fingerPoint: CGPoint,
+        cardSize: CGSize,
+        in containerSize: CGSize,
+        dragBounds: CGRect,
+        activeEdge: MiniPlayerHorizontalEdge?,
+        isArmed: Bool
+    ) -> MiniPlayerEdgeExpandSample? {
+        guard containerSize.width > 0, cardSize.width > 1, cardSize.height > 1 else { return nil }
+        let normalMinCenterX = dragBounds.minX + cardSize.width / 2
+        let normalMaxCenterX = max(normalMinCenterX, dragBounds.maxX - cardSize.width / 2)
+
+        let leadingOvershoot = normalMinCenterX - rawCenter.x
+        let trailingOvershoot = rawCenter.x - normalMaxCenterX
+
+        let candidateEdge: MiniPlayerHorizontalEdge
+        let overshoot: CGFloat
+        let nearBezel: Bool
+
+        if leadingOvershoot >= trailingOvershoot {
+            candidateEdge = .leading
+            overshoot = leadingOvershoot
+            nearBezel = fingerPoint.x <= (activeEdge == .leading ? 30 : 26)
+        } else {
+            candidateEdge = .trailing
+            overshoot = trailingOvershoot
+            nearBezel = fingerPoint.x >= containerSize.width - (activeEdge == .trailing ? 30 : 26)
+        }
+
+        let isMaintaining = activeEdge == candidateEdge
+        let isTriggered: Bool = if isMaintaining {
+            overshoot >= 8 || (overshoot >= 2 && nearBezel)
+        } else {
+            overshoot >= 24 || (overshoot >= 12 && nearBezel)
+        }
+        guard isTriggered else { return nil }
+
+        let progress = min(max((overshoot - 8) / 48, 0.25), 1.0)
+        var tuckDepth = cardSize.width * (0.14 + 0.08 * progress)
+        if isArmed {
+            // 蓄满确认时向外轻回一点，配合确认振动给出就绪反馈。
+            tuckDepth = max(cardSize.width * 0.10, tuckDepth - 6)
+        }
+        let visibleWidth = max(min(cardSize.width, 48), cardSize.width - tuckDepth)
+        let tuckedCenterX: CGFloat = switch candidateEdge {
+        case .leading: cardSize.width / 2 - tuckDepth
+        case .trailing: containerSize.width - cardSize.width / 2 + tuckDepth
+        }
+        return MiniPlayerEdgeExpandSample(
+            edge: candidateEdge,
+            overdragProgress: progress,
+            tuckedCenterX: tuckedCenterX,
+            visibleWidth: visibleWidth
         )
     }
 }

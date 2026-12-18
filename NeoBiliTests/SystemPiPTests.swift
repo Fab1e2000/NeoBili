@@ -487,6 +487,174 @@ final class SystemPiPTests: XCTestCase {
         XCTAssertTrue(castSession.isCastModeActive, "投屏小窗拖关应只收起浮窗、不中断电视投屏")
     }
 
+    func testFloatingMiniPlayerEdgeExpandGeometryPathAndHysteresis() {
+        XCTAssertEqual(FloatingMiniPlayerLayout.edgeExpandHoldDuration, 0.25, accuracy: 0.001)
+        let container = CGSize(width: 393, height: 852)
+        let cardSize = FloatingMiniPlayerLayout.size(forAspectRatio: 16.0 / 9.0, isCasting: false)
+        let zone = FloatingMiniPlayerLayout.closeZoneLayout(in: container, safeAreaTop: 59, safeAreaBottom: 34)
+        let normalMaxCenterX = zone.dragBounds.maxX - cardSize.width / 2
+        let normalMinCenterX = zone.dragBounds.minX + cardSize.width / 2
+
+        // 正常贴边停靠（无明显过盈）不触发侧边展开。
+        XCTAssertNil(
+            FloatingMiniPlayerLayout.edgeExpandSample(
+                rawCenter: CGPoint(x: normalMaxCenterX + 8, y: 360),
+                fingerPoint: CGPoint(x: 330, y: 360),
+                cardSize: cardSize,
+                in: container,
+                dragBounds: zone.dragBounds,
+                activeEdge: nil,
+                isArmed: false
+            )
+        )
+
+        // 右侧过盈超过阈值：触发 .trailing，部分收进右缘，且蓄满态略微向外回吐。
+        let chargingRight = FloatingMiniPlayerLayout.edgeExpandSample(
+            rawCenter: CGPoint(x: normalMaxCenterX + 36, y: 360),
+            fingerPoint: CGPoint(x: 375, y: 360),
+            cardSize: cardSize,
+            in: container,
+            dragBounds: zone.dragBounds,
+            activeEdge: nil,
+            isArmed: false
+        )
+        XCTAssertEqual(chargingRight?.edge, .trailing)
+        XCTAssertGreaterThan(chargingRight?.tuckedCenterX ?? 0, normalMaxCenterX)
+        XCTAssertLessThan(chargingRight?.visibleWidth ?? cardSize.width, cardSize.width)
+
+        let armedRight = FloatingMiniPlayerLayout.edgeExpandSample(
+            rawCenter: CGPoint(x: normalMaxCenterX + 36, y: 360),
+            fingerPoint: CGPoint(x: 375, y: 360),
+            cardSize: cardSize,
+            in: container,
+            dragBounds: zone.dragBounds,
+            activeEdge: .trailing,
+            isArmed: true
+        )
+        XCTAssertGreaterThan(armedRight?.visibleWidth ?? 0, chargingRight?.visibleWidth ?? 0)
+
+        // 滞回保护：激活后略微回拉（过盈 12pt）仍维持，大幅回拉到屏幕中部则退出。
+        XCTAssertNotNil(
+            FloatingMiniPlayerLayout.edgeExpandSample(
+                rawCenter: CGPoint(x: normalMaxCenterX + 12, y: 360),
+                fingerPoint: CGPoint(x: 330, y: 360),
+                cardSize: cardSize,
+                in: container,
+                dragBounds: zone.dragBounds,
+                activeEdge: .trailing,
+                isArmed: false
+            )
+        )
+        XCTAssertNil(
+            FloatingMiniPlayerLayout.edgeExpandSample(
+                rawCenter: CGPoint(x: container.width / 2, y: 360),
+                fingerPoint: CGPoint(x: container.width / 2, y: 360),
+                cardSize: cardSize,
+                in: container,
+                dragBounds: zone.dragBounds,
+                activeEdge: .trailing,
+                isArmed: true
+            )
+        )
+
+        // 左侧过盈同样对称触发。
+        let chargingLeft = FloatingMiniPlayerLayout.edgeExpandSample(
+            rawCenter: CGPoint(x: normalMinCenterX - 36, y: 360),
+            fingerPoint: CGPoint(x: 18, y: 360),
+            cardSize: cardSize,
+            in: container,
+            dragBounds: zone.dragBounds,
+            activeEdge: nil,
+            isArmed: false
+        )
+        XCTAssertEqual(chargingLeft?.edge, .leading)
+        XCTAssertLessThan(chargingLeft?.tuckedCenterX ?? normalMinCenterX, normalMinCenterX)
+    }
+
+    func testFloatingMiniPlayerEdgeOverdragChargesAndExpandsOnReleaseWhilePreservingDock() async throws {
+        let defaults = makeDefaults()
+        defaults.set(true, forKey: PlaybackWindowSettings.storageKey)
+        defaults.set(true, forKey: DetailPlaybackSettings.storageKey)
+        let store = NowPlayingStore(defaults: defaults, dependencies: .isolated(defaults: defaults))
+        defer { store.close() }
+        let castSession = CastSessionModel(service: CastService(
+            startCastingOperation: { _, _ in },
+            stopOperation: { _ in },
+            stopServerOperation: {}
+        ), pollInterval: .seconds(60), recentDefaults: nil)
+        let pipCoordinator = SystemPiPCoordinator()
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        // 预设停靠在右侧 30% 高度，验证侧边快捷展开后不覆盖原停靠记忆。
+        store.miniPlayerPosition.updateDock(edge: .trailing, verticalRatio: 0.30)
+
+        let controller = FloatingMiniPlayerWindowController()
+        controller.edgeExpandHoldDuration = 0.08
+        defer { controller.detach() }
+        controller.attach(
+            to: window,
+            store: store,
+            castSession: castSession,
+            positionStore: store.miniPlayerPosition,
+            pipCoordinator: pipCoordinator
+        )
+
+        store.open(.init(bvid: "BV1EDGEEXPAND", cid: 301, title: "侧边展开测试"), from: "card-edge")
+        let player = try XCTUnwrap(store.player)
+        player.session.onEvent?(.firstFrame)
+        player.session.onEvent?(.playing(true))
+        store.dismissVideoPage()
+        store.finishDismissal()
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(store.showsInAppMiniPlayer)
+
+        // 1. 拖入右侧过盈区但未满时长就提前松手：进入蓄力态，松手不展开。
+        controller.handleDragBegan(translation: .zero, fingerPoint: CGPoint(x: 280, y: 320))
+        controller.handleDragChanged(translation: CGPoint(x: 56, y: 0), fingerPoint: CGPoint(x: 382, y: 320))
+        XCTAssertEqual(controller.edgeExpandTestingState.phase, .charging(edge: .trailing))
+        XCTAssertFalse(controller.edgeExpandTestingState.showsExpandBadge)
+        controller.handleDragEnded(velocity: .zero, isCancelled: false)
+        XCTAssertEqual(controller.edgeExpandTestingState.phase, .idle)
+        XCTAssertFalse(store.isExpanded)
+        XCTAssertTrue(store.showsInAppMiniPlayer)
+
+        // 2. 蓄满触发确认态后再往回拉出：取消展开，松手停留在小窗。
+        controller.handleDragBegan(translation: .zero, fingerPoint: CGPoint(x: 280, y: 320))
+        controller.handleDragChanged(translation: CGPoint(x: 56, y: 0), fingerPoint: CGPoint(x: 382, y: 320))
+        try? await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(controller.edgeExpandTestingState.phase, .armed(edge: .trailing))
+        XCTAssertTrue(controller.edgeExpandTestingState.showsExpandBadge)
+        controller.handleDragChanged(translation: CGPoint(x: -90, y: 0), fingerPoint: CGPoint(x: 190, y: 320))
+        XCTAssertEqual(controller.edgeExpandTestingState.phase, .idle)
+        XCTAssertFalse(controller.edgeExpandTestingState.showsExpandBadge)
+        controller.handleDragEnded(velocity: .zero, isCancelled: false)
+        XCTAssertFalse(store.isExpanded)
+        XCTAssertTrue(store.showsInAppMiniPlayer)
+
+        // 3. 拖入左侧过盈区并坚持至蓄满后松手：展开回到视频页，且保留原有右侧 30% 停靠记忆。
+        store.miniPlayerPosition.updateDock(edge: .trailing, verticalRatio: 0.30)
+        controller.handleDragBegan(translation: .zero, fingerPoint: CGPoint(x: 280, y: 320))
+        controller.handleDragChanged(translation: CGPoint(x: -340, y: 40), fingerPoint: CGPoint(x: 12, y: 360))
+        XCTAssertEqual(controller.edgeExpandTestingState.phase, .charging(edge: .leading))
+        try? await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(controller.edgeExpandTestingState.phase, .armed(edge: .leading))
+        controller.handleDragEnded(velocity: .zero, isCancelled: false)
+
+        XCTAssertTrue(store.isExpanded)
+        XCTAssertFalse(store.showsInAppMiniPlayer)
+        XCTAssertNotNil(store.miniPlayerPosition.transientExpandSourceFrame)
+        XCTAssertEqual(store.miniPlayerPosition.edge, .trailing)
+        XCTAssertEqual(store.miniPlayerPosition.verticalRatio, 0.30, accuracy: 0.001)
+    }
+
     func testPlayerVideoOutputStateArbitratesBackgroundAudioAndPiP() {
         var state = PlayerVideoOutputState()
         XCTAssertTrue(state.isMetalVideoEnabled)

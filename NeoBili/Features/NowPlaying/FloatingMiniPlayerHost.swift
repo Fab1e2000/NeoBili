@@ -1,3 +1,4 @@
+import CoreHaptics
 import SwiftUI
 import UIKit
 
@@ -25,10 +26,36 @@ final class FloatingMiniPlayerWindowController: NSObject {
     private var keyboardObservers: [NSObjectProtocol] = []
     private var windowSublayersObservation: NSKeyValueObservation?
 
+    /// 左右边缘过盈快捷回到视频页的状态。
+    enum EdgeExpandPhase: Equatable {
+        case idle
+        case charging(edge: MiniPlayerHorizontalEdge)
+        case armed(edge: MiniPlayerHorizontalEdge)
+
+        var edge: MiniPlayerHorizontalEdge? {
+            switch self {
+            case .idle: nil
+            case .charging(let edge), .armed(let edge): edge
+            }
+        }
+
+        var isArmed: Bool {
+            if case .armed = self { return true }
+            return false
+        }
+    }
+
+    /// 供测试加速验证的蓄力时长（生产默认 0.5 秒）。
+    var edgeExpandHoldDuration: TimeInterval = FloatingMiniPlayerLayout.edgeExpandHoldDuration
+
     /// 拖动状态（仅在 UIKit 层更新，绝不触发 SwiftUI 刷新）。
     private var isDragging = false
     private var isCloseZoneArmed = false
     private var isClosingByDrag = false
+    private var edgeExpandPhase: EdgeExpandPhase = .idle
+    private var lastEdgeExpandSample: MiniPlayerEdgeExpandSample?
+    private var edgeExpandWorkItem: DispatchWorkItem?
+    private let edgeExpandHaptics = EdgeExpandHapticsController()
     private var dragStartCenter: CGPoint = .zero
     private var lastMagneticTarget: CGPoint = .zero
     private var lastDisarmTimestamp: CFTimeInterval = 0
@@ -141,6 +168,7 @@ final class FloatingMiniPlayerWindowController: NSObject {
         guard let overlayView else { return }
         guard visuallyActive else {
             cancelPendingDragClose()
+            cancelEdgeExpand(animated: false)
             isDragging = false
             isCloseZoneArmed = false
             closeZoneView?.setVisible(false, animated: false)
@@ -229,6 +257,7 @@ final class FloatingMiniPlayerWindowController: NSObject {
         windowSublayersObservation = nil
         removeKeyboardObservers()
         cancelPendingDragClose()
+        cancelEdgeExpand(animated: false)
         positionStore?.keyboardOverlap = 0
         positionStore = nil
         store = nil
@@ -252,6 +281,19 @@ final class FloatingMiniPlayerWindowController: NSObject {
         pendingDragCloseWorkItem?.cancel()
         pendingDragCloseWorkItem = nil
         isClosingByDrag = false
+    }
+
+    private func cancelEdgeExpand(animated: Bool) {
+        edgeExpandWorkItem?.cancel()
+        edgeExpandWorkItem = nil
+        edgeExpandHaptics.cancel()
+        let hadEdgeState = edgeExpandPhase != .idle
+        edgeExpandPhase = .idle
+        lastEdgeExpandSample = nil
+        if hadEdgeState {
+            cardContainerView?.setEdgeMerge(nil, animated: animated)
+            closeZoneView?.setSubdued(false, animated: animated)
+        }
     }
 
     // MARK: - 原生布局与拖动
@@ -400,6 +442,8 @@ final class FloatingMiniPlayerWindowController: NSObject {
         }
         isDragging = true
         isCloseZoneArmed = false
+        cancelEdgeExpand(animated: false)
+        edgeExpandHaptics.prepare()
         lastDisarmTimestamp = 0
         lastMagneticTarget = .zero
 
@@ -416,23 +460,13 @@ final class FloatingMiniPlayerWindowController: NSObject {
         let isCasting = castSession?.isCastModeActive == true
         if let closeZoneView {
             closeZoneView.applyStyle(isCasting: isCasting, isArmed: false, animated: false)
+            closeZoneView.setSubdued(false, animated: false)
             syncCloseZonePosition(animated: false)
             closeZoneView.setVisible(true, animated: !UIAccessibility.isReduceMotionEnabled)
         }
 
-        if UIAccessibility.isReduceMotionEnabled {
-            card.transform = CGAffineTransform(scaleX: 1.03, y: 1.03)
-            card.setDimmed(false)
-        } else {
-            UIView.animate(
-                withDuration: 0.16,
-                delay: 0,
-                options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
-            ) {
-                card.transform = CGAffineTransform(scaleX: 1.03, y: 1.03)
-                card.setDimmed(false)
-            }
-        }
+        card.transform = .identity
+        card.setDimmed(false)
         let rawCenter = CGPoint(x: dragStartCenter.x + translation.x, y: dragStartCenter.y + translation.y)
         card.center = FloatingMiniPlayerLayout.clampedCenter(
             rawCenter,
@@ -460,6 +494,9 @@ final class FloatingMiniPlayerWindowController: NSObject {
 
         if nextArmed != isCloseZoneArmed {
             isCloseZoneArmed = nextArmed
+            if nextArmed {
+                cancelEdgeExpand(animated: !reduceMotion)
+            }
             closeZoneView?.applyStyle(isCasting: isCasting, isArmed: nextArmed, animated: !reduceMotion)
 
             if nextArmed {
@@ -502,7 +539,7 @@ final class FloatingMiniPlayerWindowController: NSObject {
                 }
                 let applyDisarmed: () -> Void = {
                     card.center = clampedDragCenter
-                    card.transform = CGAffineTransform(scaleX: 1.03, y: 1.03)
+                    card.transform = .identity
                     card.setDimmed(false)
                 }
                 if reduceMotion {
@@ -544,18 +581,176 @@ final class FloatingMiniPlayerWindowController: NSObject {
                     }
                 }
             }
-        } else {
-            if !reduceMotion, CACurrentMediaTime() - lastDisarmTimestamp < 0.20 {
-                UIView.animate(
-                    withDuration: 0.08,
-                    delay: 0,
-                    options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]
-                ) {
-                    card.center = clampedDragCenter
+            return
+        }
+
+        // 非底部关闭激活态时，检测左右屏幕边缘过盈拉拽（液态贴边蓄力 0.5 秒后松手回到视频页）。
+        let edgeSample = FloatingMiniPlayerLayout.edgeExpandSample(
+            rawCenter: rawCenter,
+            fingerPoint: fingerPoint,
+            cardSize: card.bounds.size,
+            in: geometry.containerSize,
+            dragBounds: geometry.closeZone.dragBounds,
+            activeEdge: edgeExpandPhase.edge,
+            isArmed: edgeExpandPhase.isArmed
+        )
+
+        if let sample = edgeSample {
+            let clampedVertical = FloatingMiniPlayerLayout.clampedCenter(
+                rawCenter,
+                cardSize: card.bounds.size,
+                in: geometry.activeBounds
+            ).y
+            let targetCenter = CGPoint(x: sample.tuckedCenterX, y: clampedVertical)
+            let previousEdge = edgeExpandPhase.edge
+            lastEdgeExpandSample = sample
+
+            if previousEdge != sample.edge {
+                // 刚进入左/右侧过盈：启动连续微振与 0.5 秒蓄力计时，卡片平滑融入屏幕边缘形成液态贴边。
+                edgeExpandWorkItem?.cancel()
+                edgeExpandWorkItem = nil
+                edgeExpandPhase = .charging(edge: sample.edge)
+                let holdDuration = edgeExpandHoldDuration
+                edgeExpandHaptics.startCharging(duration: holdDuration)
+                closeZoneView?.setSubdued(true, animated: !reduceMotion)
+
+                let targetEdge = sample.edge
+                let work = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.completeEdgeExpandCharge(for: targetEdge)
+                    }
+                }
+                edgeExpandWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + holdDuration, execute: work)
+
+                if let presentationCenter = card.layer.presentation()?.position {
+                    card.layer.removeAnimation(forKey: "position")
+                    card.center = presentationCenter
+                }
+                card.setEdgeMerge(
+                    .init(edge: sample.edge, visibleWidth: sample.visibleWidth, isArmed: false),
+                    animated: !reduceMotion
+                )
+                let applyEnter: () -> Void = {
+                    card.center = targetCenter
+                    card.transform = .identity
+                }
+                if reduceMotion {
+                    applyEnter()
+                } else {
+                    UIView.animate(
+                        withDuration: 0.26,
+                        delay: 0,
+                        usingSpringWithDamping: 0.82,
+                        initialSpringVelocity: 0,
+                        options: [.allowUserInteraction, .beginFromCurrentState],
+                        animations: applyEnter
+                    )
                 }
             } else {
+                card.setEdgeMerge(
+                    .init(edge: sample.edge, visibleWidth: sample.visibleWidth, isArmed: edgeExpandPhase.isArmed),
+                    animated: false
+                )
+                if reduceMotion {
+                    card.center = targetCenter
+                } else {
+                    UIView.animate(
+                        withDuration: 0.10,
+                        delay: 0,
+                        options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]
+                    ) {
+                        card.center = targetCenter
+                    }
+                }
+            }
+            return
+        }
+
+        if edgeExpandPhase != .idle {
+            // 从边缘过盈区往回拉出：立刻停止微振并取消计时，平滑恢复普通圆角悬浮小窗。
+            cancelEdgeExpand(animated: !reduceMotion)
+            lastDisarmTimestamp = CACurrentMediaTime()
+            if let presentationCenter = card.layer.presentation()?.position {
+                card.layer.removeAnimation(forKey: "position")
+                card.center = presentationCenter
+            }
+            let applyExit: () -> Void = {
+                card.center = clampedDragCenter
+                card.transform = .identity
+                card.setDimmed(false)
+            }
+            if reduceMotion {
+                applyExit()
+            } else {
+                UIView.animate(
+                    withDuration: 0.24,
+                    delay: 0,
+                    usingSpringWithDamping: 0.84,
+                    initialSpringVelocity: 0,
+                    options: [.allowUserInteraction, .beginFromCurrentState],
+                    animations: applyExit
+                )
+            }
+            return
+        }
+
+        if !reduceMotion, CACurrentMediaTime() - lastDisarmTimestamp < 0.20 {
+            UIView.animate(
+                withDuration: 0.08,
+                delay: 0,
+                options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]
+            ) {
                 card.center = clampedDragCenter
             }
+        } else {
+            card.center = clampedDragCenter
+        }
+    }
+
+    private func completeEdgeExpandCharge(for edge: MiniPlayerHorizontalEdge) {
+        guard isDragging,
+              !isClosingByDrag,
+              !isCloseZoneArmed,
+              edgeExpandPhase == .charging(edge: edge),
+              let card = cardContainerView,
+              let geometry = currentGeometry() else {
+            return
+        }
+        edgeExpandWorkItem = nil
+        edgeExpandPhase = .armed(edge: edge)
+        edgeExpandHaptics.fireConfirmation()
+
+        let baseWidth = card.bounds.size.width
+        let progress = lastEdgeExpandSample?.overdragProgress ?? 0.6
+        let armedTuckDepth = max(baseWidth * 0.10, baseWidth * (0.14 + 0.08 * progress) - 6)
+        let armedVisibleWidth = max(min(baseWidth, 48), baseWidth - armedTuckDepth)
+        let armedCenterX: CGFloat = switch edge {
+        case .leading: baseWidth / 2 - armedTuckDepth
+        case .trailing: geometry.containerSize.width - baseWidth / 2 + armedTuckDepth
+        }
+        let targetCenter = CGPoint(x: armedCenterX, y: card.center.y)
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+
+        card.setEdgeMerge(
+            .init(edge: edge, visibleWidth: armedVisibleWidth, isArmed: true),
+            animated: !reduceMotion
+        )
+        let applyArmed: () -> Void = {
+            card.center = targetCenter
+            card.transform = .identity
+        }
+        if reduceMotion {
+            applyArmed()
+        } else {
+            UIView.animate(
+                withDuration: 0.26,
+                delay: 0,
+                usingSpringWithDamping: 0.72,
+                initialSpringVelocity: 0,
+                options: [.allowUserInteraction, .beginFromCurrentState],
+                animations: applyArmed
+            )
         }
     }
 
@@ -564,13 +759,30 @@ final class FloatingMiniPlayerWindowController: NSObject {
             return
         }
 
-        let wasArmed = isCloseZoneArmed
+        let wasCloseArmed = isCloseZoneArmed
+        let wasEdgeArmed = edgeExpandPhase.isArmed
+        let wasEdgeCharging = edgeExpandPhase != .idle && !wasEdgeArmed
         isDragging = false
         isCloseZoneArmed = false
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         closeZoneView?.setVisible(false, animated: !reduceMotion)
+        cancelEdgeExpand(animated: !reduceMotion)
 
-        if wasArmed, !isCancelled {
+        if wasEdgeArmed, !isCancelled {
+            // 侧边过盈已蓄满并正常松手：不覆盖原有停靠记忆，从当前侧边凸出矩形直接展开回到视频页。
+            let currentFrame = card.frame
+            let visibleSource = currentFrame.intersection(CGRect(origin: .zero, size: geometry.containerSize))
+            if !visibleSource.isNull, visibleSource.width > 20, visibleSource.height > 20 {
+                positionStore.transientExpandSourceFrame = visibleSource
+            }
+            card.transform = .identity
+            card.alpha = 1
+            card.setDimmed(false)
+            store?.expandFromMiniPlayer()
+            return
+        }
+
+        if wasCloseArmed, !isCancelled {
             // 拖入底部关闭区并正常松手：不覆盖先前记忆的停靠位置，向胶囊缩没淡出后执行关闭。
             isClosingByDrag = true
             overlayView?.isCardInteractive = false
@@ -610,8 +822,8 @@ final class FloatingMiniPlayerWindowController: NSObject {
             return
         }
 
-        if wasArmed, isCancelled {
-            // 拖入关闭区期间被系统中断：不关闭，也不覆盖原有停靠记忆，平滑弹回原停靠位置。
+        if (wasCloseArmed || wasEdgeArmed || wasEdgeCharging), isCancelled {
+            // 拖入关闭或侧边过盈区期间被系统中断：不关闭也不展开，平滑弹回原停靠位置。
             let targetFrame = geometry.targetFrame
             let targetCenter = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
             positionStore.currentHitRect = targetFrame
@@ -680,13 +892,20 @@ final class FloatingMiniPlayerWindowController: NSObject {
         }
     }
 
-    /// 供测试验证当前关闭区状态与文案。
+    /// 供测试验证当前关闭区与侧边展开状态。
     var closeZoneTestingState: (isVisible: Bool, isArmed: Bool, title: String?, center: CGPoint) {
         (
             closeZoneView?.isVisibleState ?? false,
             isCloseZoneArmed,
             closeZoneView?.currentTitle,
             closeZoneView?.center ?? .zero
+        )
+    }
+
+    var edgeExpandTestingState: (phase: EdgeExpandPhase, showsExpandBadge: Bool) {
+        (
+            edgeExpandPhase,
+            cardContainerView?.isExpandBadgeVisible ?? false
         )
     }
 
@@ -752,10 +971,23 @@ final class FloatingMiniPlayerWindowController: NSObject {
     // MARK: - 容器视图
 
     private final class FloatingMiniCardContainerView: UIView {
+        struct EdgeMergeVisualState: Equatable {
+            let edge: MiniPlayerHorizontalEdge
+            let visibleWidth: CGFloat
+            let isArmed: Bool
+        }
+
         let clipView = UIView()
         private let dimOverlayView = UIView()
+        private let expandBadgeView = UIView()
+        private let expandIconView = UIImageView()
         private let cornerRadius: CGFloat
         private var lastShadowBounds: CGRect = .zero
+        private var edgeMergeState: EdgeMergeVisualState?
+
+        var isExpandBadgeVisible: Bool {
+            edgeMergeState?.isArmed == true && expandBadgeView.alpha > 0.5
+        }
 
         init(cornerRadius: CGFloat) {
             self.cornerRadius = cornerRadius
@@ -782,6 +1014,25 @@ final class FloatingMiniPlayerWindowController: NSObject {
             dimOverlayView.frame = clipView.bounds
             dimOverlayView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             clipView.addSubview(dimOverlayView)
+
+            expandBadgeView.isUserInteractionEnabled = false
+            expandBadgeView.backgroundColor = UIColor.white.withAlphaComponent(0.24)
+            expandBadgeView.layer.cornerRadius = 20
+            expandBadgeView.layer.cornerCurve = .continuous
+            expandBadgeView.layer.borderWidth = 0.6
+            expandBadgeView.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+            expandBadgeView.bounds = CGRect(x: 0, y: 0, width: 40, height: 40)
+            expandBadgeView.alpha = 0
+            expandBadgeView.transform = CGAffineTransform(scaleX: 0.65, y: 0.65)
+            expandBadgeView.accessibilityIdentifier = "miniPlayer.edgeExpandBadge"
+
+            let iconConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+            expandIconView.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right", withConfiguration: iconConfig)
+            expandIconView.tintColor = .white
+            expandIconView.contentMode = .scaleAspectFit
+            expandIconView.frame = CGRect(x: 10, y: 10, width: 20, height: 20)
+            expandBadgeView.addSubview(expandIconView)
+            clipView.addSubview(expandBadgeView)
         }
 
         @available(*, unavailable)
@@ -794,7 +1045,64 @@ final class FloatingMiniPlayerWindowController: NSObject {
         }
 
         func setDimmed(_ dimmed: Bool) {
+            guard edgeMergeState == nil else { return }
             dimOverlayView.alpha = dimmed ? 0.36 : 0
+        }
+
+        func setEdgeMerge(_ state: EdgeMergeVisualState?, animated: Bool) {
+            let previous = edgeMergeState
+            edgeMergeState = state
+
+            guard let state else {
+                guard previous != nil else { return }
+                let applyReset: () -> Void = {
+                    self.dimOverlayView.alpha = 0
+                    self.expandBadgeView.alpha = 0
+                    self.expandBadgeView.transform = CGAffineTransform(scaleX: 0.65, y: 0.65)
+                }
+                if animated {
+                    UIView.animate(
+                        withDuration: 0.20,
+                        delay: 0,
+                        options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState],
+                        animations: applyReset
+                    )
+                } else {
+                    applyReset()
+                }
+                return
+            }
+
+            let badgeCenterX: CGFloat = switch state.edge {
+            case .trailing: min(bounds.width - 24, max(24, state.visibleWidth / 2))
+            case .leading: max(24, min(bounds.width - 24, bounds.width - state.visibleWidth / 2))
+            }
+            expandBadgeView.center = CGPoint(x: badgeCenterX, y: bounds.midY)
+
+            let dimAlpha: CGFloat = state.isArmed ? 0.38 : 0.18
+            let badgeAlpha: CGFloat = state.isArmed ? 1 : 0
+            let badgeTransform: CGAffineTransform = state.isArmed
+                ? .identity
+                : CGAffineTransform(scaleX: 0.65, y: 0.65)
+
+            let applyState: () -> Void = {
+                self.dimOverlayView.alpha = dimAlpha
+                self.expandBadgeView.alpha = badgeAlpha
+                self.expandBadgeView.transform = badgeTransform
+            }
+
+            if animated {
+                UIView.animate(
+                    withDuration: state.isArmed ? 0.24 : 0.18,
+                    delay: 0,
+                    usingSpringWithDamping: state.isArmed ? 0.72 : 0.88,
+                    initialSpringVelocity: 0,
+                    options: [.allowUserInteraction, .beginFromCurrentState],
+                    animations: applyState
+                )
+            } else {
+                applyState()
+            }
         }
 
         override func layoutSubviews() {
@@ -804,6 +1112,13 @@ final class FloatingMiniPlayerWindowController: NSObject {
             }
             if dimOverlayView.frame != clipView.bounds {
                 dimOverlayView.frame = clipView.bounds
+            }
+            if let state = edgeMergeState {
+                let badgeCenterX: CGFloat = switch state.edge {
+                case .trailing: min(bounds.width - 24, max(24, state.visibleWidth / 2))
+                case .leading: max(24, min(bounds.width - 24, bounds.width - state.visibleWidth / 2))
+                }
+                expandBadgeView.center = CGPoint(x: badgeCenterX, y: bounds.midY)
             }
             if lastShadowBounds != bounds {
                 let previousPath = layer.shadowPath
@@ -823,6 +1138,138 @@ final class FloatingMiniPlayerWindowController: NSObject {
         }
     }
 
+    /// 左右边缘过盈蓄力时的连续微振与蓄满确认振动控制器：
+    /// 优先使用 `CHHapticEngine(playsHapticsOnly: true)` 避免干扰视频音频会话，不支持硬件触感时平滑回退。
+    @MainActor
+    private final class EdgeExpandHapticsController {
+        private var engine: CHHapticEngine?
+        private var chargingPlayer: CHHapticPatternPlayer?
+        private var fallbackTimer: Timer?
+        private var fallbackStep = 0
+
+        func prepare() {
+            guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
+            _ = try? ensureEngine()
+        }
+
+        func startCharging(duration: TimeInterval) {
+            cancel()
+            guard duration > 0 else { return }
+
+            if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+                do {
+                    let engine = try ensureEngine()
+                    // CoreHaptics 动态参数语义：intensityControl 为乘法系数（0...1），sharpnessControl 为增量偏移（-1...1）。
+                    // 基准 intensity 设为 1.0，由曲线精准控制 0.22 -> 0.42 的轻柔渐强；
+                    // 实际锐度控制在 0.14 -> 0.28 的低频丝滑区间，避免高频蜂鸣感，并与蓄满清脆确认振形成清晰反差。
+                    let continuous = CHHapticEvent(
+                        eventType: .hapticContinuous,
+                        parameters: [
+                            CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
+                            CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.14),
+                            CHHapticEventParameter(parameterID: .attackTime, value: 0.03),
+                            CHHapticEventParameter(parameterID: .releaseTime, value: 0.03)
+                        ],
+                        relativeTime: 0,
+                        duration: duration
+                    )
+                    let intensityCurve = CHHapticParameterCurve(
+                        parameterID: .hapticIntensityControl,
+                        controlPoints: [
+                            .init(relativeTime: 0, value: 0.22),
+                            .init(relativeTime: duration, value: 0.42)
+                        ],
+                        relativeTime: 0
+                    )
+                    let sharpnessCurve = CHHapticParameterCurve(
+                        parameterID: .hapticSharpnessControl,
+                        controlPoints: [
+                            .init(relativeTime: 0, value: 0.0),
+                            .init(relativeTime: duration, value: 0.14)
+                        ],
+                        relativeTime: 0
+                    )
+                    let pattern = try CHHapticPattern(
+                        events: [continuous],
+                        parameterCurves: [intensityCurve, sharpnessCurve]
+                    )
+                    let player = try engine.makePlayer(with: pattern)
+                    try player.start(atTime: CHHapticTimeImmediate)
+                    chargingPlayer = player
+                    return
+                } catch {
+                    // 硬件引擎启动失败时自动回退到轻量分段冲击，保证触感不中断。
+                }
+            }
+
+            let soft = UIImpactFeedbackGenerator(style: .soft)
+            soft.prepare()
+            soft.impactOccurred(intensity: 0.28)
+            fallbackStep = 1
+            let totalSteps = max(1, Int(duration / 0.055))
+            fallbackTimer = Timer.scheduledTimer(withTimeInterval: 0.055, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let progress = min(1, CGFloat(self.fallbackStep) / CGFloat(totalSteps))
+                    self.fallbackStep += 1
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.28 + 0.18 * progress)
+                }
+            }
+        }
+
+        func fireConfirmation() {
+            cancel()
+            if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+                do {
+                    let engine = try ensureEngine()
+                    let pop = CHHapticEvent(
+                        eventType: .hapticTransient,
+                        parameters: [
+                            CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.88),
+                            CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.65)
+                        ],
+                        relativeTime: 0
+                    )
+                    let pattern = try CHHapticPattern(events: [pop], parameters: [])
+                    let player = try engine.makePlayer(with: pattern)
+                    try player.start(atTime: CHHapticTimeImmediate)
+                    return
+                } catch {
+                    // 回退至刚性冲击反馈。
+                }
+            }
+            UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.9)
+        }
+
+        func cancel() {
+            fallbackTimer?.invalidate()
+            fallbackTimer = nil
+            fallbackStep = 0
+            if let player = chargingPlayer {
+                try? player.stop(atTime: CHHapticTimeImmediate)
+                chargingPlayer = nil
+            }
+        }
+
+        private func ensureEngine() throws -> CHHapticEngine {
+            if let engine {
+                try engine.start()
+                return engine
+            }
+            let newEngine = try CHHapticEngine()
+            newEngine.playsHapticsOnly = true
+            newEngine.isAutoShutdownEnabled = true
+            newEngine.resetHandler = { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.chargingPlayer = nil
+                }
+            }
+            try newEngine.start()
+            engine = newEngine
+            return newEngine
+        }
+    }
+
     private final class FloatingMiniCloseZoneView: UIView {
         private let effectView: UIVisualEffectView
         private let iconView = UIImageView()
@@ -830,6 +1277,7 @@ final class FloatingMiniPlayerWindowController: NSObject {
         private let contentStack = UIStackView()
         private var isArmed = false
         private var isCasting = false
+        private var isSubdued = false
         private(set) var isVisibleState = false
 
         var currentTitle: String? { titleLabel.text }
@@ -972,9 +1420,30 @@ final class FloatingMiniPlayerWindowController: NSObject {
             }
         }
 
+        func setSubdued(_ subdued: Bool, animated: Bool) {
+            guard isSubdued != subdued else { return }
+            isSubdued = subdued
+            guard isVisibleState else { return }
+            let targetAlpha: CGFloat = subdued ? 0.32 : 1
+            if animated {
+                UIView.animate(
+                    withDuration: 0.20,
+                    delay: 0,
+                    options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    self.alpha = targetAlpha
+                }
+            } else {
+                alpha = targetAlpha
+            }
+        }
+
         func setVisible(_ visible: Bool, animated: Bool) {
             isVisibleState = visible
-            let targetAlpha: CGFloat = visible ? 1 : 0
+            if !visible {
+                isSubdued = false
+            }
+            let targetAlpha: CGFloat = visible ? (isSubdued ? 0.32 : 1) : 0
             let targetTransform: CGAffineTransform = visible
                 ? (isArmed ? CGAffineTransform(scaleX: 1.08, y: 1.08) : .identity)
                 : Self.hiddenTransform

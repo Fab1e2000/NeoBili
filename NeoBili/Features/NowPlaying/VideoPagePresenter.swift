@@ -521,17 +521,23 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
         let safeTop = container.window?.safeAreaInsets.top ?? container.safeAreaInsets.top
         let safeBottom = container.window?.safeAreaInsets.bottom ?? container.safeAreaInsets.bottom
         let containerSize = container.window?.bounds.size ?? container.bounds.size
-        let targetFrame = FloatingMiniPlayerLayout.frame(
-            edge: nowPlaying.miniPlayerPosition.edge,
-            verticalRatio: nowPlaying.miniPlayerPosition.verticalRatio,
-            in: containerSize,
-            safeAreaTop: safeTop,
-            safeAreaBottom: safeBottom,
-            aspectRatio: nowPlaying.miniPlayerAspectRatio,
-            isCasting: nowPlaying.isCastingActive,
-            sizePreset: nowPlaying.miniPlayerPosition.sizePreset,
-            keyboardOverlap: nowPlaying.miniPlayerPosition.keyboardOverlap
-        )
+        let targetFrame: CGRect
+        if let transientFrame = nowPlaying.miniPlayerPosition.transientExpandSourceFrame {
+            nowPlaying.miniPlayerPosition.transientExpandSourceFrame = nil
+            targetFrame = transientFrame
+        } else {
+            targetFrame = FloatingMiniPlayerLayout.frame(
+                edge: nowPlaying.miniPlayerPosition.edge,
+                verticalRatio: nowPlaying.miniPlayerPosition.verticalRatio,
+                in: containerSize,
+                safeAreaTop: safeTop,
+                safeAreaBottom: safeBottom,
+                aspectRatio: nowPlaying.miniPlayerAspectRatio,
+                isCasting: nowPlaying.isCastingActive,
+                sizePreset: nowPlaying.miniPlayerPosition.sizePreset,
+                keyboardOverlap: nowPlaying.miniPlayerPosition.keyboardOverlap
+            )
+        }
         if miniPlayerZoomAnchorView.superview !== container {
             miniPlayerZoomAnchorView.removeFromSuperview()
             container.insertSubview(miniPlayerZoomAnchorView, at: 0)
