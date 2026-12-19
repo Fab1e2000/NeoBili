@@ -37,14 +37,14 @@ private struct LiveRoomCardContent: View, Equatable {
                                 .fixedSize()
                         }
                     }
-                    .font(.app(.caption2))
+                    .font(.app(.caption2, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(7)
                 }
 
             VStack(alignment: .leading, spacing: 7) {
                 Text(room.title.isEmpty ? String(localized: "直播间 \(room.roomID)") : room.title)
-                    .font(.app(.subheadline, weight: .semibold))
+                    .font(.app(.subheadline, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(2, reservesSpace: true)
 

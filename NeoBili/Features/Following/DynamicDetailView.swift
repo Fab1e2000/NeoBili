@@ -177,7 +177,7 @@ struct DynamicDetailView: View {
                 )
 
                 Text(video.title)
-                    .font(.app(.subheadline, weight: .semibold))
+                    .font(.app(.subheadline, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)

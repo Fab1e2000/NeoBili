@@ -180,7 +180,7 @@ struct NativeHomeVideoCard: UIViewRepresentable {
             }
             let fontSize = PreparedTitle.fontSize(for: dynamicTypeSize)
             let metrics = PreparedTitle.metrics(fontSize: fontSize)
-            let titleFont = AppFont.uiFont(ofSize: fontSize, weight: .semibold)
+            let titleFont = AppFont.uiFont(ofSize: fontSize, weight: .medium)
             let titleLineHeight = max(titleFont.lineHeight, CJKTextMetrics.metrics(for: titleFont).lineHeight)
             titleHeight = video.isLargeRecommendationCard ? ceil(titleLineHeight) : (metrics?.boxHeight ?? 40)
             fallbackTitle.numberOfLines = video.isLargeRecommendationCard ? 1 : 2
@@ -199,7 +199,7 @@ struct NativeHomeVideoCard: UIViewRepresentable {
                 title.isHidden = true
                 fallbackTitle.isHidden = false
                 fallbackTitle.attributedText = nil
-                fallbackTitle.font = AppFont.uiFont(ofSize: fontSize, weight: .semibold)
+                fallbackTitle.font = AppFont.uiFont(ofSize: fontSize, weight: .medium)
                 fallbackTitle.text = video.title
             } else if PreparedTitle.supports(video.title),
                let key = PreparedTitle.Key(title: video.title, width: titleWidth, fontSize: fontSize, scale: scale),
@@ -214,7 +214,7 @@ struct NativeHomeVideoCard: UIViewRepresentable {
                 if let metrics {
                     fallbackTitle.attributedText = PreparedTitle.fixedLineHeightTitle(video.title, fontSize: fontSize, metrics: metrics)
                 } else {
-                    fallbackTitle.font = AppFont.uiFont(ofSize: fontSize, weight: .semibold)
+                    fallbackTitle.font = AppFont.uiFont(ofSize: fontSize, weight: .medium)
                     fallbackTitle.text = video.title
                 }
             }

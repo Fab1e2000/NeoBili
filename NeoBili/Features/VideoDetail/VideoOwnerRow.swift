@@ -27,7 +27,7 @@ struct VideoOwnerRow: View {
                         .clipShape(Circle())
                     VStack(alignment: .leading, spacing: 2) {
                         Text(owner.name)
-                            .font(.app(.subheadline, weight: .semibold))
+                            .font(.app(.subheadline, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         if let subtitle {

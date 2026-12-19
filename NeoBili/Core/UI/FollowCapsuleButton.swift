@@ -42,11 +42,14 @@ struct FollowCapsuleButton: View {
     private var capsuleHeight: CGFloat { compact ? compactHeight : regularHeight }
     private var horizontalPadding: CGFloat { compact ? 11 : 14 }
     private var minCapsuleWidth: CGFloat { compact ? 64 : 76 }
+    private var isEmphasized: Bool { phase == .notFollowing }
     private var labelFont: Font {
-        compact ? .app(.footnote, weight: .medium) : .app(.subheadline, weight: .semibold)
+        let weight: Font.Weight = isEmphasized ? .medium : .regular
+        return compact ? .app(.footnote, weight: weight) : .app(.subheadline, weight: weight)
     }
     private var iconFont: Font {
-        compact ? .app(.caption2, weight: .semibold) : .app(.caption, weight: .semibold)
+        let weight: Font.Weight = isEmphasized ? .semibold : .medium
+        return compact ? .app(.caption2, weight: weight) : .app(.caption, weight: weight)
     }
     private var morphAnimation: Animation? {
         reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0)

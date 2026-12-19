@@ -467,7 +467,7 @@ private final class CommentLabelButton: UIControl {
             return image
         }
         let configuration = trailing
-            ? UIImage.SymbolConfiguration(pointSize: symbolSide, weight: .semibold)
+            ? UIImage.SymbolConfiguration(pointSize: symbolSide, weight: .medium)
             : UIImage.SymbolConfiguration(font: font)
         guard let image = UIImage(systemName: symbol, withConfiguration: configuration) else { return nil }
         symbolCache[key] = image

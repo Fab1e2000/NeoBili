@@ -161,7 +161,7 @@ struct SearchPage: View {
                     Button { onSubmit(item.keyword) } label: {
                         HStack(alignment: .firstTextBaseline, spacing: HotSearchRowMetrics.rankSpacing) {
                             Text(String(index + 1))
-                                .font(.app(.subheadline, weight: index < 3 ? .bold : .medium))
+                                .font(.app(.subheadline, weight: index < 3 ? .semibold : .regular))
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .foregroundStyle(index < 3 ? themeColor : Color.secondary)
@@ -243,7 +243,7 @@ struct SearchPage: View {
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
-            .font(.app(.headline))
+            .font(.app(.subheadline, weight: .semibold))
             .foregroundStyle(.primary)
     }
 }

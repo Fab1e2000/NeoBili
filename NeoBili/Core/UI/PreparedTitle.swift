@@ -64,7 +64,7 @@ enum PreparedTitle {
         let size = fontSize(for: dynamicTypeSize)
         if metrics(fontSize: size) == nil {
             func swiftUIHeight(_ text: String) -> CGFloat {
-                UIHostingController(rootView: Text(text).font(.app(.subheadline, weight: .semibold))
+                UIHostingController(rootView: Text(text).font(.app(.subheadline, weight: .medium))
                     .environment(\.dynamicTypeSize, dynamicTypeSize))
                     .sizeThatFits(in: CGSize(width: 1_000, height: 1_000)).height
             }
@@ -111,7 +111,7 @@ enum PreparedTitle {
     /// 锁死行高会把首行基线整体下压约 `boxHeight / 2 - font.lineHeight`，含 emoji 的标题
     /// 就会比旁边预渲染的位图标题低 1–2pt。行距只影响第二行，首行基线与位图一致。
     static func fixedLineHeightTitle(_ title: String, fontSize: CGFloat, metrics: Metrics) -> NSAttributedString {
-        let font = AppFont.uiFont(ofSize: fontSize, weight: .semibold)
+        let font = AppFont.uiFont(ofSize: fontSize, weight: .medium)
         let paragraph = NSMutableParagraphStyle()
         let lineHeight = metrics.boxHeight / 2
         paragraph.lineSpacing = max(0, lineHeight - font.lineHeight)
@@ -189,7 +189,7 @@ enum PreparedTitle {
         paragraph.lineBreakStrategy = .standard
         paragraph.hyphenationFactor = 0
         return [
-            .font: AppFont.uiFont(ofSize: fontSize, weight: .semibold),
+            .font: AppFont.uiFont(ofSize: fontSize, weight: .medium),
             .foregroundColor: UIColor.black,
             .paragraphStyle: paragraph
         ]
@@ -245,7 +245,7 @@ struct PreparedCardTitle: View {
                     .accessibilityLabel(title)
             } else {
                 Text(title)
-                    .font(.app(.subheadline, weight: .semibold))
+                    .font(.app(.subheadline, weight: .medium))
                     .lineLimit(2, reservesSpace: true)
                     .foregroundStyle(.primary)
                     // emoji 会把所在行撑高：顶端对齐，多出的高度只往下延伸，不会压到上方的封面。

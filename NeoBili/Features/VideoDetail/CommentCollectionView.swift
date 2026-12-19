@@ -607,7 +607,7 @@ struct CommentCollectionView: UIViewRepresentable {
         private func chromeHeight(for id: ItemID, kind: ChromeHeight, spec: CommentGeometryEnvironment) -> CGFloat {
             switch kind {
             case .replyTitle:
-                let titleFont = spec.font(.footnote, weight: .semibold)
+                let titleFont = spec.font(.footnote, weight: .medium)
                 let lineHeight = max(titleFont.lineHeight, CJKTextMetrics.metrics(for: titleFont).lineHeight)
                 return Self.replyTitleTop + Self.replyTitleBottom + 1 / spec.scale + spec.aligned(lineHeight)
             case .empty:
@@ -651,7 +651,7 @@ struct CommentCollectionView: UIViewRepresentable {
                     VStack(alignment: .leading, spacing: 0) {
                         Divider()
                         Text(chrome.count > 0 ? String(localized: "全部回复 \(chrome.count)") : String(localized: "全部回复"))
-                            .font(.app(.footnote, weight: .semibold))
+                            .font(.app(.footnote, weight: .medium))
                             .foregroundStyle(.primary.opacity(CommentLayout.emphasisOpacity))
                             .padding(.horizontal, CommentLayout.pageHorizontalInset)
                             .lineLimit(1)

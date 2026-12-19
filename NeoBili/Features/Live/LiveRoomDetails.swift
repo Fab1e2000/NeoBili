@@ -33,7 +33,7 @@ struct LiveRoomOwnerRow: View {
                     .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name.isEmpty ? String(localized: "主播") : name)
-                        .font(.app(.subheadline, weight: .semibold))
+                        .font(.app(.subheadline, weight: .medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     if let card {
@@ -168,7 +168,7 @@ struct LiveRoomIntroductionCard: View {
     private func detailsSection(_ title: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.app(.subheadline, weight: .semibold))
+                .font(.app(.subheadline, weight: .medium))
                 .foregroundStyle(.primary)
             Text(text)
                 .font(.app(.subheadline))

@@ -140,7 +140,7 @@ final class CommentTextLayout: @unchecked Sendable {
         }
         if let prefix = key.prefix {
             let url = prefix.authorID.flatMap { URL(string: "neobili://comment-author/\($0)") }
-            append(prefix.name, font: environment.font(.footnote, weight: .semibold),
+            append(prefix.name, font: environment.font(.footnote, weight: .medium),
                    color: ink.withAlphaComponent(CommentLayout.emphasisOpacity), link: url)
             if prefix.uploader {
                 append(" ", font: font, color: ink)
@@ -468,7 +468,7 @@ struct CommentRowGeometry: Sendable {
                                        height: e.aligned(lineHeight) + vertical * 2),
                          title: title, font: font, symbol: symbol, textWidth: measured)
         }
-        let nameFont = e.font(.footnote, weight: .semibold)
+        let nameFont = e.font(.footnote, weight: .medium)
         let badgeLabel: Label? = model.uploader ? label(String(localized: "UP 主"), font: e.font(.caption2, weight: .semibold),
                                                         x: 0, y: y, horizontal: 5, vertical: 0) : nil
         let availableName = max(1, width - (badgeLabel.map { $0.frame.width + 6 } ?? 0))
@@ -606,7 +606,7 @@ struct CommentRowGeometry: Sendable {
             previews = entries
             if model.allReplies {
                 let title = String(localized: "查看全部 \(model.count) 条回复")
-                let font = e.font(.footnote, weight: .semibold)
+                let font = e.font(.footnote, weight: .medium)
                 var action = label(title, font: font, x: innerX, y: y, symbol: "chevron.right")
                 action.trailingSymbol = true
                 let actionWidth = min(innerWidth, max(44, e.aligned(action.contentWidth)))
