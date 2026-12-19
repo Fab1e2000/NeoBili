@@ -19,7 +19,7 @@ struct FontStyleSettingsView: View {
             } footer: {
                 if style != AppFontStyle.launched {
                     Text("完全退出并重新打开 NeoBili 后生效。")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.settingsRelaunchNotice)
                 }
             }
             Section("预览") {

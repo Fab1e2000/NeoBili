@@ -190,6 +190,7 @@ private struct VideoZoomCardEnvironmentBridge: ViewModifier {
             .environment(\.applicationStores, source.applicationStores)
             .environment(\.imagePipeline, source.imagePipeline)
             .environment(\.appThemeColor, source.appThemeColor)
+            .environment(\.appThemeFillColor, source.appThemeFillColor)
             .environment(\.videoTransitionNamespace, source.videoTransitionNamespace)
             .environment(\.videoZoomSources, source.videoZoomSources)
             .environment(\.hasExternalZoomSourceContainer, true)

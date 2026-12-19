@@ -25,7 +25,7 @@ struct PlayerTimeline: View {
     var body: some View {
         if isLive {
             HStack(spacing: 6) {
-                Circle().fill(isWaiting ? Color.white.opacity(0.6) : .red).frame(width: 6, height: 6)
+                Circle().fill(isWaiting ? Color.white.opacity(0.6) : AppTheme.liveColor).frame(width: 6, height: 6)
                     .accessibilityHidden(true)
                 Text(isWaiting ? (isMinimal ? "连接" : "连接中") : (isMinimal ? "直播" : "直播中"))
                     .font(.app(.caption, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)

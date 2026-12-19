@@ -208,13 +208,14 @@ struct HomeFeedCellView: View {
 
 /// Playback ticks update only this bar, not the card's hosting tree and native cover.
 private struct HomeInlinePreviewProgress: View {
+    @Environment(\.appThemeColor) private var themeColor
     let videoID: String
     let preview: HomeInlinePreview
 
     var body: some View {
         if preview.videoID == videoID, preview.duration > 0 {
             ProgressView(value: min(preview.progress / preview.duration, 1))
-                .tint(.accentColor).frame(height: 2)
+                .tint(themeColor).frame(height: 2)
         }
     }
 }

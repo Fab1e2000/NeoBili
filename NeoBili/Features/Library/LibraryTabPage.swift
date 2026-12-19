@@ -6,6 +6,7 @@ import SwiftUI
 struct LibraryTabPage: View {
     let tab: MainTab
     @Environment(AccountStore.self) private var account
+    @Environment(\.appThemeFillColor) private var themeFillColor
     @State private var showsSMSLogin = false
 
     var body: some View {
@@ -13,6 +14,8 @@ struct LibraryTabPage: View {
             Group {
                 if account.isRestoringSession {
                     LoadingTaskAnchor()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(uiColor: .systemGroupedBackground))
                 } else if !account.isLoggedIn {
                     ContentUnavailableView {
                         Label("尚未登录", systemImage: tab.systemImage)
@@ -21,6 +24,7 @@ struct LibraryTabPage: View {
                     } actions: {
                         Button("短信验证码登录") { showsSMSLogin = true }
                             .buttonStyle(.glassProminent)
+                            .tint(themeFillColor)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(uiColor: .systemGroupedBackground))

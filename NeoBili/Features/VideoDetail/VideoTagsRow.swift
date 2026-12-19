@@ -20,7 +20,7 @@ struct VideoTagsRow: View {
                     Button { onSelect(tag) } label: {
                         Text(tag.tagName)
                             .font(.app(.caption))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .padding(.horizontal, 10)
                             .frame(minHeight: 26)
@@ -51,13 +51,13 @@ struct VideoTagSearchPage: View {
         Group {
             if search.hasSubmittedSearch {
                 SearchResultsView(viewModel: search, onOpenVideo: onOpenVideo)
-                    .background(Color(uiColor: .systemGroupedBackground))
             } else {
                 ContentUnavailableView("搜索视频", systemImage: "magnifyingglass",
                                        description: Text("输入关键词开始搜索"))
             }
         }
-        .background(Color(uiColor: search.hasSubmittedSearch ? .systemGroupedBackground : .systemBackground))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible, for: .navigationBar)

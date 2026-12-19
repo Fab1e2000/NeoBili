@@ -516,6 +516,7 @@ struct NativeVideoSectionBar<Content: View>: UIViewControllerRepresentable {
         let content: Content
         let dynamicTypeSize: DynamicTypeSize
         let themeColor: Color
+        let themeFillColor: Color
         let locale: Locale
 
         var body: some View {
@@ -524,6 +525,7 @@ struct NativeVideoSectionBar<Content: View>: UIViewControllerRepresentable {
                 .tint(themeColor)
                 .environment(\.dynamicTypeSize, dynamicTypeSize)
                 .environment(\.appThemeColor, themeColor)
+                .environment(\.appThemeFillColor, themeFillColor)
                 .environment(\.locale, locale)
         }
     }
@@ -557,6 +559,7 @@ struct NativeVideoSectionBar<Content: View>: UIViewControllerRepresentable {
         Root(content: content,
              dynamicTypeSize: environment.dynamicTypeSize,
              themeColor: environment.appThemeColor,
+             themeFillColor: environment.appThemeFillColor,
              locale: environment.locale)
     }
 }

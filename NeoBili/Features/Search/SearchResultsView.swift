@@ -80,6 +80,7 @@ struct SearchResultsView: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
+        .background(Color(uiColor: .systemGroupedBackground))
         // 左缘一小条是触控死区：点击不生效，避免滑动返回时误触卡片。
         .leftEdgeTapDeadZone()
         .overlay {

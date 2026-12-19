@@ -67,7 +67,7 @@ struct VideoPartsSheet: View {
                          onSelect: onSelect) { part in
             VideoListCard(coverURL: coverURLs[part.cid] ?? coverURL, title: part.part,
                           author: part.cid == currentCid ? String(localized: "P\(part.page) · 正在播放") : "P\(part.page)",
-                          playCount: -1, durationText: part.formattedDuration)
+                          playCount: -1, durationText: part.formattedDuration, showsCardChrome: false)
         } empty: { EmptyView() }
         .videoCardAnimationSource(.collection)
     }
@@ -81,22 +81,55 @@ struct VideoPickerSheet<Item: Identifiable, Empty: View>: View where Item.ID: Se
     let card: (Item) -> VideoListCard
     @ViewBuilder let empty: () -> Empty
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: VideoListCardLayout.cardCornerRadius, style: .continuous)
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if items.isEmpty { empty() }
                     ForEach(items) { item in
+                        let isSelected = item.id == selectedID
                         Button {
-                            if item.id != selectedID { AppHaptics.selection() }
+                            if !isSelected { AppHaptics.selection() }
                             onSelect(item)
-                        } label: { card(item) }
-                            .buttonStyle(.plain)
-                            .videoPickerSelection(item.id == selectedID)
-                            .padding(.horizontal, AppLayout.standardPageInset)
-                            .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
-                            .id(item.id)
+                        } label: {
+                            card(item)
+                                .padding(.horizontal, VideoListCardLayout.contentPadding)
+                                .background {
+                                    cardShape
+                                        .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                                        .overlay {
+                                            if isSelected {
+                                                cardShape.fill(themeColor.opacity(colorScheme == .dark ? 0.16 : 0.10))
+                                            } else {
+                                                cardShape.stroke(
+                                                    Color(uiColor: .separator).opacity(VideoListCardLayout.borderOpacity),
+                                                    lineWidth: VideoListCardLayout.borderWidth
+                                                )
+                                            }
+                                        }
+                                }
+                                .overlay(alignment: .bottomTrailing) {
+                                    if isSelected {
+                                        Image(systemName: "waveform")
+                                            .font(.app(.caption, weight: .semibold))
+                                            .foregroundStyle(themeColor)
+                                            .padding(.trailing, 10)
+                                            .padding(.bottom, 8)
+                                            .allowsHitTesting(false)
+                                            .accessibilityHidden(true)
+                                    }
+                                }
+                                .contentShape(cardShape)
+                        }
+                        .buttonStyle(.plain)
+                        .videoPickerSelection(isSelected)
+                        .padding(.horizontal, AppLayout.standardPageInset)
+                        .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
+                        .id(item.id)
                     }
                 }
                 .scrollTargetLayout()
@@ -110,6 +143,7 @@ struct VideoPickerSheet<Item: Identifiable, Empty: View>: View where Item.ID: Se
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭", systemImage: "xmark") { dismiss() }
                         .labelStyle(.iconOnly)
+                        .tint(.primary)
                 }
             }
         }
@@ -154,11 +188,7 @@ private struct VideoPickerSelection: ViewModifier {
             .overlay {
                 if selected {
                     RoundedRectangle(cornerRadius: VideoListCardLayout.cardCornerRadius, style: .continuous)
-                        .fill(themeColor.opacity(0.12))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: VideoListCardLayout.cardCornerRadius, style: .continuous)
-                                .strokeBorder(themeColor, lineWidth: 1.5)
-                        }
+                        .strokeBorder(themeColor, lineWidth: 1.5)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }

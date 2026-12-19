@@ -11,6 +11,8 @@ struct ProfileIdentityBadge: View {
     let text: String
     let style: Style
     @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.appThemeFillColor) private var themeFillColor
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Text(text)
@@ -37,9 +39,9 @@ struct ProfileIdentityBadge: View {
     private var backgroundColor: Color {
         switch style {
         case .level:
-            themeColor.opacity(0.15)
+            themeColor.opacity(colorScheme == .dark ? 0.20 : 0.15)
         case .vip:
-            themeColor
+            themeFillColor
         case .neutral:
             Color(uiColor: .tertiarySystemFill)
         }

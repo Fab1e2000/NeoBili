@@ -370,6 +370,7 @@ struct ImageViewer: View {
 
             if showsChrome {
                 chromeOverlay
+                    .tint(.white)
                     .transition(.opacity)
             }
 
@@ -1063,6 +1064,7 @@ struct ImageViewerPage: View {
                         Task { await model.load(index, retry: true) }
                     }
                     .buttonStyle(.glass)
+                    .tint(.white)
                     .accessibilityIdentifier("imageViewer.retry")
                 }
             } else {

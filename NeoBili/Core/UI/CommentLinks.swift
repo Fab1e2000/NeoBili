@@ -31,6 +31,7 @@ enum CommentLinks {
         let text: String
         let includesTimes: Bool
         let metadata: [String: CommentJumpLink]
+        let themeKey: String
     }
 
     private final class CacheKey: NSObject {
@@ -464,12 +465,18 @@ enum CommentLinks {
         return links.sorted { $0.range.location < $1.range.location }
     }
 
-    static func attributed(_ text: String, metadata: [String: CommentJumpLink], includesTimes: Bool) -> AttributedString {
+    static func attributed(
+        _ text: String,
+        metadata: [String: CommentJumpLink],
+        includesTimes: Bool,
+        linkColor: Color = AppTheme.current.color,
+        themeKey: String = AppTheme.current.id
+    ) -> AttributedString {
         let hints = scanHints(text)
         if metadata.isEmpty && !hints.hasURLPunctuation && !hints.hasVideoIDPrefix && !(includesTimes && hints.hasColon) {
             return AttributedString(text)
         }
-        let key = CacheKey(CacheInputs(text: text, includesTimes: includesTimes, metadata: metadata))
+        let key = CacheKey(CacheInputs(text: text, includesTimes: includesTimes, metadata: metadata, themeKey: themeKey))
         if let cached = cache.object(forKey: key) { return cached.value }
         let links = detectLinks(in: text, metadata: metadata, includesTimes: includesTimes, hints: hints)
         var result: AttributedString
@@ -483,7 +490,7 @@ enum CommentLinks {
                 result += AttributedString(source.substring(with: NSRange(location: cursor, length: link.range.location - cursor)))
                 var span = AttributedString(link.title)
                 span.link = link.url
-                span.foregroundColor = .blue
+                span.foregroundColor = linkColor
                 result += span
                 cursor = NSMaxRange(link.range)
             }

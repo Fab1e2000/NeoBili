@@ -334,14 +334,16 @@ private struct NativeCommentInputBar: UIViewControllerRepresentable {
         let content: CommentInputBar
         let dynamicTypeSize: DynamicTypeSize
         let themeColor: Color
+        let themeFillColor: Color
         let locale: Locale
 
         var body: some View {
             content
                 .appFontStyle()
-                .tint(.primary)
+                .tint(themeColor)
                 .environment(\.dynamicTypeSize, min(dynamicTypeSize, .xxxLarge))
                 .environment(\.appThemeColor, themeColor)
+                .environment(\.appThemeFillColor, themeFillColor)
                 .environment(\.locale, locale)
         }
     }
@@ -377,6 +379,7 @@ private struct NativeCommentInputBar: UIViewControllerRepresentable {
             content: content,
             dynamicTypeSize: environment.dynamicTypeSize,
             themeColor: environment.appThemeColor,
+            themeFillColor: environment.appThemeFillColor,
             locale: environment.locale
         )
     }
@@ -625,7 +628,7 @@ private struct CommentScrollDismissProbe: UIViewRepresentable {
 private struct CommentSendButtonStyle: ButtonStyle {
     var keepsAccentFill = false
     let namespace: Namespace.ID
-    @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.appThemeFillColor) private var themeFillColor
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -633,7 +636,7 @@ private struct CommentSendButtonStyle: ButtonStyle {
         configuration.label
             .frame(width: 48, height: 48)
             .foregroundStyle(active ? Color.white : Color.secondary)
-            .glassEffect(.regular.tint(active ? themeColor : Color.clear).interactive(), in: Circle())
+            .glassEffect(.regular.tint(active ? themeFillColor : Color.clear).interactive(), in: Circle())
             .glassEffectID("send", in: namespace)
             .contentShape(Circle())
             .scaleEffect(configuration.isPressed ? 0.95 : 1)

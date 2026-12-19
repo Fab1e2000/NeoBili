@@ -66,6 +66,8 @@ struct FavoritesView: View {
                 .scrollEdgeEffectHidden(true, for: .bottom)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemBackground))
         // 左缘一小条是触控死区：点击不生效，避免滑动返回时误触条目。
         .leftEdgeTapDeadZone()
         .navigationTitle("收藏")
@@ -317,6 +319,7 @@ private enum FavoriteFolderEditorMode: Identifiable {
 
 private struct FavoriteFolderEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeColor) private var themeColor
     let mode: FavoriteFolderEditorMode
     @State private var title: String
     @State private var intro: String
@@ -347,6 +350,7 @@ private struct FavoriteFolderEditorSheet: View {
                 TextField("简介", text: $intro, axis: .vertical)
                     .lineLimit(3...6)
                 Toggle("公开", isOn: $isPublic)
+                    .tint(themeColor)
                 if let errorMessage {
                     Text(errorMessage)
                         .font(.app(.footnote))
@@ -481,9 +485,10 @@ struct FavoriteFolderView: View {
                 .scrollEdgeEffectHidden(!model.isSelecting, for: .bottom)
                 .scrollBounceBehavior(.always, axes: .vertical)
                 .accessibilityAction(named: "刷新收藏夹内容", startRefresh)
-                .background(Color(uiColor: .systemGroupedBackground))
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemGroupedBackground))
         // 左缘一小条是触控死区：点击不生效，避免滑动返回时误触卡片。
         .leftEdgeTapDeadZone()
         .navigationTitle(folder.title)

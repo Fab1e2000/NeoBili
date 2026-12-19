@@ -41,6 +41,7 @@ struct GeetestView: View {
                         Text("请检查网络连接后重试。")
                     } actions: {
                         Button("重试") { state = .loading; attempt = UUID() }
+                            .secondaryActionGlassStyle()
                             .accessibilityIdentifier("captcha.retry")
                     }
                     .background(Color(uiColor: .systemBackground))

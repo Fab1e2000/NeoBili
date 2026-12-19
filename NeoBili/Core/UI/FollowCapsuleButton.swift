@@ -24,7 +24,7 @@ private enum FollowHaptics {
 }
 
 struct FollowCapsuleButton: View {
-    @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.appThemeFillColor) private var themeFillColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glassNamespace
 
@@ -100,7 +100,7 @@ struct FollowCapsuleButton: View {
             } label: {
                 capsuleLabel
             }
-            .buttonStyle(FollowCapsuleGlassButtonStyle(phase: phase, themeColor: themeColor))
+            .buttonStyle(FollowCapsuleGlassButtonStyle(phase: phase, themeFillColor: themeFillColor))
             .disabled(isBusy || phase == .pending || (phase == .retry && onRetry == nil))
             .glassEffectID("follow", in: glassNamespace)
             .accessibilityLabel(accessibilityTitle)
@@ -169,7 +169,7 @@ struct FollowCapsuleButton: View {
 
 private struct FollowCapsuleGlassButtonStyle: ButtonStyle {
     let phase: FollowButtonPhase
-    let themeColor: Color
+    let themeFillColor: Color
 
     func makeBody(configuration: Configuration) -> some View {
         let foreground: AnyShapeStyle = switch phase {
@@ -178,7 +178,7 @@ private struct FollowCapsuleGlassButtonStyle: ButtonStyle {
         case .retry: AnyShapeStyle(.primary)
         }
         let glass: Glass = switch phase {
-        case .notFollowing: .regular.tint(themeColor).interactive()
+        case .notFollowing: .regular.tint(themeFillColor).interactive()
         case .retry, .following: .regular.interactive()
         case .pending: .regular
         }

@@ -83,6 +83,7 @@ struct RecommendedDynamicSheet: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("关闭动态", systemImage: "xmark") { dismiss() }
                             .labelStyle(.iconOnly)
+                            .tint(.primary)
                     }
                 }
             }
@@ -105,6 +106,7 @@ struct RecommendedSpaceSheet: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("关闭", systemImage: "xmark") { dismiss() }
                             .labelStyle(.iconOnly)
+                            .tint(.primary)
                     }
                 }
         }
@@ -138,10 +140,13 @@ struct RecommendedSearchSheet: View {
     var body: some View {
         NavigationStack {
             VideoTagSearchPage(keyword: keyword, onOpenVideo: hostsVideoPresentation ? nil : { dismiss() })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(uiColor: .systemGroupedBackground))
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("关闭", systemImage: "xmark") { dismiss() }
                             .labelStyle(.iconOnly)
+                            .tint(.primary)
                     }
                 }
         }

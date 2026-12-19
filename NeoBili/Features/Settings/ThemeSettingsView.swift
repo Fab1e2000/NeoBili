@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ThemeSettingsView: View {
     @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeIconController.self) private var themeIcon
     @AppStorage(AppTheme.storageKey) private var themeID = AppTheme.defaultID
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
@@ -20,7 +21,7 @@ struct ThemeSettingsView: View {
                             .font(.app(.subheadline, weight: .medium))
                             .foregroundStyle(themeColor)
                             .padding(.horizontal, 14).padding(.vertical, 8)
-                            .background(themeColor.opacity(0.14), in: Capsule())
+                            .background(themeColor.opacity(colorScheme == .dark ? 0.20 : 0.14), in: Capsule())
                     }
                 }
                 .padding(16)
@@ -41,15 +42,24 @@ struct ThemeSettingsView: View {
                             themeID = theme.id
                         } label: {
                             VStack(spacing: 8) {
-                                Circle().fill(theme.color)
+                                Circle().fill(theme.swatchColor)
                                     .frame(width: 48, height: 48)
                                     .overlay {
+                                        Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                                    }
+                                    .overlay {
                                         if theme.id == AppTheme.selected(themeID).id {
-                                            Image(systemName: "checkmark")
-                                                .font(.app(.footnote, weight: .semibold))
-                                                .foregroundStyle(.primary)
-                                                .padding(7)
-                                                .background(Color(uiColor: .systemBackground), in: Circle())
+                                            ZStack {
+                                                Circle()
+                                                    .fill(Color.black.opacity(0.28))
+                                                    .overlay {
+                                                        Circle().strokeBorder(Color.white.opacity(0.88), lineWidth: 1.5)
+                                                    }
+                                                Image(systemName: "checkmark")
+                                                    .font(.app(.footnote, weight: .bold))
+                                                    .foregroundStyle(.white)
+                                            }
+                                            .frame(width: 26, height: 26)
                                         }
                                     }
                                 Text(theme.name).font(.app(.caption)).foregroundStyle(.primary)
@@ -71,6 +81,5 @@ struct ThemeSettingsView: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("主题色")
         .navigationBarTitleDisplayMode(.inline)
-        .appTheme()
     }
 }

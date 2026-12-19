@@ -109,7 +109,7 @@ final class NativeCommentCell: UICollectionViewCell {
                    accessibility: openAuthor == nil ? nil : authorLabel, action: openAuthor)
         badge.apply(layout.badge, color: theme)
         badge.layer.borderWidth = 0.7
-        badge.layer.borderColor = theme.withAlphaComponent(0.65).cgColor
+        badge.layer.borderColor = theme.withAlphaComponent(0.78).cgColor
         badge.layer.cornerRadius = 4
         pin.apply(layout.pin, color: theme)
         let target = CommentMenuTarget(comment: comment, root: row.root, isDeleting: row.isDeleting)
@@ -121,7 +121,7 @@ final class NativeCommentCell: UICollectionViewCell {
                         action: { actions.expand(comment) })
         let menuFrame = layout.expansion.map { layout.message.frame.union($0.frame) } ?? layout.message.frame
         mark(index: 0, target: target, frame: menuFrame, surface: .systemBackground, text: message, registry: actions.menu?.markers,
-             expansion: layout.expansion)
+             expansion: layout.expansion, theme: theme)
 
         var elements: [UIView] = openAuthor == nil ? [name] : [avatar, name]
         elements += [badge, pin, message, expansion]
@@ -162,7 +162,7 @@ final class NativeCommentCell: UICollectionViewCell {
         }
         for (index, item) in layout.interactions.enumerated() {
             let label = reuse(&interactionViews, index: index) { CommentLabelButton() }
-            label.apply(item, color: .secondaryLabel)
+            label.apply(item, color: Self.endorsementLabelColor)
             elements.append(label)
         }
         metadata.apply(layout.metadata, color: Self.metadataLabelColor)
@@ -209,7 +209,14 @@ final class NativeCommentCell: UICollectionViewCell {
     private static let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
     private static let lightTraits = UITraitCollection(userInterfaceStyle: .light)
     private static let emphasisLabelColor = UIColor.label.withAlphaComponent(CommentLayout.emphasisOpacity)
-    private static let metadataLabelColor = UIColor.label.withAlphaComponent(CommentLayout.metadataOpacity)
+    private static let endorsementLabelColor = UIColor { traits in
+        let base = UIColor.label.resolvedColor(with: traits)
+        let alpha: CGFloat = traits.accessibilityContrast == .high
+            ? 0.86
+            : (traits.userInterfaceStyle == .dark ? 0.78 : 0.72)
+        return base.withAlphaComponent(alpha)
+    }
+    private static let metadataLabelColor = UIColor.secondaryLabel
     private static let collapseMessageLabel = String(localized: "收起评论正文")
     private static let expandMessageLabel = String(localized: "展开评论正文")
     private static let unlikeLabel = String(localized: "取消点赞")
@@ -227,7 +234,7 @@ final class NativeCommentCell: UICollectionViewCell {
 
     private func mark(index: Int, target: CommentMenuTarget, frame: CGRect, surface: UIColor,
                       text: NativeCommentTextView, registry: ResolvedMenuRegistry<CommentMenuTarget>?,
-                      expansion: CommentRowGeometry.Label? = nil) {
+                      expansion: CommentRowGeometry.Label? = nil, theme: UIColor = .label) {
         let marker = reuse(&markers, index: index) { ResolvedMenuMarkerView<CommentMenuTarget>() }
         marker.isUserInteractionEnabled = false
         marker.isAccessibilityElement = false
@@ -251,7 +258,7 @@ final class NativeCommentCell: UICollectionViewCell {
                 let label = CommentLabelButton()
                 let spec = CommentRowGeometry.Label(frame: expansion.frame.offsetBy(dx: -frame.minX, dy: -frame.minY),
                              title: expansion.title, font: expansion.font, textWidth: expansion.textWidth)
-                label.apply(spec, color: .label)
+                label.apply(spec, color: theme)
                 preview.addSubview(label)
             }
             return preview

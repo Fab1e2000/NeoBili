@@ -360,7 +360,15 @@ private struct OfflineDownloadCard: View {
             }
             .font(.app(.caption)).buttonStyle(.plain)
         }
-        .padding(14).background(OfflineCacheStyle.card, in: RoundedRectangle(cornerRadius: OfflineCacheStyle.radius))
+        .padding(14)
+        .background(OfflineCacheStyle.card, in: RoundedRectangle(cornerRadius: OfflineCacheStyle.radius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: OfflineCacheStyle.radius, style: .continuous)
+                .stroke(
+                    Color(uiColor: .separator).opacity(VideoListCardLayout.borderOpacity),
+                    lineWidth: VideoListCardLayout.borderWidth
+                )
+        }
     }
 
     private var transferredSize: some View {
@@ -375,7 +383,7 @@ private struct OfflineDownloadCard: View {
     @ViewBuilder private var actions: some View {
         if !entry.allowsCellular { Button("使用蜂窝", systemImage: "antenna.radiowaves.left.and.right", action: allowCellular).foregroundStyle(accent) }
         Button("更换画质", action: changeQuality).foregroundStyle(.secondary)
-        Button("取消下载", role: .destructive, action: cancel).foregroundStyle(.secondary)
+        Button("取消下载", role: .destructive, action: cancel).foregroundStyle(.red)
     }
 }
 

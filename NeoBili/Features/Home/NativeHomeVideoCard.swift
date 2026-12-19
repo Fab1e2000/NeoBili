@@ -49,6 +49,7 @@ struct NativeHomeVideoCard: UIViewRepresentable {
         private var titleHeight: CGFloat = 40
         private var configuration: Configuration?
         private var configuredTypeSize: DynamicTypeSize?
+        private var configuredThemeID: String?
         private var durationMeasurement: (availableWidth: CGFloat, width: CGFloat)?
         private var coverAspectRatio = HomeCardLayout.coverAspectRatio
 
@@ -58,6 +59,7 @@ struct NativeHomeVideoCard: UIViewRepresentable {
             let typeSize: DynamicTypeSize
             let scale: CGFloat
             let aspectRatio: CGFloat
+            let themeID: String
         }
 
         init(pipeline: BiliImagePipeline = .live, resolveAvatar: @escaping @Sendable (Int) async -> URL? = { await OwnerAvatarCache.shared.url(for: $0) }) {
@@ -86,12 +88,7 @@ struct NativeHomeVideoCard: UIViewRepresentable {
             danmakuCount.textColor = .white
             danmakuIcon.tintColor = .white
             danmakuIcon.contentMode = .scaleAspectFit
-            badge.textColor = UIColor { traits in
-                traits.userInterfaceStyle == .dark
-                    ? UIColor(red: 1, green: 0.79, blue: 0.25, alpha: 1)
-                    : UIColor(red: 0.72, green: 0.43, blue: 0.05, alpha: 1)
-            }
-            badge.backgroundColor = UIColor(red: 1, green: 0.82, blue: 0.28, alpha: 0.22)
+            updateBadgeColors()
             badge.accessibilityIdentifier = "home.recommendation.badge"
             fallbackTitle.accessibilityIdentifier = "home.card.title"
             badge.textAlignment = .center
@@ -114,6 +111,7 @@ struct NativeHomeVideoCard: UIViewRepresentable {
             playIcon.contentMode = .scaleAspectFit
             registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: CardView, _: UITraitCollection) in
                 view.updateBorder()
+                view.updateBadgeColors()
             }
             updateBorder()
         }
@@ -127,11 +125,26 @@ struct NativeHomeVideoCard: UIViewRepresentable {
             ).cgColor
         }
 
+        private func updateBadgeColors() {
+            let theme = AppTheme.current
+            configuredThemeID = theme.id
+            badge.textColor = theme.uiAccentColor
+            badge.backgroundColor = UIColor { traits in
+                let resolved = theme.uiAccentColor.resolvedColor(with: traits)
+                return resolved.withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.20 : 0.14)
+            }
+        }
+
         func configure(video: VideoSummary, titleWidth: CGFloat, dynamicTypeSize: DynamicTypeSize, scale: CGFloat,
                        aspectRatio: CGFloat = HomeCardLayout.coverAspectRatio) {
-            let updated = Configuration(video: video, width: titleWidth, typeSize: dynamicTypeSize, scale: scale, aspectRatio: aspectRatio)
+            let themeID = AppTheme.current.id
+            let updated = Configuration(video: video, width: titleWidth, typeSize: dynamicTypeSize, scale: scale,
+                                        aspectRatio: aspectRatio, themeID: themeID)
             guard configuration != updated else { return }
             configuration = updated
+            if configuredThemeID != themeID {
+                updateBadgeColors()
+            }
             titleTask?.cancel()
             coverAspectRatio = aspectRatio
             // Rebinding a reused card changes its content, not its typography.

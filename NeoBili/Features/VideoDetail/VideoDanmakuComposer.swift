@@ -15,7 +15,7 @@ struct VideoDanmakuComposer: View {
     let send: (String, DanmakuMode) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.appThemeFillColor) private var themeFillColor
     @ScaledMetric(relativeTo: .body) private var baseSheetHeight: CGFloat = 224
     @FocusState private var isFocused: Bool
     @State private var isSending = false
@@ -57,7 +57,7 @@ struct VideoDanmakuComposer: View {
                                     .frame(width: 24, height: 24)
                             }
                         }
-                        .buttonStyle(DanmakuSendButtonStyle(keepsAccentFill: isSending, themeColor: themeColor))
+                        .buttonStyle(DanmakuSendButtonStyle(keepsAccentFill: isSending, fillColor: themeFillColor))
                         .disabled(message.isEmpty || isSending)
                         .accessibilityLabel("发送弹幕")
                     }
@@ -86,6 +86,7 @@ struct VideoDanmakuComposer: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭", systemImage: "xmark") { dismiss() }
                         .labelStyle(.iconOnly)
+                        .tint(.primary)
                 }
             }
         }
@@ -113,18 +114,19 @@ struct VideoDanmakuComposer: View {
     }
 }
 
-/// 与单行胶囊输入框共用 48pt 外径，风格与评论输入发送按钮一致。
+/// 与单行胶囊输入框共用圆形外径，风格与评论输入发送按钮一致。
 private struct DanmakuSendButtonStyle: ButtonStyle {
     var keepsAccentFill = false
-    let themeColor: Color
+    let fillColor: Color
+    var diameter: CGFloat = 48
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         let active = isEnabled || keepsAccentFill
         configuration.label
-            .frame(width: 48, height: 48)
+            .frame(width: diameter, height: diameter)
             .foregroundStyle(active ? Color.white : Color.secondary)
-            .glassEffect(.regular.tint(active ? themeColor : Color.clear).interactive(), in: Circle())
+            .glassEffect(.regular.tint(active ? fillColor : Color.clear).interactive(), in: Circle())
             .contentShape(Circle())
             .scaleEffect(configuration.isPressed ? 0.95 : 1)
     }
@@ -139,7 +141,7 @@ struct FullscreenDanmakuInput: View {
     let send: (String, DanmakuMode) async throws -> Void
     let onClose: () -> Void
 
-    @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.appThemeFillColor) private var themeFillColor
     @FocusState private var isFocused: Bool
     @State private var isSending = false
     @State private var errorMessage: String?
@@ -212,21 +214,18 @@ struct FullscreenDanmakuInput: View {
                     .glassEffect(.regular, in: Capsule())
 
                 Button(action: submit) {
-                    Group {
-                        if isSending {
-                            ProgressView().tint(.white)
-                        } else {
-                            Image(systemName: "arrow.up")
-                                .font(.app(.headline))
-                                .foregroundStyle(.white)
-                        }
+                    if isSending {
+                        ProgressView()
+                            .tint(.white)
+                            .frame(width: 24, height: 24)
+                    } else {
+                        Image(systemName: "arrow.up")
+                            .font(.app(.headline))
+                            .frame(width: 24, height: 24)
                     }
-                    .frame(width: 44, height: 44)
-                    .glassEffect(.regular.tint(themeColor).interactive(), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DanmakuSendButtonStyle(keepsAccentFill: isSending, fillColor: themeFillColor, diameter: 44))
                 .disabled(message.isEmpty || isSending)
-                .opacity(message.isEmpty ? 0.5 : 1)
                 .accessibilityLabel("发送弹幕")
             }
         }

@@ -39,7 +39,7 @@ struct OfflineCover: View {
             if let badge {
                 Text(badge).font(.app(.caption2, weight: .medium)).foregroundStyle(.white)
                     .padding(.horizontal, 5).padding(.vertical, 2)
-                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 4)).padding(4)
+                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 4, style: .continuous)).padding(4)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: AppLayout.smallCornerRadius, style: .continuous))

@@ -195,7 +195,7 @@ private final class GridThumbnailSourceView: UIView {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         clipsToBounds = true
-        backgroundColor = .secondarySystemFill
+        backgroundColor = .quaternaryLabel
         layer.cornerCurve = .continuous
 
         imageView.contentMode = .scaleAspectFill

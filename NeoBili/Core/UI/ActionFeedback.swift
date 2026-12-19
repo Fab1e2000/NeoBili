@@ -82,6 +82,7 @@ struct ActionFeedbackOverlay: ViewModifier {
 
 private struct ActionFeedbackBanner: View {
     @Environment(ActionFeedback.self) private var feedback
+    @Environment(\.appThemeColor) private var themeColor
 
     var body: some View {
         ZStack {
@@ -91,6 +92,7 @@ private struct ActionFeedbackBanner: View {
                     if feedback.canUndo {
                         Button("撤销") { feedback.undo() }
                             .fontWeight(.semibold)
+                            .foregroundStyle(themeColor)
                             .frame(minWidth: 44, minHeight: 44)
                             .accessibilityIdentifier("feedback.undo")
                     }

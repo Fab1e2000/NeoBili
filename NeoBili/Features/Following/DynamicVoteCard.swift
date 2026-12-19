@@ -34,6 +34,7 @@ struct DynamicVoteCard: View {
 private struct DynamicVoteSheet: View {
     @Environment(\.applicationServices) private var services
     @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.appThemeFillColor) private var themeFillColor
     let vote: DynamicVote
     let dynamicID: String
     @Environment(AccountStore.self) private var account
@@ -53,9 +54,13 @@ private struct DynamicVoteSheet: View {
                     if let response {
                         let info = response.voteInfo
                         let locked = info.hasEnded || !response.myVotes.isEmpty || submitted
+                        let totalVotes = max(1, info.options.reduce(0) { $0 + max(0, $1.count) })
                         Text("\(info.participantCount.biliCountText) 人参与 · \(info.hasEnded ? String(localized: "已结束") : locked ? String(localized: "已投票") : String(localized: "最多选择 \(info.choiceCount) 项"))")
                             .font(.app(.caption)).foregroundStyle(.secondary)
                         ForEach(info.options) { option in
+                            let isSelected = selection.contains(option.id)
+                            let voteRatio = locked ? min(1, max(0, Double(option.count) / Double(totalVotes))) : 0
+                            let optionShape = RoundedRectangle(cornerRadius: AppLayout.mediumCornerRadius, style: .continuous)
                             Button {
                                 AppHaptics.selection()
                                 if selection.contains(option.id) { selection.remove(option.id) }
@@ -67,15 +72,48 @@ private struct DynamicVoteSheet: View {
                                         CoverThumbnail(url: URL.biliSecure(option.imageURL), aspectRatio: 1)
                                             .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                     }
-                                    Text(option.text).frame(maxWidth: .infinity, alignment: .leading)
-                                    if locked { Text("\(option.count.biliCountText) 票").font(.app(.caption)).foregroundStyle(.secondary) }
-                                    Image(systemName: selection.contains(option.id) ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(selection.contains(option.id) ? themeColor : Color.secondary)
+                                    Text(option.text)
+                                        .font(.app(.subheadline, weight: isSelected ? .medium : .regular))
+                                        .foregroundStyle(.primary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if locked {
+                                        Text("\(option.count.biliCountText) 票")
+                                            .font(.app(.caption, weight: isSelected ? .medium : .regular))
+                                            .foregroundStyle(isSelected ? themeColor : .secondary)
+                                            .monospacedDigit()
+                                    }
+                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(isSelected ? themeColor : Color.secondary)
                                 }
                                 .padding(12)
-                                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .background {
+                                    optionShape
+                                        .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                                        .overlay {
+                                            if locked {
+                                                GeometryReader { proxy in
+                                                    Rectangle()
+                                                        .fill(isSelected ? themeColor.opacity(0.16) : Color(uiColor: .tertiarySystemFill))
+                                                        .frame(width: proxy.size.width * voteRatio)
+                                                }
+                                                .clipShape(optionShape)
+                                            } else if isSelected {
+                                                optionShape.fill(themeColor.opacity(0.12))
+                                            }
+                                        }
+                                        .overlay {
+                                            if isSelected {
+                                                optionShape.strokeBorder(themeColor, lineWidth: 1.5)
+                                            } else {
+                                                optionShape.stroke(
+                                                    Color(uiColor: .separator).opacity(VideoListCardLayout.borderOpacity),
+                                                    lineWidth: VideoListCardLayout.borderWidth
+                                                )
+                                            }
+                                        }
+                                }
                             }
-                            .buttonStyle(CardPressStyle(cornerRadius: 10))
+                            .buttonStyle(CardPressStyle(cornerRadius: AppLayout.mediumCornerRadius))
                             .disabled(locked || isSubmitting)
                         }
                         if !locked {
@@ -84,7 +122,7 @@ private struct DynamicVoteSheet: View {
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.glassProminent)
-                            .tint(themeColor)
+                            .tint(themeFillColor)
                             .controlSize(.large)
                             .disabled(selection.isEmpty || isSubmitting)
                         }
@@ -108,6 +146,7 @@ private struct DynamicVoteSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭", systemImage: "xmark") { dismiss() }
                         .labelStyle(.iconOnly)
+                        .tint(.primary)
                 }
             }
             .task { await load() }

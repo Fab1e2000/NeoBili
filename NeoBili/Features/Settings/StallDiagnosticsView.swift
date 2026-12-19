@@ -35,6 +35,10 @@ struct StallDiagnosticsView: View {
             }
         }
         .settingsPage("卡顿诊断")
-        .sheet(item: $report) { FileShareSheet(fileURL: $0.url) }
+        .sheet(item: $report) {
+            FileShareSheet(fileURL: $0.url)
+                .ignoresSafeArea()
+                .appTextSize()
+        }
     }
 }

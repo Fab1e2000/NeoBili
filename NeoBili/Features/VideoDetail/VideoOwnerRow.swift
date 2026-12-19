@@ -33,7 +33,7 @@ struct VideoOwnerRow: View {
                         if let subtitle {
                             Text(subtitle)
                                 .font(.app(.caption))
-                                .foregroundStyle(.primary.opacity(0.6))
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .transition(.opacity)
                         }

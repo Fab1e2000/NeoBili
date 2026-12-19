@@ -4,6 +4,7 @@ import NeoBiliDomain
 struct OfflineDownloadSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appThemeColor) private var accent
+    @Environment(\.appThemeFillColor) private var accentFill
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.offlineCacheNavigation) private var cacheNavigation
     @State private var model: OfflineSelectionModel
@@ -60,7 +61,8 @@ struct OfflineDownloadSheet: View {
                                 if model.shouldRetryScope { model.retryScope() }
                                 else { Task { await model.load() } }
                             }
-                            .font(.app(.footnote))
+                            .font(.app(.footnote, weight: .medium))
+                            .foregroundStyle(accent)
                         }
                     }
                 }
@@ -88,7 +90,7 @@ struct OfflineDownloadSheet: View {
                                         durationText: OfflineCacheStyle.duration(video.duration)
                                     )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
                                 .videoPickerSelection(model.selected.contains(video.id))
                                 .padding(.horizontal, AppLayout.standardPageInset)
                                 .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
@@ -108,6 +110,7 @@ struct OfflineDownloadSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭", systemImage: "xmark") { dismiss() }
                         .labelStyle(.iconOnly)
+                        .tint(.primary)
                 }
             }
             .safeAreaBar(edge: .bottom, spacing: 0) { confirmationBar }
@@ -131,18 +134,31 @@ struct OfflineDownloadSheet: View {
             Text("缓存画质").font(.app(.subheadline, weight: .semibold))
             LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 130 : 85), spacing: 8)], spacing: 8) {
                 ForEach(model.qualities, id: \.self) { quality in
+                    let isSelected = model.quality == quality
+                    let shape = RoundedRectangle(cornerRadius: OfflineCacheStyle.radius, style: .continuous)
                     Button {
-                        if model.quality != quality { AppHaptics.selection() }
+                        if !isSelected { AppHaptics.selection() }
                         model.quality = quality
                     } label: {
-                        Text(PlaybackQuality.videoTitle(quality)).font(.app(.subheadline))
-                            .foregroundStyle(model.quality == quality ? accent : .secondary)
-                            .frame(maxWidth: .infinity, minHeight: 42).padding(.horizontal, 4)
-                            .background(model.quality == quality ? accent.opacity(0.08) : OfflineCacheStyle.card,
-                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(model.quality == quality ? accent : .clear))
-                    }.buttonStyle(CardPressStyle(cornerRadius: 10)).disabled(model.isLoading)
-                        .accessibilityAddTraits(model.quality == quality ? .isSelected : [])
+                        Text(PlaybackQuality.videoTitle(quality))
+                            .font(.app(.subheadline, weight: isSelected ? .medium : .regular))
+                            .foregroundStyle(isSelected ? accent : .secondary)
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .padding(.horizontal, 4)
+                            .background(OfflineCacheStyle.card, in: shape)
+                            .overlay {
+                                if isSelected {
+                                    shape.fill(accent.opacity(0.12))
+                                        .overlay { shape.strokeBorder(accent, lineWidth: 1.5) }
+                                } else {
+                                    shape.stroke(
+                                        Color(uiColor: .separator).opacity(VideoListCardLayout.borderOpacity),
+                                        lineWidth: VideoListCardLayout.borderWidth
+                                    )
+                                }
+                            }
+                    }.buttonStyle(CardPressStyle(cornerRadius: OfflineCacheStyle.radius)).disabled(model.isLoading)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
             if model.quality == nil && !model.isLoading { Text("请选择可用画质").font(.app(.footnote)).foregroundStyle(accent) }
@@ -171,7 +187,7 @@ struct OfflineDownloadSheet: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.glassProminent)
-            .tint(accent)
+            .tint(accentFill)
             .disabled(cannotSubmit)
         }
         .padding(.horizontal, AppLayout.standardPageInset).padding(.top, 14).padding(.bottom, 10)

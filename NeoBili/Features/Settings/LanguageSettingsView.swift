@@ -22,7 +22,7 @@ struct LanguageSettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if selection != AppLanguage.launched {
                         Text("完全退出并重新打开 NeoBili 后生效。")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.settingsRelaunchNotice)
                     }
                 }
             }

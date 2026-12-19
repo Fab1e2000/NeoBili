@@ -78,6 +78,7 @@ final class CommentTextLayout: @unchecked Sendable {
         let scale: CGFloat
         let bold: Bool
         let scheme: ColorScheme
+        let theme: Color
         let includesTimes: Bool
     }
 
@@ -89,7 +90,8 @@ final class CommentTextLayout: @unchecked Sendable {
         let author = prefix ? Prefix(name: comment.member.uname, authorID: comment.authorID, uploader: uploader) : nil
         let key = Key(message: comment.message, emotes: comment.emotes, links: comment.content.jumpURLs, prefix: author,
                       expanded: expanded, width: max(1, width), size: environment.size, scale: environment.scale,
-                      bold: environment.bold, scheme: environment.scheme, includesTimes: environment.includesTimes)
+                      bold: environment.bold, scheme: environment.scheme, theme: environment.theme,
+                      includesTimes: environment.includesTimes)
         if let previous, previous.key == key { return previous }
         if let cached = cache.value(for: key) { return cached }
         let layout = CommentTextLayout(key: key, environment: environment)
@@ -118,6 +120,8 @@ final class CommentTextLayout: @unchecked Sendable {
         self.key = key
         let font = environment.font(key.prefix == nil ? .subheadline : .footnote)
         let ink = environment.scheme == .dark ? UIColor.white : .black
+        let traits = UITraitCollection(userInterfaceStyle: environment.scheme == .dark ? .dark : .light)
+        let linkColor = UIColor(environment.theme).resolvedColor(with: traits)
         let text = NSMutableAttributedString()
         var pendingEmotes: [(Int, Emote)] = []
         var attachments: [(Emote, NSTextAttachment)] = []
@@ -172,7 +176,7 @@ final class CommentTextLayout: @unchecked Sendable {
                     append(source.substring(with: NSRange(location: cursor, length: link.range.location - cursor)),
                            font: font, color: ink)
                 }
-                append(link.title, font: font, color: .systemBlue, link: link.url)
+                append(link.title, font: font, color: linkColor, link: link.url)
                 cursor = NSMaxRange(link.range)
             }
             if cursor < source.length {
@@ -316,15 +320,16 @@ final class CommentTextLayout: @unchecked Sendable {
             let intersecting = manager.glyphRange(forBoundingRect: dirtyRect, in: container)
             let visible = NSIntersectionRange(glyphs, intersecting)
             if visible.length > 0 {
+                let uiStyle: UIUserInterfaceStyle = key.scheme == .dark ? .dark : .light
                 for (emote, attachment) in emoteAttachments {
-                    attachment.image = images[emote] ?? CommentEmoteText.placeholder(size: emote.size)
+                    attachment.image = images[emote] ?? CommentEmoteText.placeholder(size: emote.size, style: uiStyle)
                 }
                 manager.drawGlyphs(forGlyphRange: visible, at: .zero)
                 for (_, attachment) in emoteAttachments { attachment.image = Self.emptyAttachmentImage }
             }
         }
         if let (frame, title, font) = badge, dirtyRect.intersects(frame) {
-            theme.withAlphaComponent(0.65).setStroke()
+            theme.withAlphaComponent(0.78).setStroke()
             let border = UIBezierPath(roundedRect: frame.insetBy(dx: 0.35, dy: 0.35), cornerRadius: 4)
             border.lineWidth = 0.7
             border.stroke()
@@ -634,8 +639,16 @@ struct CommentRowGeometry: Sendable {
 
 extension EnvironmentValues {
     @MainActor func commentGeometry(width: CGFloat) -> CommentGeometryEnvironment {
-        CommentGeometryEnvironment(width: width, size: dynamicTypeSize, scale: max(1, displayScale),
-            bold: legibilityWeight == .bold, scheme: colorScheme, theme: appThemeColor,
+        let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        let resolvedTheme: Color = if UIColor(appThemeColor).resolvedColor(with: traits)
+            .getRed(&r, green: &g, blue: &b, alpha: &a) {
+            Color(.sRGB, red: Double(r), green: Double(g), blue: Double(b), opacity: Double(a))
+        } else {
+            appThemeColor
+        }
+        return CommentGeometryEnvironment(width: width, size: dynamicTypeSize, scale: max(1, displayScale),
+            bold: legibilityWeight == .bold, scheme: colorScheme, theme: resolvedTheme,
             includesTimes: commentTimeJump != nil, allowsReply: replyToComment != nil)
     }
 }

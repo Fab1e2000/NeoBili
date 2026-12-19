@@ -291,6 +291,7 @@ struct PerformanceDemoControl: View {
                 .navigationTitle("性能采集")
                 .toolbar { Button("完成") { showing = false } }
             }
+            .appTextSize()
         }
     }
 }

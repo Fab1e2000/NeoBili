@@ -6,6 +6,7 @@ import UIKit
 struct AppUpdateSheet: View {
     let store: AppUpdateStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeFillColor) private var themeFillColor
     @State private var sharePackageItem: ShareablePackage?
     @State private var installerLaunchFailed = false
 
@@ -30,6 +31,7 @@ struct AppUpdateSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭", systemImage: "xmark") { dismiss() }
                         .labelStyle(.iconOnly)
+                        .tint(.primary)
                 }
             }
         }
@@ -141,6 +143,7 @@ struct AppUpdateSheet: View {
                     .padding(.vertical, 6)
                 }
                 .buttonStyle(.glassProminent)
+                .tint(themeFillColor)
                 .accessibilityIdentifier("updateSheet.openInstaller")
             }
 
@@ -197,6 +200,7 @@ struct AppUpdateSheet: View {
                     .padding(.vertical, isPrimary ? 6 : 4)
             }
             .buttonStyle(.glassProminent)
+            .tint(themeFillColor)
             .accessibilityIdentifier("updateSheet.shareIPA")
         case .downloading(let progress, let completedBytes, let totalBytes):
             VStack(spacing: 10) {
@@ -245,6 +249,7 @@ struct AppUpdateSheet: View {
                     .padding(.vertical, 6)
             }
             .buttonStyle(.glassProminent)
+            .tint(themeFillColor)
             .accessibilityIdentifier("updateSheet.downloadIPA")
         } else {
             Menu {
@@ -256,6 +261,7 @@ struct AppUpdateSheet: View {
                     .padding(.vertical, 4)
             }
             .buttonStyle(.glass)
+            .tint(.primary)
             .accessibilityIdentifier("updateSheet.downloadIPA")
         }
     }

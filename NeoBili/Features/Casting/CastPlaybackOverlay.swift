@@ -79,7 +79,7 @@ struct CastPlaybackOverlay: View {
                     if let controlError = castSession.controlError, !isErrorPhase {
                         Text(controlError)
                             .font(.app(.caption2))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(.red)
                             .lineLimit(1)
                     }
 
@@ -271,11 +271,10 @@ struct CastPlaybackOverlay: View {
         Button(action: control.onToggle) {
             Text(control.title)
                 .font(.app(compact ? .caption2 : .caption, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(control.isActive ? Color.white : Color.white.opacity(0.42))
                 .castGlassCapsule(
                     compact: compact,
-                    horizontalPadding: compact ? 8 : 10,
-                    tint: control.isActive ? accent : nil
+                    horizontalPadding: compact ? 8 : 10
                 )
         }
         .buttonStyle(.plain)
@@ -377,7 +376,7 @@ struct CastPlaybackOverlay: View {
             }
             Text(statusText)
                 .font(.app(compact ? .caption2 : .caption))
-                .foregroundStyle(isErrorPhase ? Color.orange : Color.white.opacity(0.74))
+                .foregroundStyle(isErrorPhase ? Color.red : Color.white.opacity(0.74))
                 .lineLimit(compact ? 1 : 2)
                 .multilineTextAlignment(.center)
         }
@@ -493,7 +492,7 @@ struct CastPlaybackOverlay: View {
             .playerGlassSurface(in: Capsule())
         } else if castSession.activeMedia?.kind == .live {
             HStack(spacing: 6) {
-                Circle().fill(.red).frame(width: 6, height: 6)
+                Circle().fill(AppTheme.liveColor).frame(width: 6, height: 6)
                 Text("直播投屏中")
                     .font(.app(.caption, weight: .semibold))
             }

@@ -62,7 +62,6 @@ private struct MineSheetHost: ViewModifier {
                 MineView()
                     .environment(\.isMinePresented, presentation != nil)
                     .appTextSize()
-                    .tint(.primary)
                     .navigationTransition(.zoom(sourceID: item.sourceID, in: mineTransition))
             }
     }

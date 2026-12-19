@@ -78,7 +78,11 @@ private struct RootPageChrome: ViewModifier {
                 Circle()
                     .fill(.red)
                     .frame(width: 9, height: 9)
-                    .overlay { Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 1.5) }
+                    .background {
+                        Circle()
+                            .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                            .padding(-1.5)
+                    }
                     .offset(x: -1, y: 1)
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("root.mine.updateBadge")

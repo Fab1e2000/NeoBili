@@ -58,8 +58,11 @@ struct VideoScrubber: View {
         .frame(height: 48)
         .overlay {
             if !chapters.isEmpty, duration.isFinite, duration > 0 {
+                let currentPosition = isEditing ? draft : clamped(position)
+                let visibleChapters = chapters.filter { $0.from > 0 && $0.from < duration }
                 ScrubberChapterMarkers(
-                    chapters: chapters,
+                    chapters: visibleChapters,
+                    playedFlags: visibleChapters.map { $0.from <= currentPosition },
                     duration: duration,
                     isEditing: isEditing,
                     layoutDirection: layoutDirection
@@ -80,6 +83,7 @@ struct VideoScrubber: View {
 
 private struct ScrubberChapterMarkers: View, Equatable {
     let chapters: [VideoChapter]
+    let playedFlags: [Bool]
     let duration: Double
     let isEditing: Bool
     let layoutDirection: LayoutDirection
@@ -88,11 +92,18 @@ private struct ScrubberChapterMarkers: View, Equatable {
         Canvas { context, size in
             let inset: CGFloat = isEditing ? 9 : 3
             let trackWidth = max(0, size.width - inset * 2)
-            for chapter in chapters where chapter.from > 0 && chapter.from < duration {
+            for (index, chapter) in chapters.enumerated() {
                 let offset = trackWidth * (chapter.from / duration)
                 let x = layoutDirection == .rightToLeft ? size.width - inset - offset : inset + offset
                 let marker = CGRect(x: x - 0.75, y: size.height / 2 - 2.5, width: 1.5, height: 5)
-                context.fill(Path(roundedRect: marker, cornerRadius: 0.75), with: .color(.black.opacity(0.56)))
+                let isPlayed = index < playedFlags.count && playedFlags[index]
+                if isPlayed {
+                    context.fill(Path(roundedRect: marker, cornerRadius: 0.75), with: .color(.black.opacity(0.62)))
+                } else {
+                    let halo = marker.insetBy(dx: -0.5, dy: -0.5)
+                    context.fill(Path(roundedRect: halo, cornerRadius: 1.0), with: .color(.black.opacity(0.38)))
+                    context.fill(Path(roundedRect: marker, cornerRadius: 0.75), with: .color(.white.opacity(0.90)))
+                }
             }
         }
         .allowsHitTesting(false)

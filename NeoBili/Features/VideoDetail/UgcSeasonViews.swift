@@ -19,7 +19,7 @@ struct UgcSeasonSheet: View {
                          selectedID: currentID, onSelect: onSelect) { episode in
             VideoListCard(coverURL: episode.secureCoverURL, title: episode.title ?? "",
                           author: episode.id == currentID ? String(localized: "正在播放") : (season.title ?? String(localized: "合集")),
-                          playCount: -1, durationText: episode.formattedDuration)
+                          playCount: -1, durationText: episode.formattedDuration, showsCardChrome: false)
         } empty: {
             if episodes.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering) {
                 LoadingTaskAnchor()

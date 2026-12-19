@@ -859,6 +859,7 @@ private struct VideoPageEnvironmentBridge: ViewModifier {
             .environment(\.imageViewerFileAccess, source.imageViewerFileAccess)
             .environment(\.imageViewerMediaClient, source.imageViewerMediaClient)
             .environment(\.appThemeColor, source.appThemeColor)
+            .environment(\.appThemeFillColor, source.appThemeFillColor)
             .environment(\.tabContentOpacity, source.tabContentOpacity)
             .environment(\.isMinePresented, source.isMinePresented)
             .environment(\.openMine, source.openMine)

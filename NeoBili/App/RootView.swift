@@ -127,7 +127,6 @@ struct RootView: View {
             Tab(MainTab.search.title, systemImage: MainTab.search.systemImage, value: MainTab.search, role: .search) {
                 RootSearchPage(search: search, isFocused: $isSearchFocused, onSubmit: submitSearch)
                 .scrollEdgeEffectHidden(true, for: .bottom)
-                .tint(.primary)
                 .background {
                     Color(uiColor: .systemBackground).ignoresSafeArea()
                 }
@@ -201,26 +200,21 @@ struct RootView: View {
         case .live:
             LiveView(onOpenRoom: openLiveRoom)
                 .scrollEdgeEffectHidden(true, for: .bottom)
-                .tint(.primary)
         case .home:
             HomeView(isSelected: displayedTab == .home)
                 .scrollEdgeEffectHidden(true, for: .bottom)
-                .tint(.primary)
         case .following:
             FollowingView(onOpenLiveRoom: { openLiveRoom($0, sourceID: $1) })
                 .scrollEdgeEffectHidden(true, for: .bottom)
-                .tint(.primary)
         case .watchLater, .favorites, .history:
             // 列表只在首次出现时加载，换账号后要整页重建，否则会留着上个账号的内容。
             LibraryTabPage(tab: tab)
                 .id(account.sessionID)
-                .tint(.primary)
         case .offlineCache:
             NavigationStack {
                 OfflineCacheView(cache: offlineCache, showsDownloads: cacheNavigation.requestID != nil, isTabRoot: true)
             }
             .id(cacheNavigation.requestID)
-            .tint(.primary)
             .onAppear { OrientationController.enterPortrait() }
         case .search:
             EmptyView()

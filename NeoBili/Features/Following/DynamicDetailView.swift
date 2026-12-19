@@ -67,6 +67,7 @@ struct DynamicDetailView: View {
                     Button { dismiss() } label: {
                         Image(systemName: "xmark")
                     }
+                    .tint(.primary)
                     .accessibilityLabel("关闭动态")
                 }
             }
@@ -155,7 +156,8 @@ struct DynamicDetailView: View {
     }
 
     private func videoCard(_ video: FollowedVideo) -> some View {
-        Button {
+        let shape = RoundedRectangle(cornerRadius: DynamicCardLayout.imageCornerRadius, style: .continuous)
+        return Button {
             nowPlaying.open(
                 VideoDetailRoute(
                     bvid: video.bvid,
@@ -168,12 +170,13 @@ struct DynamicDetailView: View {
                 from: "dynamic-detail-\(entry.id)-\(video.bvid)"
             )
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
                 VideoCoverThumbnail(
                     url: video.secureCoverURL,
                     duration: video.durationText,
                     playText: video.playText,
-                    cornerRadius: 6
+                    cornerRadius: DynamicCardLayout.imageCornerRadius,
+                    bottomCornerRadius: 0
                 )
 
                 Text(video.title)
@@ -182,12 +185,21 @@ struct DynamicDetailView: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 8)
+                    .padding(.bottom, 10)
             }
-            .padding(.horizontal, CommentLayout.pageHorizontalInset)
-            .padding(.top, 12)
-            .contentShape(Rectangle())
+            .background(Color(uiColor: .tertiarySystemGroupedBackground), in: shape)
+            .overlay {
+                shape.stroke(
+                    Color(uiColor: .separator).opacity(VideoListCardLayout.borderOpacity),
+                    lineWidth: VideoListCardLayout.borderWidth
+                )
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardPressStyle(cornerRadius: DynamicCardLayout.imageCornerRadius))
+        .padding(.horizontal, CommentLayout.pageHorizontalInset)
+        .padding(.top, 12)
         .contextMenu {
             CopyBvidMenuButton(bvid: video.bvid)
             WatchLaterMenuButton(aid: video.aid > 0 ? video.aid : nil, bvid: video.bvid)

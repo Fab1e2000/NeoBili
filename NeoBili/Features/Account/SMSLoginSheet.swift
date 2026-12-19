@@ -77,6 +77,7 @@ struct SMSLoginSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭", systemImage: "xmark") { model.cancel(); dismiss() }
                         .labelStyle(.iconOnly)
+                        .tint(.primary)
                 }
             }
             .task {
@@ -111,6 +112,7 @@ struct SMSLoginSheet: View {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("关闭", systemImage: "xmark") { model.captcha = nil }
                                 .labelStyle(.iconOnly)
+                                .tint(.primary)
                         }
                     }
                 }
@@ -129,6 +131,7 @@ struct SMSLoginSheet: View {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("关闭", systemImage: "xmark") { model.verification = nil }
                                 .labelStyle(.iconOnly)
+                                .tint(.primary)
                         }
                     }
                 }
@@ -178,6 +181,7 @@ private struct SMSSecurityContainerView: View {
                         state = .loading
                         attempt = UUID()
                     }
+                    .secondaryActionGlassStyle()
                 }
                 .background(Color(uiColor: .systemBackground))
             }

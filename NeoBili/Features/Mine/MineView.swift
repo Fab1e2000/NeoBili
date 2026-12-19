@@ -6,6 +6,8 @@ import SwiftUI
 struct MineView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.appThemeFillColor) private var themeFillColor
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isMinePresented) private var isMinePresented
     @Environment(AccountStore.self) private var account
     @Environment(NowPlayingStore.self) private var nowPlaying
@@ -62,11 +64,17 @@ struct MineView: View {
                                     Circle()
                                         .fill(.red)
                                         .frame(width: 8, height: 8)
+                                        .background {
+                                            Circle()
+                                                .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                                                .padding(-1.5)
+                                        }
                                         .offset(x: 3, y: -3)
                                         .allowsHitTesting(false)
                                 }
                             }
                     }
+                    .tint(.primary)
                     .accessibilityLabel("系统设置")
                     .accessibilityValue(appUpdate?.showsUpdateBadge == true ? String(localized: "有可用更新") : "")
                     .accessibilityIdentifier("mine.settings")
@@ -74,6 +82,7 @@ struct MineView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭", systemImage: "xmark") { dismiss() }
                         .labelStyle(.iconOnly)
+                        .tint(.primary)
                 }
             }
             .navigationDestination(for: MineService.self) { service in
@@ -123,6 +132,7 @@ struct MineView: View {
 
             Button("短信验证码登录") { loginSheet = .sms }
                 .buttonStyle(.glassProminent)
+                .tint(themeFillColor)
                 .controlSize(.large)
                 .padding(.top, 4)
 
@@ -231,9 +241,12 @@ struct MineView: View {
             HStack(spacing: 12) {
                 Image(systemName: icon)
                     .font(.app(.subheadline, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(color)
                     .frame(width: 28, height: 28)
-                    .background(color, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(
+                        color.opacity(colorScheme == .dark ? 0.20 : 0.14),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
 
                 Text(title)
                     .font(.app(.body))

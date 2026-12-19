@@ -88,6 +88,7 @@ final class FloatingMiniPlayerWindowController: NSObject {
                     self?.dragDismissControlsHandler = handler
                 }
             )
+            .appTheme()
         )
 
         if hostWindow === window, let overlayView, let hostingController {

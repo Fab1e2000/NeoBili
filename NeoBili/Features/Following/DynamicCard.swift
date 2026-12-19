@@ -175,13 +175,15 @@ struct DynamicCard: View {
     // MARK: - 视频
 
     private func videoBlock(_ video: FollowedVideo) -> some View {
-        Button(action: onOpenVideo) {
+        let shape = RoundedRectangle(cornerRadius: DynamicCardLayout.imageCornerRadius, style: .continuous)
+        return Button(action: onOpenVideo) {
             VStack(alignment: .leading, spacing: 0) {
                 VideoCoverThumbnail(
                     url: video.secureCoverURL,
                     duration: video.durationText,
                     playText: video.playText,
-                    cornerRadius: DynamicCardLayout.imageCornerRadius
+                    cornerRadius: DynamicCardLayout.imageCornerRadius,
+                    bottomCornerRadius: 0
                 )
 
                 Text(video.title)
@@ -190,12 +192,17 @@ struct DynamicCard: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 9)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 8)
+                    .padding(.bottom, 10)
             }
-            .background(
-                Color(uiColor: .secondarySystemGroupedBackground),
-                in: RoundedRectangle(cornerRadius: DynamicCardLayout.imageCornerRadius, style: .continuous)
-            )
+            .background(Color(uiColor: .tertiarySystemGroupedBackground), in: shape)
+            .overlay {
+                shape.stroke(
+                    Color(uiColor: .separator).opacity(VideoListCardLayout.borderOpacity),
+                    lineWidth: VideoListCardLayout.borderWidth
+                )
+            }
         }
         .buttonStyle(CardPressStyle(cornerRadius: DynamicCardLayout.imageCornerRadius))
         .contextMenu {

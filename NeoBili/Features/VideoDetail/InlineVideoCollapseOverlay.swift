@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 一个连续色层覆盖状态栏和画面，全部由同一段滚动距离驱动。
 struct InlineVideoCollapseOverlay: View {
-    @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.appThemeFillColor) private var themeFillColor
     let progress: Double
     let videoHeight: CGFloat
     let topInset: CGFloat
@@ -28,7 +28,7 @@ struct InlineVideoCollapseOverlay: View {
             .buttonStyle(.plain)
             .accessibilityLabel("展开视频并\(playTitle)")
 
-            themeColor
+            themeFillColor
                 .frame(height: videoHeight + topInset)
                 .offset(y: -topInset)
                 .opacity(progress)

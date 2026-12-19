@@ -76,9 +76,10 @@ struct WatchLaterView: View {
                 .scrollEdgeEffectHidden(!model.isSelecting, for: .bottom)
                 .scrollBounceBehavior(.always, axes: .vertical)
                 .accessibilityAction(named: "刷新稍后再看", startRefresh)
-                .background(Color(uiColor: .systemGroupedBackground))
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemGroupedBackground))
         // 左缘一小条是触控死区：点击不生效，避免滑动返回时误触卡片。
         .leftEdgeTapDeadZone()
         .navigationTitle("稍后再看")

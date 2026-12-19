@@ -135,6 +135,7 @@ struct HomeFeedCollection: UIViewRepresentable {
         var services: ApplicationServices = .live
         var imagePipeline: BiliImagePipeline = .live
         var hidesPortraitVideos = false
+        var themeID: String = AppTheme.defaultID
 
         /// 格子的环境快照；账号、外观、过滤或依赖变化时重新配置已显示格子。
         struct Signature: Equatable {
@@ -146,6 +147,7 @@ struct HomeFeedCollection: UIViewRepresentable {
             var animationSource: VideoCardAnimationSource?
             var dynamicTypeSize: DynamicTypeSize
             var hidesPortraitVideos: Bool
+            var themeID: String
         }
 
         var signature: Signature {
@@ -156,7 +158,8 @@ struct HomeFeedCollection: UIViewRepresentable {
                       zoomSources: zoomSources.map(ObjectIdentifier.init),
                       animationSource: animationSource,
                       dynamicTypeSize: dynamicTypeSize,
-                      hidesPortraitVideos: hidesPortraitVideos)
+                      hidesPortraitVideos: hidesPortraitVideos,
+                      themeID: themeID)
         }
     }
 
@@ -286,7 +289,8 @@ struct HomeFeedCollection: UIViewRepresentable {
                 dynamicTypeSize: values.dynamicTypeSize,
                 services: values.applicationServices,
                 imagePipeline: values.imagePipeline,
-                hidesPortraitVideos: hidesPortraitVideos
+                hidesPortraitVideos: hidesPortraitVideos,
+                themeID: AppTheme.current.id
             )
             if updated.signature != environment.signature { needsReconfigureAll = true }
             let sizeChanged = updated.dynamicTypeSize != environment.dynamicTypeSize

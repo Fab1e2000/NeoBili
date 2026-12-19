@@ -35,6 +35,7 @@ struct LiveDanmakuFlowView: UIViewRepresentable {
 /// 非全屏时位于播放器下方的独立弹幕容器：SC 置顶 + 实时弹幕列表。
 struct LiveDanmakuPanel: View {
     @Bindable var model: LiveDanmakuModel
+    @Environment(\.appThemeColor) private var themeColor
     @AppStorage(DanmakuSettings.liveEnabledKey) private var flowEnabled = DanmakuSettings.defaultValue
 
 
@@ -72,7 +73,7 @@ struct LiveDanmakuPanel: View {
             } label: {
                 Image(systemName: flowEnabled ? "text.bubble.fill" : "text.bubble")
                     .font(.app(.body))
-                    .foregroundStyle(flowEnabled ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(flowEnabled ? themeColor : Color.secondary)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -223,9 +224,7 @@ struct DanmakuMessageRow: View, Equatable {
         guard coloredEnabled, let color = message.color, color != 0xFF_FFFF, color != 0 else {
             return Color.primary
         }
-        return Color(red: Double((color >> 16) & 0xFF) / 255,
-                     green: Double((color >> 8) & 0xFF) / 255,
-                     blue: Double(color & 0xFF) / 255)
+        return LiveDanmakuModel.readableDanmakuColor(color & 0xFF_FFFF)
     }
 }
 
@@ -275,7 +274,7 @@ struct SuperChatCard: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.userName)
                         .font(.app(.caption, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.92))
+                        .foregroundStyle(item.userNameColor)
                         .lineLimit(1)
                     Text("¥\(item.price)")
                         .font(.app(.caption2, weight: .bold)).monospacedDigit()
@@ -306,7 +305,7 @@ struct SuperChatCard: View {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.app(.caption2, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(item.closeIconColor)
                         .frame(width: Self.closeTarget, height: Self.closeTarget)
                         .contentShape(Rectangle())
                 }

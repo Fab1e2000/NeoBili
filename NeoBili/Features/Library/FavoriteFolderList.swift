@@ -5,6 +5,7 @@ import SwiftUI
 /// 长按非默认收藏夹支持编辑与删除，页面内直接提供新建收藏夹入口。
 /// 使用统一的 `ListPullRefresh` 短距离下拉刷新，与历史、稍后再看、关注等页面对齐。
 struct FavoriteFolderList: View {
+    @Environment(\.appThemeColor) private var themeColor
     let folders: [FavFolder]
     let contentOpacity: Double
     let animatesChanges: Bool
@@ -42,7 +43,7 @@ struct FavoriteFolderList: View {
             HStack(spacing: FavoriteFolderRowMetrics.iconSpacing) {
                 Image(systemName: folder.isDefaultFolder ? "star" : "folder")
                     .font(.app(.title3))
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(themeColor)
                     .frame(width: FavoriteFolderRowMetrics.iconWidth, alignment: .center)
 
                 Text(folder.title)
@@ -101,12 +102,12 @@ struct FavoriteFolderList: View {
                 HStack(spacing: FavoriteFolderRowMetrics.iconSpacing) {
                     Image(systemName: "plus")
                         .font(.app(.title3))
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(themeColor)
                         .frame(width: FavoriteFolderRowMetrics.iconWidth, alignment: .center)
 
                     Text("新建收藏夹")
                         .font(.app(.title3))
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(themeColor)
 
                     Spacer(minLength: 0)
                 }

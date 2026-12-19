@@ -3,6 +3,8 @@ import SwiftUI
 
 struct CastDevicePickerSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.appThemeFillColor) private var themeFillColor
     let castSession: CastSessionModel
     let mediaTitle: String
     let onSelectDevice: (CastDevice) -> Void
@@ -22,7 +24,7 @@ struct CastDevicePickerSheet: View {
                                 .lineLimit(2)
                         } icon: {
                             Image(systemName: "tv.badge.wifi")
-                                .foregroundStyle(.tint)
+                                .foregroundStyle(themeColor)
                         }
                     }
                 }
@@ -108,6 +110,7 @@ struct CastDevicePickerSheet: View {
                                 .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.glassProminent)
+                            .tint(themeFillColor)
                             .disabled(isAddingManual || manualAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                         .padding(.vertical, 4)
@@ -128,12 +131,14 @@ struct CastDevicePickerSheet: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
+                    .tint(.primary)
                     .disabled(castSession.isDiscovering)
                     .accessibilityLabel("重新搜索设备")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭", systemImage: "xmark") { dismiss() }
                         .labelStyle(.iconOnly)
+                        .tint(.primary)
                 }
             }
         }
@@ -154,7 +159,7 @@ struct CastDevicePickerSheet: View {
             HStack(spacing: 12) {
                 Image(systemName: "tv")
                     .font(.app(.title3))
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(themeColor)
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(device.name)
@@ -168,7 +173,7 @@ struct CastDevicePickerSheet: View {
                 Spacer()
                 if castSession.activeDevice?.id == device.id, castSession.isActive {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(themeColor)
                 }
             }
             .contentShape(Rectangle())

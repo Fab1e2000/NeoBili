@@ -24,7 +24,7 @@ struct RecommendationSettingsView: View {
                 } label: { Text("推荐来源") }
                 if account.isLoggedIn { appCredentialRow }
             } footer: {
-                Text(appCredentialFooter)
+                appCredentialFooterView
             }
         }
         .settingsPage("推荐流")
@@ -52,15 +52,28 @@ struct RecommendationSettingsView: View {
         }
     }
 
-    private var appCredentialFooter: String {
-        let base = String(localized: "切换后重新打开 NeoBili 生效。")
-        guard account.isLoggedIn, !account.hasAppCredential else { return base }
-        if account.needsAppReauthorization {
-            return base + String(localized: "App 授权已失效，请重新授权。")
+    @ViewBuilder
+    private var appCredentialFooterView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("切换后重新打开 NeoBili 生效。")
+                .foregroundStyle(
+                    source.wrappedValue != RecommendationSourcePreference.launched
+                        ? AnyShapeStyle(Color.settingsRelaunchNotice)
+                        : AnyShapeStyle(.secondary)
+                )
+            if account.isLoggedIn, !account.hasAppCredential {
+                if account.needsAppReauthorization {
+                    Text("App 授权已失效，请重新授权。")
+                        .foregroundStyle(.red)
+                } else {
+                    Text("移动端推荐需要当前账号的验证码授权。")
+                    if let error = credentialError ?? account.appCredentialError {
+                        Text("获取失败：\(error)")
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
         }
-        let hint = base + String(localized: "移动端推荐需要当前账号的验证码授权。")
-        guard let credentialError = credentialError ?? account.appCredentialError else { return hint }
-        return hint + "\n" + String(localized: "获取失败：\(credentialError)")
     }
 
 }

@@ -9,6 +9,9 @@ struct FollowingUpAvatar: View {
     var size: CGFloat = 52
 
     var body: some View {
+        let showsUnreadDot = item.up?.hasUpdate == true && item.up?.liveRoomID == nil
+        let showsLiveBadge = item.up?.liveRoomID != nil
+
         ZStack {
             if let up = item.up {
                 BiliImage(url: up.secureAvatarURL, targetSize: CGSize(width: size, height: size))
@@ -27,38 +30,68 @@ struct FollowingUpAvatar: View {
         .overlay {
             if selected { Circle().strokeBorder(themeColor, lineWidth: 2) }
         }
+        // 用真实透明镂空在头像与选中环上挖出徽章外缘间隙，滚动经过半透明玻璃栏时不留黑边或灰圈。
         .overlay(alignment: .topTrailing) {
-            if item.up?.hasUpdate == true, item.up?.liveRoomID == nil {
-                Circle().fill(.red).frame(width: 10, height: 10)
-                    .overlay { Circle().stroke(Color(uiColor: .systemGroupedBackground), lineWidth: 2) }
+            if showsUnreadDot {
+                Circle()
+                    .fill(.black)
+                    .frame(width: 10, height: 10)
+                    .overlay { Circle().stroke(.black, lineWidth: 3) }
+                    .offset(x: -3, y: 3)
+                    .blendMode(.destinationOut)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if showsLiveBadge {
+                liveBadgeLabel
+                    .hidden()
+                    .background {
+                        Capsule()
+                            .fill(.black)
+                            .overlay { Capsule().stroke(.black, lineWidth: 3) }
+                    }
+                    .offset(y: 3)
+                    .blendMode(.destinationOut)
+            }
+        }
+        .compositingGroup()
+        .overlay(alignment: .topTrailing) {
+            if showsUnreadDot {
+                Circle()
+                    .fill(AppTheme.liveColor)
+                    .frame(width: 10, height: 10)
                     .offset(x: -3, y: 3)
             }
         }
         .overlay(alignment: .bottom) {
-            if item.up?.liveRoomID != nil {
-                Text("LIVE")
-                    .font(Font(AppFont.uiFont(ofSize: 9, weight: .heavy)))
+            if showsLiveBadge {
+                liveBadgeLabel
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(themeColor, in: Capsule())
-                    .overlay { Capsule().stroke(Color(uiColor: .systemGroupedBackground), lineWidth: 1.5) }
+                    .background(AppTheme.liveColor, in: Capsule())
                     .offset(y: 3)
             }
         }
         .accessibilityHidden(true)
+    }
+
+    private var liveBadgeLabel: some View {
+        Text("LIVE")
+            .font(Font(AppFont.uiFont(ofSize: 9, weight: .heavy)))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
     }
 }
 
 /// 「全部动态」使用的代码原生品牌头像：三条轨道与节点表示多个 UP
 /// 共同组成一条动态流，不依赖额外位图资源。
 struct AllDynamicsAvatar: View {
-    @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.appThemeFillColor) private var themeFillColor
     var body: some View {
         ZStack {
             Circle()
                 .fill(
                     LinearGradient(
-                        colors: [themeColor, themeColor.opacity(0.62)],
+                        colors: [themeFillColor, themeFillColor.opacity(0.72)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )

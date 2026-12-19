@@ -256,6 +256,9 @@ struct CommentEmoteText: View {
     let textStyle: Font.TextStyle
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeColor) private var themeColor
+    @AppStorage(AppTheme.storageKey) private var themeID = AppTheme.defaultID
     @Environment(\.commentTimeJump) private var timeJump
     @Environment(\.openURL) private var openURL
 
@@ -310,8 +313,16 @@ struct CommentEmoteText: View {
     private func composed(using store: CommentEmoteStore?) -> (text: Text, hasMissingImages: Bool) {
         // 一次组合只求一次字号；每个表情不再反复创建 UIFontMetrics / traits。
         let scaledFont = emotes.isEmpty ? nil : Self.scaledFont(textStyle: textStyle, typeSize: typeSize)
+        let activeThemeKey = AppTheme.selected(themeID).id
+        let uiStyle: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
         guard let store else {
-            let text = CommentLinks.attributed(message, metadata: links, includesTimes: timeJump != nil)
+            let text = CommentLinks.attributed(
+                message,
+                metadata: links,
+                includesTimes: timeJump != nil,
+                linkColor: themeColor,
+                themeKey: activeThemeKey
+            )
             return (Text(text), false)
         }
         var hasMissingImages = false
@@ -322,7 +333,13 @@ struct CommentEmoteText: View {
             switch segment {
             case .text(let value):
                 interpolation.appendInterpolation(
-                    Text(CommentLinks.attributed(value, metadata: links, includesTimes: timeJump != nil))
+                    Text(CommentLinks.attributed(
+                        value,
+                        metadata: links,
+                        includesTimes: timeJump != nil,
+                        linkColor: themeColor,
+                        themeKey: activeThemeKey
+                    ))
                 )
             case .emote(let literal, let emote):
                 guard let url = emote.secureURL, let font = scaledFont else {
@@ -333,7 +350,7 @@ struct CommentEmoteText: View {
                 let baseline = Self.baseline(for: emote, height: size.points.height, font: font)
                 let bitmap = store.image(for: url, size: size)
                 if bitmap == nil { hasMissingImages = true }
-                let image = bitmap ?? Self.placeholder(size: size)
+                let image = bitmap ?? Self.placeholder(size: size, style: uiStyle)
                 interpolation.appendInterpolation(Text(Image(uiImage: image)).baselineOffset(baseline))
             }
         }
@@ -346,14 +363,22 @@ struct CommentEmoteText: View {
         return cache
     }()
 
-    static func placeholder(size renderSize: CommentEmoteStore.RenderSize) -> UIImage {
+    static func placeholder(
+        size renderSize: CommentEmoteStore.RenderSize,
+        style: UIUserInterfaceStyle = UITraitCollection.current.userInterfaceStyle
+    ) -> UIImage {
         let size = renderSize.points
-        let key = "\(size.width)|\(size.height)|\(renderSize.scale)" as NSString
+        let resolvedStyle: UIUserInterfaceStyle = style == .dark ? .dark : .light
+        let styleToken = resolvedStyle == .dark ? "dark" : "light"
+        let key = "\(size.width)|\(size.height)|\(renderSize.scale)|\(styleToken)" as NSString
         if let cached = placeholders.object(forKey: key) { return cached }
         let format = UIGraphicsImageRendererFormat()
         format.scale = renderSize.scale
+        let fill = UIColor.secondaryLabel
+            .resolvedColor(with: UITraitCollection(userInterfaceStyle: resolvedStyle))
+            .withAlphaComponent(0.18)
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            UIColor.secondaryLabel.withAlphaComponent(0.18).setFill()
+            fill.setFill()
             UIBezierPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1),
                          cornerRadius: size.height / 4).fill()
         }

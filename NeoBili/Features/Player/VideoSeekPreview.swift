@@ -38,8 +38,8 @@ struct VideoSeekPreview: View {
             }
         }
         .padding(5)
-        // 和播放器控件同一层，跟着用透明变体；下面有控件层的调暗层托底。
-        .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        // 拖动预览浮在时间轴上方中段画面处（超出底部渐变遮罩），与手势 HUD 一致采用 .regular 深色玻璃保证亮画面下也可读。
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .environment(\.colorScheme, .dark)
         .accessibilityHidden(true)
         .task(id: video) {

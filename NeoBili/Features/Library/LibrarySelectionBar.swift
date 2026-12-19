@@ -60,6 +60,7 @@ struct LibrarySelectionBar: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.glass)
+                    .tint(.primary)
                     .disabled(isBusy)
                     .accessibilityIdentifier("library.selection.done")
 

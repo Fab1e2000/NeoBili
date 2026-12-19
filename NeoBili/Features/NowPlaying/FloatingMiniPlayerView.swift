@@ -5,6 +5,7 @@ import SwiftUI
 /// - 卡片定位、拖动、弹簧吸附、键盘避让与圆角投影全部由 `FloatingMiniPlayerWindowController` 原生驱动；
 /// - 本视图只负责视频画面、默认纯净展示、单击呼出控件（暂停/播放、回到视频页、关闭）与双击切换尺寸。
 struct FloatingMiniPlayerView: View {
+    @Environment(\.appThemeColor) private var themeColor
     let store: NowPlayingStore
     let castSession: CastSessionModel
     let positionStore: FloatingMiniPlayerPositionStore
@@ -230,7 +231,7 @@ struct FloatingMiniPlayerView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(.pink.opacity(0.88), in: Capsule())
+                            .background(AppTheme.liveColor.opacity(0.92), in: Capsule())
                             .allowsHitTesting(false)
                         Spacer(minLength: 0)
                     }
@@ -254,7 +255,7 @@ struct FloatingMiniPlayerView: View {
             VStack(spacing: 5) {
                 Image(systemName: "tv.badge.wifi")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(themeColor)
                 if let name = castSession.activeDevice?.name, !name.isEmpty {
                     Text(name)
                         .font(.system(size: 10, weight: .medium))
@@ -271,6 +272,7 @@ struct FloatingMiniPlayerView: View {
             .padding(.top, 4)
             .allowsHitTesting(false)
         }
+        .environment(\.colorScheme, .dark)
     }
 
     private func handleSingleTapControls() {

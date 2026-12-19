@@ -57,7 +57,10 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             }
             let group = NSCollectionLayoutGroup.vertical(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: height), subitems: [item])
             let result = NSCollectionLayoutSection(group: group)
-            if section == 1 { result.contentInsets = .init(top: 0, leading: 16, bottom: 16, trailing: 16) }
+            if section == 1 {
+                let horizontal = max(0, 16 - NativeRelatedVideoCard.contentPadding)
+                result.contentInsets = .init(top: 0, leading: horizontal, bottom: 16, trailing: horizontal)
+            }
             return result
         }
         let view = UICollectionView(frame: .zero, collectionViewLayout: layout)
@@ -96,7 +99,7 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         c.scrollState = scrollState
         let typeSizeChanged = c.typeSize != context.environment.dynamicTypeSize
         let environmentChanged = typeSizeChanged
-            || c.theme != context.environment.appThemeColor
+            || !Self.themesMatch(c.theme, context.environment.appThemeColor)
             || c.colorScheme != context.environment.colorScheme
         let changes = RelatedRowChanges(previous: c.videos, next: videos,
                                         reload: environmentChanged || imagePipelineChanged)
@@ -276,6 +279,17 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         return Section0Changes(reload: true)
     }
 
+    private static let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+    private static let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
+
+    private static func themesMatch(_ lhs: Color?, _ rhs: Color) -> Bool {
+        guard let lhs else { return false }
+        let leftUI = UIColor(lhs)
+        let rightUI = UIColor(rhs)
+        return leftUI.resolvedColor(with: lightTraits) == rightUI.resolvedColor(with: lightTraits)
+            && leftUI.resolvedColor(with: darkTraits) == rightUI.resolvedColor(with: darkTraits)
+    }
+
     private static func componentsMatch(_ lhs: [VideoDescriptionComponent], _ rhs: [VideoDescriptionComponent],
                                         checkRevision: Bool) -> Bool {
         guard lhs.count == rhs.count else { return false }
@@ -369,7 +383,8 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             guard let path = paths.first, path.section == 1, videos.indices.contains(path.item) else { return nil }
             let video = videos[path.item]
             let needsElevatedPreview = environment.colorScheme == .dark
-            let cellSize = view.cellForItem(at: path)?.bounds.size ?? CGSize(width: max(1, view.bounds.width - 32),
+            let horizontalInset = max(0, 16 - NativeRelatedVideoCard.contentPadding)
+            let cellSize = view.cellForItem(at: path)?.bounds.size ?? CGSize(width: max(1, view.bounds.width - 2 * horizontalInset),
                                                                              height: NativeRelatedVideoCard.cardHeight(typeSize: environment.dynamicTypeSize))
             let typeSize = environment.dynamicTypeSize
             let scale = environment.displayScale
@@ -413,7 +428,9 @@ struct VideoDescriptionCollection: UIViewRepresentable {
             cell.accessibilityIdentifier = "description.\(component.id)"
             cell.clipsToBounds = true
             if let native = cell as? IntroductionCollectionCell, let introduction = component.introduction {
-                native.configure(introduction, typeSize: environment.dynamicTypeSize, bottomSpacing: component.bottomSpacing,
+                native.configure(introduction, typeSize: environment.dynamicTypeSize,
+                                 accentColor: UIColor(environment.appThemeColor),
+                                 bottomSpacing: component.bottomSpacing,
                                  fallbackOpenLink: { [weak self] url in
                                      if let seconds = CommentTimeLinks.seconds(from: url) {
                                          self?.environment.commentTimeJump?(seconds)
@@ -517,13 +534,14 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
     }
     func updateUIView(_ view: CardView, context: Context) { view.configure(video, typeSize: typeSize, scale: scale) }
 
-    /// 卡面外的留白，两张相邻卡片之间共 12 点。
-    static let verticalInset: CGFloat = 6
+    /// 卡面外的半间距与卡面内的内边距，使按下高亮和上下文菜单抬起时四周都有均匀留白，同时封面左缘仍对齐 16pt 基准线。
+    static let verticalInset: CGFloat = VideoListCardLayout.cardVerticalSpacing
+    static let contentPadding: CGFloat = VideoListCardLayout.contentPadding
     static let coverSize = CGSize(width: 160, height: 90)
     static let coverTextSpacing: CGFloat = 10
     private static let minimumOwnerY: CGFloat = 54
-    /// UP 主与播放数据相对主文字色的强度。
-    static let secondaryTextColor = UIColor.label.withAlphaComponent(0.6)
+    static let secondaryTextColor = UIColor.secondaryLabel
+    static let tertiaryTextColor = UIColor.tertiaryLabel
 
     static func cardHeight(typeSize: DynamicTypeSize) -> CGFloat {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
@@ -532,7 +550,8 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
         let ownerFont = AppFont.preferred(.caption1, traits: traits)
         let ownerHeight = ceil(max(ownerFont.lineHeight, CJKTextMetrics.metrics(for: ownerFont).lineHeight))
         let metadataHeight = ownerHeight
-        return max(coverSize.height, max(minimumOwnerY, titleHeight + 4) + max(18, ownerHeight) + 1 + max(17, metadataHeight))
+        let innerHeight = max(coverSize.height, max(minimumOwnerY, titleHeight + 4) + max(18, ownerHeight) + 1 + max(17, metadataHeight))
+        return innerHeight + 2 * contentPadding
     }
 
     /// 15pt 苹方两行标题需要 42pt；之前按 SF Pro 的 `lineHeight` 只留了 36pt。
@@ -568,14 +587,16 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
             layer.cornerCurve = .continuous
             clipsToBounds = true
             for view in [cover, title, owner, playIcon, playCountLabel, clockIcon, durationLabel] { addSubview(view) }
-            // 与首页卡片封面同一圆角规格。
-            cover.layer.cornerRadius = HomeCardLayout.coverCornerRadius
+            // 与横向视频列表卡片封面同一圆角规格，与外层卡片圆角同心。
+            cover.layer.cornerRadius = VideoListCardLayout.imageCornerRadius
             cover.layer.cornerCurve = .continuous
             title.numberOfLines = 2
             title.textColor = .label
             owner.textColor = NativeRelatedVideoCard.secondaryTextColor
-            playCountLabel.textColor = NativeRelatedVideoCard.secondaryTextColor
-            durationLabel.textColor = NativeRelatedVideoCard.secondaryTextColor
+            playCountLabel.textColor = NativeRelatedVideoCard.tertiaryTextColor
+            durationLabel.textColor = NativeRelatedVideoCard.tertiaryTextColor
+            playIcon.tintColor = NativeRelatedVideoCard.tertiaryTextColor
+            clockIcon.tintColor = NativeRelatedVideoCard.tertiaryTextColor
             playIcon.contentMode = .scaleAspectFit
             clockIcon.contentMode = .scaleAspectFit
             isAccessibilityElement = true
@@ -620,13 +641,14 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
         }
         override func layoutSubviews() {
             super.layoutSubviews()
-            cover.frame = CGRect(origin: .zero, size: NativeRelatedVideoCard.coverSize)
+            let pad = NativeRelatedVideoCard.contentPadding
+            cover.frame = CGRect(x: pad, y: pad, width: NativeRelatedVideoCard.coverSize.width, height: NativeRelatedVideoCard.coverSize.height)
             let x = cover.frame.maxX + NativeRelatedVideoCard.coverTextSpacing
-            let width = max(0, bounds.width - x)
+            let width = max(0, bounds.width - pad - x)
             let titleLineHeight = NativeRelatedVideoCard.titleLineHeight(for: title.font)
-            title.frame = CGRect(x: x, y: 0, width: width, height: ceil(titleLineHeight * 2))
+            title.frame = CGRect(x: x, y: pad, width: width, height: ceil(titleLineHeight * 2))
             let ownerLineHeight = max(owner.font.lineHeight, CJKTextMetrics.metrics(for: owner.font).lineHeight)
-            owner.frame = CGRect(x: x, y: max(NativeRelatedVideoCard.minimumOwnerY, title.frame.maxY + 4), width: width,
+            owner.frame = CGRect(x: x, y: max(pad + NativeRelatedVideoCard.minimumOwnerY, title.frame.maxY + 4), width: width,
                                  height: max(18, ceil(ownerLineHeight)))
             let metaY = owner.frame.maxY + 1
             let metaFont = playCountLabel.font ?? AppFont.preferred(.caption1)
@@ -646,7 +668,8 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
                 playIcon.frame = CGRect(x: x, y: playY, width: playSize.width, height: playSize.height)
             }
             let playX = playIcon.frame.maxX + 3
-            playCountLabel.frame = CGRect(x: playX, y: metaY, width: min(playCountWidth, max(0, bounds.width - playX)), height: metaHeight)
+            let trailingLimit = bounds.width - pad
+            playCountLabel.frame = CGRect(x: playX, y: metaY, width: min(playCountWidth, max(0, trailingLimit - playX)), height: metaHeight)
             let clockX = playCountLabel.frame.maxX + 10
             if let clockImage = clockIcon.image {
                 let clockSize = clockImage.size
@@ -655,7 +678,7 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
                 clockIcon.frame = CGRect(x: clockX, y: clockY, width: clockSize.width, height: clockSize.height)
             }
             let durX = clockIcon.frame.maxX + 3
-            durationLabel.frame = CGRect(x: durX, y: metaY, width: min(durationWidth, max(0, bounds.width - durX)), height: metaHeight)
+            durationLabel.frame = CGRect(x: durX, y: metaY, width: min(durationWidth, max(0, trailingLimit - durX)), height: metaHeight)
         }
 
         private static var symbolCache: [String: UIImage] = [:]
@@ -663,7 +686,7 @@ struct NativeRelatedVideoCard: UIViewRepresentable {
             let key = "\(name)|\(font.fontName)|\(font.pointSize)"
             if let cached = symbolCache[key] { return cached }
             guard let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(font: font))?
-                .withTintColor(NativeRelatedVideoCard.secondaryTextColor, renderingMode: .alwaysOriginal) else { return nil }
+                .withRenderingMode(.alwaysTemplate) else { return nil }
             symbolCache[key] = image
             return image
         }
@@ -736,20 +759,23 @@ final class IntroductionCollectionCell: UICollectionViewCell {
         clipsToBounds = true
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func configure(_ card: VideoIntroductionCard, typeSize: DynamicTypeSize, bottomSpacing: CGFloat,
+    func configure(_ card: VideoIntroductionCard, typeSize: DynamicTypeSize,
+                   accentColor: UIColor = AppTheme.current.uiAccentColor,
+                   bottomSpacing: CGFloat,
                    fallbackOpenLink: ((URL) -> Void)? = nil) {
         let spacingChanged = self.bottomSpacing != bottomSpacing
         self.bottomSpacing = bottomSpacing
         let contentChanged = introductionView.configure(title: card.title,
             metadata: card.metadata,
             bvid: card.bvid,
-            description: card.desc, expanded: card.isExpanded, typeSize: typeSize)
+            description: card.desc, expanded: card.isExpanded, typeSize: typeSize,
+            accentColor: accentColor)
         introductionView.onCopyBvid = card.onCopyBvid
         introductionView.onOpenLink = card.onOpenLink ?? fallbackOpenLink
         introductionView.onToggle = { [weak self] in
             card.isExpanded.toggle()
             guard let self else { return }
-            self.configure(card, typeSize: typeSize, bottomSpacing: bottomSpacing)
+            self.configure(card, typeSize: typeSize, accentColor: accentColor, bottomSpacing: bottomSpacing)
             guard let list = self.superview as? UICollectionView else { return }
             let update = {
                 list.performBatchUpdates { list.collectionViewLayout.invalidateLayout() }

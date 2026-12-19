@@ -12,7 +12,7 @@ enum VideoPageAnimation {
 /// 视频、详情、评论和滚动状态由 NowPlayingStore 管理。
 /// 退出转场结束后，按缩略播放器设置继续或结束播放。
 struct VideoPage: View {
-    @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.appThemeFillColor) private var themeFillColor
     @Environment(\.applicationStores) private var stores
     @Environment(NowPlayingStore.self) private var store
     /// 点赞、投币这些操作都要求登录，按钮点下去时据此决定是执行还是提示登录。
@@ -330,7 +330,7 @@ struct VideoPage: View {
                 selectedSection: pageSection,
                 awaitsPageEntrance: pageAwaitsEntrance,
                 player: pagePlayer,
-                themeColor: themeColor,
+                themeFillColor: themeFillColor,
                 contentCornerRadius: contentCornerRadius,
                 showsSectionBar: showsSectionBar,
                 sectionBarHeight: sectionBarHeight,
@@ -935,7 +935,7 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
     let selectedSection: VideoPageSection
     let awaitsPageEntrance: Bool
     let player: PlayerViewModel?
-    let themeColor: Color
+    let themeFillColor: Color
     let contentCornerRadius: CGFloat
     let showsSectionBar: Bool
     let sectionBarHeight: CGFloat
@@ -1025,7 +1025,7 @@ private struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: Vi
                                                       topTrailingRadius: contentCornerRadius, style: .continuous))
                     .background(alignment: .top) {
                         CollapsedThemeStrip(distance: offset, layout: layout, phase: phase,
-                                            color: themeColor, height: contentCornerRadius)
+                                            color: themeFillColor, height: contentCornerRadius)
                     }
                     // 简介和相关视频、评论区与视频画面盖同一条左缘死区，
                     // 防止边缘误触点开相关视频。

@@ -14,17 +14,16 @@ enum VideoActionBarLayout {
     static let captionOpacity: Double = 0.6
 }
 
-/// 浅色外观下将主题前景压暗 30%，以保持按钮图标和文字的对比度。
+/// 点亮态直接使用 AppTheme 的对比度安全强调色，深浅色下分别匹配柔和透明底色。
 private enum VideoActionPalette {
-    static func background(theme: UIColor) -> UIColor { theme.withAlphaComponent(0.16) }
-    static func foreground(theme: UIColor) -> UIColor {
+    static func background(theme: UIColor) -> UIColor {
         UIColor { traits in
-            guard traits.userInterfaceStyle != .dark else { return theme }
-            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-            guard theme.resolvedColor(with: traits).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return theme }
-            return UIColor(red: red * 0.7, green: green * 0.7, blue: blue * 0.7, alpha: alpha)
+            let resolved = theme.resolvedColor(with: traits)
+            return resolved.withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.20 : 0.14)
         }
     }
+
+    static func foreground(theme: UIColor) -> UIColor { theme }
 }
 
 /// 视频详情操作栏；点赞、收藏的长按动作与轻点动作互斥。
@@ -151,7 +150,7 @@ struct VideoActionBar: View {
             .font(.app(.caption, weight: isActive ? .semibold : nil))
             .foregroundStyle(isActive
                              ? AnyShapeStyle(Color(uiColor: VideoActionPalette.foreground(theme: UIColor(themeColor))))
-                             : AnyShapeStyle(.primary.opacity(VideoActionBarLayout.captionOpacity)))
+                             : AnyShapeStyle(.secondary))
             .lineLimit(1)
             // 位数多的时候宁可缩一点，也别把这一列撑宽。
             .minimumScaleFactor(0.75)

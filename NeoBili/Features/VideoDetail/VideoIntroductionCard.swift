@@ -47,11 +47,13 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
     var onCopyBvid: ((String) -> Void)? = nil
     var onOpenLink: ((URL) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.appThemeColor) private var themeColor
 
     func makeUIView(context: Context) -> IntroductionView { IntroductionView() }
     func updateUIView(_ view: IntroductionView, context: Context) {
         view.configure(title: title, metadata: metadata, bvid: bvid,
-                       description: desc, expanded: isExpanded, typeSize: typeSize)
+                       description: desc, expanded: isExpanded, typeSize: typeSize,
+                       accentColor: UIColor(themeColor))
         view.onToggle = onToggle
         view.onCopyBvid = onCopyBvid
         view.onOpenLink = onOpenLink
@@ -82,8 +84,8 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
         private static let bodyParagraphSpacing: CGFloat = 8
         /// 标题字号，按 title3 的档位随动态字体缩放。
         private static let titlePointSize: CGFloat = 18
-        /// 元信息与展开箭头相对主文字色的强度，正文用 80%。
-        private static let metadataColor = UIColor.label.withAlphaComponent(0.6)
+        /// 元信息与展开箭头统一使用系统次级标签色，正文用 80% 主文字色。
+        private static let metadataColor = UIColor.secondaryLabel
         private static let descriptionColor = UIColor.label.withAlphaComponent(0.8)
 
         private final class HitExpandedCapsuleButton: UIButton {
@@ -102,6 +104,7 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
         private var descriptionView: UITextView?
         private var bvidText = ""
         private var descriptionText = ""
+        private var accentColor: UIColor = AppTheme.current.uiAccentColor
         private var needsDescriptionUpdate = false
         private var typeSize: DynamicTypeSize?
         private var expanded = false
@@ -154,18 +157,33 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+        private static let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+        private static let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
+
+        private static func colorsMatch(_ lhs: UIColor, _ rhs: UIColor) -> Bool {
+            lhs.resolvedColor(with: lightTraits) == rhs.resolvedColor(with: lightTraits)
+                && lhs.resolvedColor(with: darkTraits) == rhs.resolvedColor(with: darkTraits)
+        }
+
         @discardableResult
         func configure(title: String, metadata: String, bvid: String = "", description: String,
-                       expanded: Bool, typeSize: DynamicTypeSize) -> Bool {
+                       expanded: Bool, typeSize: DynamicTypeSize,
+                       accentColor: UIColor = AppTheme.current.uiAccentColor) -> Bool {
             let trimmedBvid = bvid.trimmingCharacters(in: .whitespacesAndNewlines)
             let fontChanged = self.typeSize != typeSize
+            let accentChanged = !Self.colorsMatch(self.accentColor, accentColor)
             let titleChanged = titleLabel.text != title
             let metadataChanged = metadataLabel.text != metadata
             let bvidChanged = bvidText != trimmedBvid
             let descriptionChanged = descriptionText != description
             let expandedChanged = self.expanded != expanded
-            guard fontChanged || titleChanged || metadataChanged || bvidChanged || descriptionChanged || expandedChanged else {
+            guard fontChanged || accentChanged || titleChanged || metadataChanged || bvidChanged || descriptionChanged || expandedChanged else {
                 return false
+            }
+            if accentChanged {
+                self.accentColor = accentColor
+                descriptionView?.linkTextAttributes = [.foregroundColor: accentColor]
+                needsDescriptionUpdate = true
             }
             if fontChanged {
                 self.typeSize = typeSize
@@ -258,7 +276,7 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
             view.delegate = self
             view.textContainerInset = .zero
             view.textContainer.lineFragmentPadding = 0
-            view.linkTextAttributes = [.foregroundColor: UIColor.systemBlue]
+            view.linkTextAttributes = [.foregroundColor: accentColor]
             view.accessibilityIdentifier = "video.introduction.description"
             insertSubview(view, belowSubview: arrow)
             descriptionView = view
@@ -293,7 +311,7 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
                 }
                 var linkAttrs = baseAttributes
                 linkAttrs[.link] = link.url
-                linkAttrs[.foregroundColor] = UIColor.systemBlue
+                linkAttrs[.foregroundColor] = accentColor
                 attributed.append(NSAttributedString(string: link.title, attributes: linkAttrs))
                 cursor = NSMaxRange(link.range)
             }

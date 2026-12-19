@@ -216,14 +216,23 @@ struct AccessibleVideoListCard: View {
                 .font(.app(.caption)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Label(durationText, systemImage: AppSymbol.duration)
-                .font(.app(.caption2)).foregroundStyle(.secondary)
+                .font(.app(.caption2)).foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
-        .background(Color(uiColor: .secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: VideoListCardLayout.cardCornerRadius, style: .continuous))
+        .background {
+            RoundedRectangle(cornerRadius: VideoListCardLayout.cardCornerRadius, style: .continuous)
+                .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                .overlay {
+                    RoundedRectangle(cornerRadius: VideoListCardLayout.cardCornerRadius, style: .continuous)
+                        .stroke(
+                            Color(uiColor: .separator).opacity(VideoListCardLayout.borderOpacity),
+                            lineWidth: VideoListCardLayout.borderWidth
+                        )
+                }
+        }
     }
 }
 

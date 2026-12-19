@@ -56,6 +56,17 @@ struct SpaceProfileHeader<FollowButton: View>: View {
         Group {
             if let url = card?.bannerURL(isDark: colorScheme == .dark) {
                 CoverThumbnail(url: url, aspectRatio: SpaceHeaderLayout.bannerAspectRatio)
+                    .overlay(alignment: .top) {
+                        if colorScheme == .dark {
+                            LinearGradient(
+                                colors: [Color.black.opacity(0.18), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: 40)
+                            .allowsHitTesting(false)
+                        }
+                    }
             } else {
                 // 没设置过头图（或者名片还没回来）时给一层渐变，
                 // 比让图片控件显示「图裂了」的占位好看得多。
