@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import MediaPlayer
 import NeoBiliDomain
@@ -30,6 +31,15 @@ private final class TruncatingUpstreamProtocol: URLProtocol, @unchecked Sendable
 
 @MainActor
 final class PlaybackBugFixTests: XCTestCase {
+    func testFirstFrameRestartsOnlyUnexpectedlyPausedPlayback() {
+        XCTAssertTrue(MPVMetalViewController.shouldResumeAtFirstFrame(wantsPlaying: true, status: .paused))
+        XCTAssertFalse(MPVMetalViewController.shouldResumeAtFirstFrame(wantsPlaying: false, status: .paused))
+        XCTAssertFalse(MPVMetalViewController.shouldResumeAtFirstFrame(
+            wantsPlaying: true, status: .waitingToPlayAtSpecifiedRate
+        ))
+        XCTAssertFalse(MPVMetalViewController.shouldResumeAtFirstFrame(wantsPlaying: true, status: .playing))
+    }
+
     func testDASHInitReusesOnlyVerifiedPrefix() throws {
         let response = HTTPURLResponse(url: try XCTUnwrap(URL(string: "https://example.org/video")),
                                        statusCode: 206, httpVersion: nil,

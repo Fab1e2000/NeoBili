@@ -350,11 +350,11 @@ final class MPVMetalViewController: UIViewController {
     }
 
     private func installPlayerObservers() {
-        timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-            let status = player.timeControlStatus
+        timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.isStopped else { return }
-                switch status {
+                // 回到主线程时，起播或暂停请求可能已经改变了状态。
+                switch self.player.timeControlStatus {
                 case .playing:
                     self.onEvent?(.buffering(false))
                     self.onEvent?(.playing(true))
@@ -480,6 +480,12 @@ final class MPVMetalViewController: UIViewController {
         }
     }
 
+    static func shouldResumeAtFirstFrame(
+        wantsPlaying: Bool, status: AVPlayer.TimeControlStatus
+    ) -> Bool {
+        wantsPlaying && status == .paused
+    }
+
     private func reportFirstFrameIfReady() {
         guard !hasReportedFirstFrame else { return }
         guard didApplyPendingStartTime || pendingStartTime <= 0.05 else { return }
@@ -487,6 +493,11 @@ final class MPVMetalViewController: UIViewController {
         guard playerLayer.isReadyForDisplay || (itemReady && player.timeControlStatus == .playing) else { return }
         hasReportedFirstFrame = true
         onEvent?(.firstFrame)
+        // 图层能显示首帧时，打开媒体时发出的播放请求可能已经失效。
+        // 等上层应用暂停意图后只补一次，避免干扰缓冲和后续手动暂停。
+        if Self.shouldResumeAtFirstFrame(wantsPlaying: wantsPlaying, status: player.timeControlStatus) {
+            player.play()
+        }
         if let confirmed = pendingInitialSeekConfirmation {
             pendingInitialSeekConfirmation = nil
             onEvent?(.position(confirmed))
