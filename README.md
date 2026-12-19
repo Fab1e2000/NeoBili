@@ -6,7 +6,7 @@
 
 **为 iPhone 打造的第三方哔哩哔哩客户端**
 
-SwiftUI 原生构建 · iOS 26 液态玻璃 · MPVKit 播放内核
+SwiftUI 原生构建 · iOS 26 液态玻璃 · 原生 AVPlayer 播放链路
 
 [![Release](https://img.shields.io/github/v/release/Fab1e2000/NeoBili?style=flat-square&color=FB7AB3&label=release)](https://github.com/Fab1e2000/NeoBili/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Fab1e2000/NeoBili/total?style=flat-square&color=FB7AB3)](https://github.com/Fab1e2000/NeoBili/releases)
@@ -42,7 +42,7 @@ SwiftUI 原生构建 · iOS 26 液态玻璃 · MPVKit 播放内核
 ### 发现
 
 - **混合推荐流**：双列卡片与服务端大卡片混排，大卡可静音预览；刷新默认保留旧内容，可在设置关闭
-- **搜索**位于底部标签栏。打开即可浏览历史和热搜，输入关键词时显示建议，提交后显示视频结果。
+- **搜索**位于底部标签栏。打开即可浏览历史和热搜，输入关键词时显示建议，提交后显示视频结果；点击视频标签或站内搜索链接也能直达搜索页。
 - **内容过滤**：可隐藏竖屏视频、过滤短于指定时长的视频，列表先过滤再显示，不会先出现再消失
 
 ### 关注与直播
@@ -50,16 +50,18 @@ SwiftUI 原生构建 · iOS 26 液态玻璃 · MPVKit 播放内核
 - **横向头像条**：正在直播和刚有动态的 UP 主排在前面，轻点头像立即切换动态；「全部关注」可分页浏览完整关注列表
 - **红点与 B 站同步**：点开有更新的 UP 主即清除红点，并按网页动态页的方式通知 B 站
 - **LIVE 标记**：正在直播的 UP 主一眼可见，长按头像直接进直播间
-- **独立直播页**：推荐与关注两个列表，支持清晰度切换、重新连接和分享；优先直连 FLV，保留 HLS 备用线路
+- **独立直播页**：推荐与关注两个列表，支持清晰度切换、重新连接、弹幕、投屏和分享；基于原生 AVPlayer 优先播放 HLS 直播流并保留多路备用线路
 
 ### 观看
 
-- **持续播放**：在设置中打开缩略播放器后，退出视频或直播会缩为底部缩略播放器，随标签栏一起收起，点一下标题就展开回来
+- **应用内悬浮小窗与系统画中画**：「应用内小窗」和「切出应用自动画中画」默认开启（均可在设置独立开关）。播放中退出视频或直播会缩放回原卡片并淡入可拖拽悬浮小窗（默认纯净播放，单击呼出控件、双击切换尺寸、吸附左右边缘并自由停靠高度，自动避让键盘）；切出应用无缝进入 iOS 系统画中画，锁屏或关闭自动画中画时保留后台听声
+- **站内链接与嵌套浏览**：简介、评论与动态中的 B 站视频链接（支持指定分 P 与起播时间）、短链（`b23.tv` 等）、UP 主空间、直播间、动态与搜索链接均直接在站内打开；视频页内进入 UP 主主页再点开新视频支持原位缩放嵌套展开，返回后自动恢复原视频续播
 - **发弹幕**：视频页和全屏播放器都能发，自己发的带绿色边框；支持彩色弹幕开关
 - **原生玻璃控件**：全屏控件避开屏幕圆角与灵动岛；分辨率、音质各有独立菜单
 - **按画幅适配**：播放区跟随视频实际比例，竖屏视频上滑即可收起；按视频和分 P 记忆播放进度
 - **手势**：亮度、全屏、音量三个竖向区域，三区等宽，可反转上下滑，横向滑动调整进度
-- **倍速与资料库**：播放倍速可调；稍后再看支持分页，稍后再看、历史和收藏可长按进入多选
+- **倍速、播放模式与资料库**：播放倍速可调，支持洗脑循环、自动切集／自动连播与播完暂停；历史、收藏、稍后再看与离线缓存均支持自动分页及统一的右上角「选择」／长按多选与全选管理
+- **离线缓存与 DLNA 投屏**：支持按单集、多 P 或合集缓存到本地离线观看（含弹幕、字幕与章节）；支持局域网 DLNA 投屏点播、离线缓存与直播，并支持画质／音质热切换与持久投屏浮窗
 
 ### 个性化
 
@@ -178,7 +180,7 @@ scripts/           # Build, validation and deployment commands
 - [guozhigq/pilipala](https://github.com/guozhigq/pilipala)：PiliPlus 的前身，Flutter 编写的第三方哔哩哔哩客户端
 - [bggRGjQaUbCoE/PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus)：接口与播放行为的实现参考，锁定的参考版本见 [references/README.md](references/README.md)
 - [Rone89/cilicili](https://github.com/Rone89/cilicili)：用 SwiftUI 编写的第三方哔哩哔哩 iOS 客户端，供视频播放与弹幕交互设计参考。见[参考版本与本地获取方式](references/README.md#cilicili)。
-- [mpvkit/MPVKit](https://github.com/mpvkit/MPVKit)：基于 libmpv 的播放内核（使用 LGPL 构建）
+- [mpvkit/MPVKit](https://github.com/mpvkit/MPVKit)：提供 libavformat 用于 DLNA 投屏实时无损混流（使用 LGPL 构建）
 
 以上项目的代码与资源仍分别受其原始许可证约束。
 

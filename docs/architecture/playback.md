@@ -15,23 +15,26 @@ AppDelegate 在后台事件及持久化处理完成后结束系统回调。账�
 
 每个 `bvid + cid` 只有一个已完成版本。全部资源通过验证才发布为已缓存，失败保留在任务
 列表。画质替换先保存新版本，再切换清单；旧文件在本地播放租约结束后清理。取消与删除
-只清理相应任务和资源。辅助资源的无内容响应和获取失败分别处理。
+只清理相应任务和资源。辅助资源的无内容响应和获取失败分别处理：`OfflineCachePreparation`
+为字幕资源去重稳定标识并跳过无效地址，`OfflineCacheRepository` 刷新清单时对重复资源 ID
+优先保留已完成项；`BackgroundCacheTransport`（`OfflineCacheTransport`）请求
+`Accept-Encoding: identity`，对非 `identity` 压缩响应跳过未解压字节长度误判，并按 0.15 秒节流进度回调。
 
 `NowPlayingStore` 区分在线和离线入口。同一 BV 从另一个入口打开时重新建立对应来源，
-离线入口直接创建播放器，不创建详情、评论和推荐模型。`PlayerViewModel` 的本地来源
-使用文件 URL，独立音视频沿用 mpv EDL，多段合并流按顺序串接；弹幕和字幕来自本地文件。
+离线入口直接创建播放器，不创建详情、评论和推荐模型。`PlayerViewModel` 的本地来源中，
+单段非 DASH/非 `.m4s` 文件直接由 `AVPlayerItem(url:)` 打开，多段合并流由 `AVMutableComposition`
+顺序拼接，离线 DASH（双轨或单轨 `.m4s`）经 `LocalPlaybackProxyServer` 按 `sidx` 零转码封装为本地 HLS v7 fMP4 播放列表；弹幕和字幕来自本地文件。
 离线模式关闭在线画质切换、预览图和观看上报，字幕时间轴由独立视图跟随播放位置。
 有序字幕轨在载入时建立结束时间索引，播放或拖动时从仍可能显示的字幕开始查找，保留重叠字幕的原有顺序。
-离线进度与在线记录分开保存，离线播放同样遵守全局播放模式（洗脑循环重播当前集，多 P 缓存支持自动切集并在末集暂停）。在线与本地播放共用 `VideoPage`、
+离线进度与在线记录分开保存，离线播放同样遵守全局播放模式（洗脑循环重播当前集，多 P 缓存支持自动切集并在末集暂停；在悬浮小窗态自动切集或连播保持小窗态，不误展开播放页）。在线与本地播放共用 `VideoPage`、
 原生简介列表和选集面板；本地模式填入缓存信息，播放器控件、全屏和滚动收起行为保持一致。
 
-Regression 使用注入的下载传输和临时存储，不创建后台网络会话；Debug 的
-`OfflinePlayback` 测试方案通过本地音视频样本验证模拟器实际播放。
+Regression 使用注入的下载传输和临时存储（`Config/Regression.xctestplan`），不创建后台网络会话，并通过 `OfflinePlaybackTests` 等回归套件覆盖离线播放与重入状态流。
 
 
 打开视频时，`NowPlayingStore` 每次从 `DetailPlaybackSettings` 读取自动播放偏好。
-开启时创建 `PlayerViewModel` 并加载播放地址；关闭时先加载详情及相关内容，页面或缩略
-播放器调用 `requestPlayback()` 后才创建播放器。播放请求早于 CID 到达时会等待详情补齐。
+开启时创建 `PlayerViewModel` 并加载播放地址；关闭时先加载详情及相关内容，待视频页
+触发播放（调用 `requestPlayback()`）后才创建播放器。播放请求早于 CID 到达时会等待详情补齐。
 
 简介与评论共用一个常驻的横向分页器。外层 `VideoScrollCanvas` 用无滚动轴的 `ScrollView` 将固定高度的画布对齐到可见区域底部，让分页内容直接继承页面环境。
 播放器折叠时，视口逐步露出画布，列表维持按播放器最低高度预留的尺寸。裁切区域外的触摸交给播放器。
@@ -55,35 +58,58 @@ UIScrollView 负责拖动及惯性，移除偏移锁定与手工减速时钟；�
 预览图集就绪后由独立视图按播放位置预热图集，控件隐藏时仍有效。横滑进度手势在判定方向后
 读取一次起始位置和时长，后续播放时钟更新不重新配置原生手势识别器。
 
-视频与直播的系统媒体会话通过 `SystemNowPlayingCenter` 统一管理自动锁屏：App 在前台且
+视频与直播的系统媒体会话通过 `SystemNowPlayingCenter` 统一管理自动锁屏与锁屏信息：App 在前台且
 当前会话播放时，`PlaybackIdleTimer` 禁用系统自动变暗与锁屏；暂停、播放结束、关闭或替换
 会话、App 失去前台活动状态时恢复。返回前台后按当前播放状态重新应用，小窗持续播放同样
-保持屏幕常亮。旧会话的迟到事件不能影响当前会话；只在状态变化时写系统设置，不使用轮询。
+保持屏幕常亮。旧会话的迟到事件不能影响当前会话；播放中锁屏按 `playbackRate` 外推进度，
+实测位置与推演值偏差 `>= 1.5s`（如续播/空降或缓冲卡顿）时立即补发校准，缓冲期间系统媒体速率置 0。
 
-mpv 内核的初始化、打开、倍速、暂停、跳转和销毁按同一串行队列执行。UIKit 持有并布局图层，
-队列保留图层直到内核销毁。播放事件按顺序回到主线程，关闭后和切源前已排队的回调作废。
+## 原生 AVPlayer 链路与本地播放代理
 
-正式播放默认不与其他应用混音：mpv 设置 `audio-exclusive=yes`，防止 iOS AudioUnit 后端
-覆盖应用的非混音音频会话；首页静音预览仍使用 `ao=null`，不请求独占音频。
-音频焦点由有声 `MPVPlayerSession` 的打开/播放请求持有，启动应用、构造播放器和首页静音
-预览不激活 `AVAudioSession`。暂停、自然结束、失败或关闭释放所有权；异步内核关闭完成后
-再释放系统会话，最后一个有声所有者退出时通知其他音频应用可恢复。激活/释放串行处理，
-迟到的暂停事件不清除用户新的播放意图；释放失败有一次有界重试，不进行后台轮询。
+`MPVPlayerSession` 与 `MPVMetalViewController`（沿用原有接口类名）底层使用苹果原生 `AVPlayer` + `AVPlayerLayer`（启用 `audiovisualBackgroundPlaybackPolicy = .continuesIfPossible`），页内播放、应用内悬浮小窗与系统画中画共用同一个 `AVPlayerLayer`，形态切换不重建解码器。`openGeneration` 与 `seekGeneration` 隔离切源与连续拖动回调，避免旧回调污染当前进度；带非零起播点（断点续播或空降时间）时先暂停并等待 `AVPlayerItem` 进入 `.readyToPlay` 后再执行零容差定位，首帧与定位确认后按播放意图起播。
+
+在线与离线受限媒体经 `LocalPlaybackProxyServer`（`127.0.0.1` 回环 `NWListener` actor）按需代理：
+- 分离的 DASH `.m4s`（在线与离线）由 `MP4SegmentIndexParser` 解析 `sidx` 分片索引，零转码生成 HLS v7 fMP4 播放列表（`master.m3u8` / `video.m3u8` / `audio.m3u8`），并在 init 分片按需将 `hev1` 原地修补为 `hvc1` 以兼容苹果硬件解码；极少数不含 `sidx` 的双轨流回退到 `DASHCastRemuxer`（基于 `MPVKit` 内置 `Libavformat`）实时 chunked fMP4 混流。
+- 直播 `.m3u8`（含 `#EXT-X-MAP` 与 `#EXT-X-KEY`）重写分片 URI 经本地代理透传 `Referer` / `User-Agent`；单轨在线 MP4 透传 HTTP Range。上游响应头发出后断流直接中止连接，不向二进制流写入 HTTP 错误文本。
+- 应用退后台后 `LocalPlaybackProxyServer` 标记复核监听套接字：空闲时重建监听，有活跃路由时经 `HEAD /health` 回环探活，失效则自动重建；`MPVMetalViewController` 检测到回环连接错误时重置监听并按当前进度单次重试。`PlayerViewModel` 在预读/起播阶段按 `openCandidateWithFallback` 依次尝试备用 CDN 线路；`LiveStreamStartupPolicy` 优先选择 HLS（`avc` 与 `fmp4` 优先），最多保留 4 路候选线路（含首路）。
+
+正式播放通过 `Platform/Media` 的 `PlaybackAudioSession` 按 `.playback` / `.moviePlayback` 串行获取和释放 `AVAudioSession`：有声 `MPVPlayerSession` 的打开/播放请求持有音频焦点，启动应用、构造播放器和首页静音预览（`silentPreview = true` 时直接置 `player.isMuted = true`）不激活系统音频会话。暂停、自然结束、失败或关闭释放所有权；最后一个有声所有者退出时通知其他音频应用可恢复，释放失败有一次有界重试。锁屏或未处于系统画中画而切到后台时，`MPVMetalViewController` 断开 `playerLayer.player` 以维持后台纯音频播放，回到前台或系统画中画期间恢复绑定。
+
+## 应用内悬浮小窗与系统画中画
+
+`PiPPolicy` 统一定义应用内浮窗与应用外系统画中画的边界规则：
+- 应用内退出播放页由 `PlaybackWindowSettings` 的「应用内小窗」开关决定（仅播放中触发；投屏态不受该开关限制）。
+- 切出应用由「切出应用自动画中画」开关决定（在视频/直播页或应用内浮窗播放中、非投屏且在应用内可见时开启 `canStartPictureInPictureAutomaticallyFromInline`，直播额外设置 `requiresLinearPlayback = true`）。
+- 系统画中画停止时由 `PiPPolicy.systemPiPCloseAction` 判定语义：主动恢复、程序停止、锁屏（结合 `isProtectedDataAvailable` 延迟兜底）或 `AVPlayer` 仍处于播放/缓冲态时返回 `.none` 保留后台听声，仅用户手动关闭画中画时返回 `.closeMediaSession`。
+
+应用内悬浮小窗由 `FloatingMiniPlayerWindowController`（`FloatingMiniPlayerHost.swift`）在主 `UIWindow` 最顶层挂载单一触摸穿透层，通过监听 `window.layer.sublayers` 在系统弹层出现时自动置顶。卡片位置、原生 `UIPanGestureRecognizer` 拖拽、左右边缘吸附与自由纵向比例（`FloatingMiniPlayerPositionStore` / `FloatingMiniPlayerLayout`）、双档尺寸（`standard` / `large`）、键盘自动避让和显式 `shadowPath` 全部在 UIKit 层驱动，拖动期间零 SwiftUI 重建。`FloatingMiniPlayerView` 负责纯净播放展示、单击呼出控件与双击切尺寸；应用外画中画激活期间保持挂载仅视觉隐藏，避免 `AVPlayerLayer` 脱离窗口导致系统画中画中断。
+
+`SystemPiPCoordinator` 专职应用外系统画中画：为当前 `MPVPlayerSession.playerLayer` 创建 `AVPictureInPictureController`，切回前台自动平滑收回原界面，点击画中画恢复按钮调用 `NowPlayingStore.expandFromMiniPlayer()`。`RootView` 将 `FloatingMiniPlayerHostAnchor` 与 `SystemPiPStateBridge` 放在 `.videoPagePresenter(...)` 之外，确保推入视频页摘除底层视图树时仍持续同步状态。
 
 旋转请求和方向锁在主线程更新；系统错误回调仅记录日志，不继承主线程隔离，也不回滚
 较新的方向请求，以兼容系统从其他队列交付错误的情况。
 
 详情加载由播放会话持有；首次失败可就地重试，成功后补建依赖详情的播放器、评论及附加
-信息，旧会话结果不得回填新视频。相关视频、合集及评论视频跳转的返回栈保存当时实际
-`activeCid`，返回恢复离开前的分 P。直播重连/画质取流由直播模型持有，页面收起到小窗不
-取消取流；显式关闭或新取流请求取消旧任务。定时休眠在重试取流期间到期也记录暂停意图，
+信息，旧会话结果不得回填新视频。`VideoDetailViewModel` 的互动写操作按冲突集（如点赞/点踩与三连互斥，点赞与投币/收藏互不阻塞）分别防重，避免快速连续操作被吞；挂起恢复或取消后通过独立任务引用补拉标签与互动关系。相关视频、合集及评论视频跳转的返回栈保存当时实际
+`activeCid`，返回恢复离开前的分 P。直播重连/画质取流由 `LivePlayerModel` 持有，页面收起到小窗不
+取消取流；显式关闭或新取流请求取消旧任务，通过 `isRoundPlay`（`isOffline && liveStatus == 2`）区分轮播与未开播，暂停及切线路时及时取消超时任务避免死循环。定时休眠在重试取流期间到期也记录暂停意图，
 迟到地址不能重新自动开播。关闭/换片取消弹幕下载及待解析任务，迟到结果不能复活控制器。直播 SC 历史迟到时不恢复已删除或手动关闭的条目。
 
 分 P 与合集选集面板保留原生半屏／全屏档位，整个 sheet 使用随深浅色切换的不透明分组背景，
 避免半屏默认玻璃材质持续采样正在播放的画面。只给列表设置背景不会替换 sheet 的呈现背景。
 打开、展开或关闭选集面板不暂停播放、不切换视频输出，也不重建播放器；选集操作仍走原有路由。
 
-点开新视频时，详情与相关推荐独立请求，已知 CID 且允许自动播放时立即取流；已知 aid 时首批评论、标签与互动状态也可直接请求。详情补齐 mid 后独立发布 UP 主名片。首次进入简介时，视频画面按入口锁定画幅参与原生 Zoom，下方内容区保持干净留白。UIKit 通知转场完成后释放画幅锁定并挂载滚动容器，待详情及并发标签/互动状态就绪（或超过短宽限期）后一次性整体淡入，相关视频如晚到则单独淡入。合集、分 P、缓存和收藏夹共用一个面板入口，按点击时的选择创建内容。评论集合首次进入横向视口或被选中时挂载。播放器在后台查找默认 Metal 设备，同时准备系统音频会话和媒体地址。页面可以先挂载轻量宿主。设备就绪后，当前会话在主线程挂载唯一的 Metal 图层，后台队列依次初始化原生内核并打开媒体。
+点开新视频时，详情与相关推荐独立请求，已知 CID 且允许自动播放时立即取流；已知 aid 时首批评论、标签与互动状态也可直接请求。详情补齐 mid 后独立发布 UP 主名片。首次进入简介时，视频画面按入口锁定画幅参与原生 Zoom，下方内容区保持干净留白。UIKit 通知转场完成后释放画幅锁定并挂载滚动容器，待详情及并发标签/互动状态就绪（或超过短宽限期）后一次性整体淡入，相关视频如晚到则单独淡入。合集、分 P、缓存和收藏夹共用一个面板入口，按点击时的选择创建内容。评论集合首次进入横向视口或被选中时挂载。
+
+## 多层导航、Zoom 转场与站内链接路由
+
+`VideoPagePresenter.swift`（`VideoZoomNavigationHost` / `VideoZoomNavigationController` / `VideoZoomNavigationCoordinator`）通过无导航栏 `UINavigationController` 栈以原生 `.zoom` 转场推入点播或直播页，支持取消回弹与中途打断，并通过 `interactiveDismissShouldBegin`（`VideoZoomDismissPolicy`）精确划分视频区与内容区。独立弹层（如动态详情、空间页、搜索弹层）通过 `modalVideoPagePresenter()` 挂接独立缩放宿主，并在生命周期内注册/注销呈现权。
+
+`NowPlayingStore` 维护多层挂起栈（`SuspendedVideoLayer` / `VideoLayerDescriptor`）：当活跃视频页内推入 UP 主主页等子页面（`layersWithSubpage`）或存在上层独立模态宿主时，再打开新视频或直播会挂起当前底层视频页（保存进度、滚动位置、返回栈与页面模型并释放解码器，超过 8 层时裁剪更深层的详情与评论模型缓存）。子页面返回或上层模态宿主注销（`unregisterModalVideoPresenter`）后，调用 `restoreSuspendedLayerIfNeeded` 还原状态、按需补拉详情/相关/评论并自动续播。自动连播不会清空当前视频页内已打开的 UP 主主页导航栈。
+
+列表卡片通过 `videoTransitionSource` 向当前宿主的 `VideoZoomSourceRegistry` 登记真实缩放容器（首页复用 `PersistentFeedHostingCell`，其他纯 SwiftUI 页面由 `VideoZoomSourceCardContainer` 包裹）。从小窗展开时将 zoom 起点迁移至与浮窗几何同步的 `miniPlayerZoomAnchorView`；退出播放页始终 zoom 回原卡片，确认进入应用内小窗时在视觉落位节点（交互 0.13 秒 / 程序 0.18 秒）提前触发 `finishDismissal()` 交接小窗。
+
+全应用 B 站站内链接由 `CommentLinks` 统一解析为 `BiliLinkDestination`（视频含分 P 与起播时间、空间、直播间、动态、搜索），由 `CommentLinkHost` 拦截 `openURL` 分发；短链（`b23.tv`、`bili2233.cn`、`acg.tv`、`b22.top`）经 `LinkService`（`LiveLinkService.swift`）最多 5 跳仅捕获重定向目标后再路由。站内搜索链接与视频页标签点击统一经 `SearchTabNavigation` 收起「我的」及视频层并切换至搜索页（无根导航上下文时回退到内置搜索弹层）。
 
 详情与播放地址经过 `VideoPreparationCache`。缓存按登录
 会话去重，取消按请求所有者处理，避免旧页面关闭误取消刚重新打开的视频。滚动经过卡片时关闭播放地址预取。
@@ -146,7 +172,7 @@ param/track_id、卡片类型及已有附加字段放入 Protobuf，使用 Recor
 
 ## 无独立音轨的视频
 
-播放接口可能返回 `dash.audio: null`。解码时将缺失或 `null` 音轨视为空列表；结构错误的音轨仍报告解析失败。DASH 视频没有独立音轨时直接打开视频流，不要求构造双轨 EDL。播放源单独保存是否为 DASH，画质和画幅从实际视频轨道读取，不能通过 `audio == nil` 推断它是合并流。该规则也适用于没有独立音轨的竖屏视频。
+播放接口可能返回 `dash.audio: null`。解码时将缺失或 `null` 音轨视为空列表；结构错误的音轨仍报告解析失败。DASH 视频没有独立音轨时，`LocalPlaybackProxyServer` 仅生成视频 HLS 媒体播放列表（不挂载音频组）直接播放视频流。播放源单独保存是否为 DASH，画质和画幅从实际视频轨道读取，不能通过 `audio == nil` 推断它是合并流。该规则也适用于没有独立音轨的竖屏视频。
 
 ## 播放依赖组装
 
@@ -172,15 +198,15 @@ param/track_id、卡片类型及已有附加字段放入 Protobuf，使用 Recor
 
 视频详情原生列表的行由 `VideoDescriptionComponents` 组装，保留稳定标识、版本键和间距；页面持有导航绑定与播放交互。弹幕发送经详情模型所注入的 CommentService 转发当前分 P 和播放位置。
 
-播放值与服务契约由 `NeoBiliDomain` 编译，网络适配器由 `NeoBiliData` 提供；播放器协调与 mpv 平台会话仍属于 App target。生产依赖由 App 组装，播放模型通过注入的契约调用。
+播放值与服务契约由 `NeoBiliDomain` 编译，网络适配器由 `NeoBiliData` 提供；播放器协调与原生 `AVPlayer` 平台会话（`MPVPlayerSession` / `MPVMetalViewController` / `LocalPlaybackProxyServer`）仍属于 App target。生产依赖由 App 组装，播放模型通过注入的契约调用。
 
 `PlaybackReportingCoordinator` 持有观看累计、心跳与播放行为的开始/结束去重状态，以及对应发送器。Player 在原事件顺序中传入即时值快照；协作者不持有 Player、渲染会话或额外任务。退出、析构和 EOF 各自保留已有的上报边界，本地续播保存仍由 Player 管理。
 
 ## DLNA 投屏
 
-`CastService` 契约和设备/状态值属于 `NeoBiliDomain`，`CastSessionModel` 在 `Application/Casting` 中统一管理设备发现、持久投屏模式与进度轮询，通过 `castSession` 环境值向在线点播、离线缓存、直播页面与底部缩略条提供同一会话状态。`Platform/Casting` 提供纯 Swift 实现的 SSDP 发现（含同网段单播兜底）、UPnP SOAP 控制（`DLNAXMLCodec` / `UPnPControlClient`）、基于 `MPVKit` 内置 `Libavformat` 的实时无损 DASH 混流器（`DASHCastRemuxer`）、本地 HTTP Range/Chunked 代理（`LocalMediaProxyServer`）和离线双轨硬链接无损封装（`OfflineCastMuxer`）。在线点播优先获取完整 DASH 音视频轨并经 `DASHCastRemuxer` 实时封装为 Fragmented MP4 流式投屏（无 DASH 时回退合并 MP4），支持全部高画质与独立音质热切换及服务端时间偏移 Seek；直播优先选择 HLS 并由本地代理重写分片 URI 以透传防盗链请求头；离线缓存直接经本地代理分块输出。投屏模式开启后离开播放页保持连接，点播新内容时自动切换投屏目标并暂停本地内核，退出投屏时同步进度回本地续播。
+`CastService` 契约和设备/状态值属于 `NeoBiliDomain`，`CastSessionModel` 在 `Application/Casting` 中统一管理设备发现、持久投屏模式与进度轮询，通过 `castSession` 环境值向在线点播、离线缓存、直播页面与应用内悬浮小窗提供同一会话状态。`Platform/Casting` 提供纯 Swift 实现的 SSDP 发现（含同网段单播兜底）、UPnP SOAP 控制（`DLNAXMLCodec` / `UPnPControlClient`）、基于 `MPVKit` 内置 `Libavformat` 的实时无损 DASH 混流器（`DASHCastRemuxer`）、本地 HTTP Range/Chunked 代理（`LocalMediaProxyServer`）和离线双轨硬链接无损封装（`OfflineCastMuxer`）。在线点播优先获取完整 DASH 音视频轨并经 `DASHCastRemuxer` 实时封装为 Fragmented MP4 流式投屏（无 DASH 时回退合并 MP4），支持全部高画质与独立音质热切换及服务端时间偏移 Seek；直播优先选择 HLS 并由本地代理重写分片 URI 以透传防盗链请求头；离线缓存直接经本地代理分块输出。投屏模式开启后离开播放页保持连接，点播新内容时自动切换投屏目标并暂停本地内核，退出投屏时同步进度回本地续播。
 
-设备发现独立跟踪当前搜索。重开设备选择页或发起新搜索时，当前搜索负责更新发现结果、错误和搜索指示状态。
+`LocalMediaProxyServer` 在监听失效（`.failed` / `.cancelled`）时自动清理旧监听器并在下次投屏重新绑定端口。`CastSessionModel` 的进度轮询中，服务端时间偏移流等待新位置稳定后再叠加偏移防止切源或 Seek 初期进度跳变；对 `.stopped` 状态结合已观察播放与临近片尾阈值判断，避免误判播完；连续 3 次轮询失败进入断连错误态，支持 `retryCurrentMedia()` 从当前进度重连。设备发现独立跟踪当前搜索。重开设备选择页或发起新搜索时，当前搜索负责更新发现结果、错误和搜索指示状态。
 
 ## 弹幕渲染预算
 
@@ -190,4 +216,4 @@ param/track_id、卡片类型及已有附加字段放入 Protobuf，使用 Recor
 已有图层自然退出，不强制清屏；恢复后新增弹幕恢复普通预算。点播一次处理同一批到时弹幕时，
 只检查仍有入口的轨道；可用轨道全部占满或达到当前活动图层上限后，直接推进到首条未到时消息。
 位图最高 2x，牺牲部分 3x 屏幕的文字锐度以减少像素和纹理内存。弹幕仍最高 60 fps，普通界面保持
-系统 ProMotion 调度，不强制空闲页面刷新到 120 Hz。上述预算控制工作量，不能替代真机帧率与温升测量。
+系统 ProMotion 调度，不强制空闲页面刷新到 120 Hz。缓冲与暂停均同步暂停弹幕推进；退后台时停止绘制并记录时间轴位置，回到前台清屏并跳至当前位置，避免后台积压弹幕瞬间涌出。上述预算控制工作量，不能替代真机帧率与温升测量。

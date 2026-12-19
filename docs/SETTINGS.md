@@ -27,11 +27,22 @@
 可注入 UserDefaults 的模型测试应使用独立 suite 并清理该 suite；窗口测试中依赖
 `UserDefaults.standard` / `@AppStorage` 的部分由 Regression 应用沙盒隔离。
 
-## 详情页自动播放
+## 播放与小窗偏好
 
-「详情页直接播放」使用 `neobili.detailAutoPlay`，默认开启。`NowPlayingStore` 每次
+「详情页直接播放」由 `DetailPlaybackSettings` 管理，使用 `neobili.detailAutoPlay`，默认开启。`NowPlayingStore` 每次
 打开新视频（包括相关视频、合集及历史返回）时读取偏好；关闭后等待用户点击播放键。
 未开始播放时切换分 P 只更新待播放分段，播放后切换仍直接播放。滚动经过卡片时关闭播放地址预取。
+
+「应用内小窗」与「切出应用自动画中画」由 `PlaybackWindowSettings` 管理，分别保存到
+`neobili.miniPlayerEnabled`（复用既有键名）与 `neobili.autoBackgroundPiPEnabled`，两者均默认开启，由
+`PiPPolicy`、`FloatingMiniPlayerWindowController` 与 `SystemPiPCoordinator` 消费。应用内悬浮小窗的停靠边缘、
+垂直停靠比例与尺寸档位由 `FloatingMiniPlayerPositionStore` 分别持久化到 `neobili.floatingMiniPlayerEdge`
+（首次升级兼容读取旧 `neobili.floatingMiniPlayerCorner`）、`neobili.floatingMiniPlayerVerticalRatio`（`0...1`）与
+`neobili.floatingMiniPlayerSize`（`standard` / `large`）。
+
+播放器控制栏与投屏控制层共享的播放模式由 `PlaybackModeSettings` 与 `PlaybackModePreferences` 管理：
+`neobili.playback.loopEnabled` 控制「洗脑循环」（默认关闭），`neobili.playback.autoAdvanceEnabled` 控制
+「自动切集／自动连播」与「播完暂停」（默认开启）。
 
 ## 列表动效与交互
 
@@ -46,7 +57,7 @@
 `AppTheme` 提供两排四列的八种主题色，未知 ID 使用樱花粉与主图标。根视图与全部独立模态页（含全屏图片查看器、系统分享面板与个人页）通过 `.appTextSize()` 跟随系统字号，上限为 `.xxxLarge`，并同步主题色、字体风格与系统减弱动态效果。语言由 `AppLanguage` 在启动时确定，
 修改后重新打开生效；新增界面文字同步维护 String Catalog。
 标签顺序、隐藏与启动页由 `MainTabSettings` 约束，包含默认显示的「缓存」页。主页面标题没有设置项：推荐、搜索、资料库、关注、直播
-均通过 `rootPageChrome` 使用原生 `inlineLarge` 标题，iOS 27 起启用随滚动收起；右上角圆形玻璃头像通过根视图 `mineSheetHost` 以原生 zoom 转场展开全屏「我的」页（二级服务与设置在栈内推入），呈现状态由壳层 `isMinePresented` 单向广播给缩略播放条、视频页宿主与首页曝光，不写入 `NowPlayingStore`。
+均通过 `rootPageChrome` 使用原生 `inlineLarge` 标题，iOS 27 起启用随滚动收起；右上角圆形玻璃头像通过根视图 `mineSheetHost` 以原生 zoom 转场展开全屏「我的」页（二级服务与设置在栈内推入），呈现状态由壳层 `isMinePresented` 单向广播给视频页宿主、悬浮小窗层级桥接与首页曝光，不写入 `NowPlayingStore`。
 字体风格由 `AppFontStyle` 管理，选项为默认字体和宋体，保存到 `neobili.fontStyle`，启动时确定，
 改动后重新打开生效。宋体使用内置的思源宋体（SIL OFL，Regular 与 SemiBold 两个字重，中等及以下用
 Regular，半粗及以上用 SemiBold），同一套字形覆盖拉丁字母与简体汉字，不依赖系统的中文回退。新代码用

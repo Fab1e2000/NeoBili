@@ -8,6 +8,7 @@
 | 理解目录、状态所有权与请求链路 | [架构](ARCHITECTURE.md) |
 | 添加设置与本地化 | [设置开发](SETTINGS.md) |
 | 了解用户可见行为 | [使用手册](USAGE.md) |
+| 核对功能需求与设计矩阵 | [功能需求与设计矩阵](FUNCTIONAL_DESIGN.md) |
 | 贡献与 PR 约定 | [贡献指南](../CONTRIBUTING.md) |
 | 查看已发布版本与待发布说明 | [版本说明](releases) |
 

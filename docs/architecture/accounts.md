@@ -9,7 +9,7 @@ UA、Referer 与显式 Cookie 仍由它组装。App GET、表单、只读 gRPC �
 `AppRequest` 和已校验的 `AppRequestContext`，不读取凭据存储或发起网络请求。
 `APIClient` 在编码前统一合并设备公共头，并在异步准备后复核登录代际；不感兴趣等无自定义头的 App 接口也使用同一身份。
 `HTTPTransport` 发送已编码请求并记录脱敏诊断、处理已发送 ticket 的失效响应；重试复用同一份请求，写操作使用零重试。
-登录、直播和图片各有独立入口，默认 HTTP 传输使用 `AppNetwork.session`。Regression 禁止安全验证 WebKit 的远端初始加载及导航。WBI 与 App 签名各自维护。
+登录、直播和图片各有独立入口，默认 HTTP 传输使用 `AppNetwork.session`。Regression 禁止安全验证 WebKit 的远端初始加载及导航。WBI 与 App 签名各自维护：`WBISigner` 持久缓存当日 `mixinKey` 并合并并发 `/nav` 请求，过期判断显式采用北京时间（`Asia/Shanghai` 自然日）以防跨时区误判，`/nav` 失败后设 5 秒冷却并在网络恢复后立即清除。
 非零业务码先于成功数据解码，列表用宽松解码避免单条异常拖垮整页。
 登录、推荐、直播与「不感兴趣」及撤销共用 iPhone 国际版 9.13.0 协议身份：
 `build=91300300`、`mobi_app=iphone_i`、`platform=ios`，客户端参数集中在 `AppClientIdentity`。
@@ -18,7 +18,7 @@ UA、Referer 与显式 Cookie 仍由它组装。App GET、表单、只读 gRPC �
 同次登录从 DeviceIdentity 取得自己的 buvid 与共享 App 会话。
 发短信、提交验证码及安全验证后的授权兑换共用这份身份：local_id=buvid，login_session_id 为本次尝试的 32 位随机编号；请求追踪号每次更新。
 地区列表的 id 仅用于界面选择，App 短信发送与验证码提交的 cid 使用 country_id 电话区号（中国大陆为 86），不能发送列表编号 1。
-短信写请求不自动重试，重发限制 60 秒，验证码本地按五分钟过期，最终有效性以服务器为准。修改手机号/地区或取消后不接收旧尝试结果。
+短信写请求不自动重试，重发限制 60 秒（仅要求人机验证而未实际发短信时不锁定重发倒计时），验证码本地按五分钟过期，最终有效性以服务器为准。修改手机号/地区或取消后不接收旧尝试结果。
 验证成功后的本地凭据提交失败可重试完成，不重新发送短信；也可重新验证手机号，重发
 倒计时仍保留。补授权账号不匹配释放表单但不写入其他账号凭据；会话变化取消原验证，
 需关闭后重新开始。账号资料失败不移除通用设置入口，所有退出入口共用会话受保护的确认。
@@ -26,7 +26,7 @@ UA、Referer 与显式 Cookie 仍由它组装。App GET、表单、只读 gRPC �
 不能覆盖已完成写入，退出或切换账号重置共享关系槽位，旧账号回调不能回填新账号关系，自身账号不提供关注操作。
 App 响应必须同时包含账号一致的 token 和 Cookie；status 非零不视为登录成功。已观察到的官方安全页面使用隔离 WebKit，接收真实验证接口的授权 code，再调用 `/x/passport-login/oauth2/access_token`。
 安全页面的指定安全中心查询/验证请求通过受限桥接补同次登录的 App 身份和签名，避免无签名网页验证结果直接用于 App 兑换；仅允许 api.bilibili.com 上的 user/info、answer/questions、answer/submit 和 pwd/verify，不开放通用签名接口。真实安全验证后的授权兑换仍需手机验收。
-安全页面桥接仅接收 passport HTTPS 主框架消息，不把手机号、验证码或完整验证 URL 写入诊断日志。
+安全页面桥接仅接收 passport HTTPS 主框架消息，不把手机号、验证码或完整验证 URL 写入诊断日志；`SMSSecurityView` 使用非持久 `WKWebView` 并上报加载就绪、导航失败与内容进程终止，未就绪前禁止交互，失败支持原地重试。
 `AppLoginRenewal` 实现原生 passport 的 info → timestamp → refresh → 保存 → confirm。
 启动恢复与前台激活时异步检查，合并并发；普通检查成功节流 30 分钟、失败退避 60 秒，显式前台激活绕过检查缓存，
 无周期定时器，不重放续期/确认写请求。61000 保留本地凭据并标记需重登，同时请求快照不再提供已拒绝的 access key；保留账号标识以进入重新授权路径，不降为访客。普通网络故障不退出账号；资料接口确认网页登录失效时清理本地会话，并在根界面显示“登录已失效”和重新登录入口。
@@ -81,7 +81,7 @@ Device protobuf 使用已确认的字段映射，未知首次追踪时间不填�
 账号代际与会话事实，不依赖具体点击模型，也不保存 token/Cookie/ticket。
 `AppDeviceProtocol`、`AppDeviceMetadata` 和 `AppDeviceLocale` 编码公共设备/语言头，与推荐响应模型分开。
 `AppNetworkMetadata` 读取真实 Wi-Fi/蜂窝状态，提供首页 network/player_net 及 Network protobuf 类型；首个回调前未知，不假报 Wi-Fi。网络质量及地区的动态更新链仍待研究；首页另由 `alignFeedHeaders` 写入 CN 的 IP/法定地区头，其他 App 请求沿用公共头。
-`AccountStore` 区分本地有凭据与服务端已确认登录；暂时网络失败不等同于凭据失效。
+`AccountStore` 区分本地有凭据与服务端已确认登录；暂时网络失败不等同于凭据失效。登录完成后的资料刷新通过 `AccountStore` 持有的独立任务执行（`startDetachedProfileRefresh`），不随登录弹窗关闭被视图取消，仅在账号会话变更或析构时取消；资料接口确认未登录或 `-101` 时清理本地会话并标记过期。
 
 写操作不自动重试，包括形式为 GET 的推荐反馈。观看上报、推荐反馈和播放准备绑定
 调用时的登录会话；账号切换后的迟到响应不能使用新凭据、返回旧播放清单或回填新缓存。
@@ -89,7 +89,7 @@ Device protobuf 使用已确认的字段映射，未知首次追踪时间不填�
 服务适配器传入的客户端必须沿端点链路传递到底层传输；账号、搜索、视频详情、评论、关注和资料库的读取
 使用该实例的凭据快照与 session。测试用独立客户端调用同一端点，验证账号与传输不会落回生产默认图。
 写入与取流适配器同时传递客户端和身份对象；Cookie、CSRF、签名上下文和账号代际来自同一注入图。
-`HTTPTransport` 接收诊断与响应观察操作，`APIClient` 接收 WBI 签名操作，避免自定义传输回查其他图的状态。
+`HTTPTransport` 接收诊断与响应观察操作，`APIClient` 接收 WBI 签名与失效回调（`invalidateWebSigner`），带 WBI 的 GET 请求返回 `-352` 或 `-403` 时主动失效缓存密钥并重签重试一次，避免自定义传输回查其他图的状态。
 
 直播与推荐适配器向端点传递所属 client；直播签名复用该 client 的签名器，推荐会话、网络状态、点击队列与过滤配置均可注入，避免独立服务落回另一组全局状态。
 

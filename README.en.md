@@ -6,7 +6,7 @@
 
 **A native, third-party Bilibili client for iPhone**
 
-Built with SwiftUI · Liquid Glass on iOS 26 · Powered by MPVKit
+Built with SwiftUI · Liquid Glass on iOS 26 · Native AVPlayer Playback
 
 [![Release](https://img.shields.io/github/v/release/Fab1e2000/NeoBili?style=flat-square&color=FB7AB3&label=release)](https://github.com/Fab1e2000/NeoBili/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Fab1e2000/NeoBili/total?style=flat-square&color=FB7AB3)](https://github.com/Fab1e2000/NeoBili/releases)
@@ -48,7 +48,7 @@ Built with SwiftUI · Liquid Glass on iOS 26 · Powered by MPVKit
 ### Discover
 
 - **Mixed feed** with two-column cards and full-width cards that support muted previews. Refresh keeps previous cards by default; this can be changed in Settings. Tap *Recommended* again to scroll to the top, or refresh when already there.
-- The **Search** tab opens with your history and trending searches. Type to see suggestions or submit a query to see matching videos.
+- The **Search** tab opens with your history and trending searches. Type to see suggestions or submit a query to see matching videos. Tapping a video tag or an in-app Bilibili search link jumps straight to Search.
 - **Content filters** that can hide vertical videos or ones shorter than a set length. Lists are filtered before they appear, so nothing pops in and then disappears.
 
 ### Following & Live
@@ -56,17 +56,18 @@ Built with SwiftUI · Liquid Glass on iOS 26 · Powered by MPVKit
 - **Avatar strip** under the title that puts creators who are live or just posted first. Tap one to switch the feed instantly; *All Following* provides a paginated list of everyone you follow.
 - **Unread dots synced with Bilibili.** Opening a creator clears the dot and notifies Bilibili the same way the web client does.
 - **LIVE badges** for creators who are streaming. Long-press an avatar to jump into the room.
-- **Dedicated Live tab** with Recommended and Following lists, quality switching, reconnect and sharing. It connects over FLV first and falls back to HLS.
+- **Dedicated Live tab** with Recommended and Following lists, quality switching, reconnect, danmaku, casting and sharing. Streams over HLS first via native AVPlayer with fallback lines.
 
 ### Watch
 
-- **Keep watching.** Turn on the mini player in Settings, and leaving a video or stream shrinks it into a mini player that collapses with the tab bar. Tap the title to bring it back.
+- **In-app floating mini player & system PiP.** Both *In-App Mini Player* and *Auto Picture in Picture on Leave* are enabled by default and can be toggled independently in Settings. Leaving a playing video or stream zooms back to the card and fades into a draggable floating window (clean playback by default; tap for controls, double-tap to resize, docks along the left or right edge at any vertical position, and moves out of the way of the keyboard). Leaving the app enters iOS Picture in Picture seamlessly, while locking the screen or turning off auto PiP keeps background audio playing.
+- **In-app link routing & nested browsing.** Bilibili links in descriptions, comments, and dynamics—including BV/av videos (with part and timestamp), short links (`b23.tv`, etc.), UP spaces, live rooms, dynamics, and search links—open directly inside the app. Opening another video from a creator's space inside a video page pushes it with a zoom transition and resumes the original video when you return.
 - **Send danmaku** (Bilibili's scrolling comments) from the video page or in full screen. Your own messages get a green outline. Colored danmaku can be turned off.
 - **Native glass controls.** Full-screen controls stay clear of rounded corners and the Dynamic Island. Resolution and audio quality each have their own menu.
 - **Fits every aspect ratio.** The player follows each video's real shape, vertical videos shrink as you swipe up, and playback position is remembered per video and per part.
 - **Gestures** for brightness, full screen and volume, in three equal zones, with an option to reverse vertical swipes. Swipe horizontally to seek.
-
-- **Playback speed and library tools.** Adjustable playback speed, paginated Watch Later, and multi-selection for Watch Later, history, and favorites.
+- **Playback speed, modes & library tools.** Adjustable playback speed, single-episode loop, auto-advance / pause on finish, paginated Watch Later, and multi-selection for Watch Later, history, and favorites.
+- **Offline cache & DLNA casting.** Cache single videos, multi-part videos, or collections (with danmaku, subtitles, and chapters) for offline playback; cast online videos, cached videos, and live streams to DLNA receivers on your local network with live quality/audio switching and a persistent cast floating window.
 
 ### Make it yours
 
@@ -185,7 +186,7 @@ NeoBili's source code is released under the [MIT License](LICENSE). The license 
 - [guozhigq/pilipala](https://github.com/guozhigq/pilipala): the Flutter Bilibili client PiliPlus grew out of.
 - [bggRGjQaUbCoE/PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus): reference for API usage and playback behavior. The pinned revision is recorded in [references/README.md](references/README.md).
 - [Rone89/cilicili](https://github.com/Rone89/cilicili) is a SwiftUI Bilibili client for iOS and a reference for video playback and danmaku interactions. See the [pinned revision and checkout instructions](references/README.md#cilicili).
-- [mpvkit/MPVKit](https://github.com/mpvkit/MPVKit): the libmpv-based playback engine (LGPL build).
+- [mpvkit/MPVKit](https://github.com/mpvkit/MPVKit): provides libavformat for real-time lossless DLNA remuxing (LGPL build).
 
 These projects remain under their own licenses.
 
