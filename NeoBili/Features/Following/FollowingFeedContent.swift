@@ -35,11 +35,8 @@ struct FollowingFeedContent: View {
             } description: {
                 Text(message)
             } actions: {
-                if placeholderLayout == .padded {
-                    Button("重试", action: onRetry)
-                } else {
-                    Button("重试", action: onRetry).buttonStyle(.borderedProminent)
-                }
+                Button("重试", action: onRetry)
+                    .secondaryActionGlassStyle()
             }
             .modifier(placeholderSpacing)
         } else if feed.entries.isEmpty {
@@ -55,6 +52,7 @@ struct FollowingFeedContent: View {
                     LoadingTaskAnchor().padding()
                 } else if feed.hasMore {
                     Button("加载更多") { onLoadReplacement() }
+                        .secondaryActionGlassStyle()
                         .padding()
                 } else {
                     ContentUnavailableView("没有可显示的视频", systemImage: "rectangle.slash")

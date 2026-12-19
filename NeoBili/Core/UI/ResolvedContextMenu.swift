@@ -4,6 +4,7 @@ import UIKit
 
 /// 多选圆圈在卡面外独立响应，预览和按下高亮都沿着视频卡本身。
 struct LibraryVideoCardButton<ID: Hashable, Label: View>: View {
+    @Environment(\.appThemeColor) private var themeColor
     let id: ID
     let registry: ResolvedMenuRegistry<ID>
     let isSelecting: Bool
@@ -17,7 +18,7 @@ struct LibraryVideoCardButton<ID: Hashable, Label: View>: View {
                 Button(action: action) {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.app(.title2))
-                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                        .foregroundStyle(isSelected ? themeColor : .secondary)
                         .frame(maxHeight: .infinity)
                         .padding(.trailing, 8)
                         .contentShape(Rectangle())
@@ -26,10 +27,13 @@ struct LibraryVideoCardButton<ID: Hashable, Label: View>: View {
                 .accessibilityHidden(true)
             }
 
-            Button(action: action, label: label)
-                .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .background { ResolvedMenuMarker(id: id, registry: registry) }
+            Button(action: action) {
+                label()
+                    .videoPickerSelection(isSelecting && isSelected)
+            }
+            .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .background { ResolvedMenuMarker(id: id, registry: registry) }
         }
     }
 }

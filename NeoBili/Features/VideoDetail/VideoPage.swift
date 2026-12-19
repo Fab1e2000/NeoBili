@@ -533,6 +533,7 @@ struct VideoPage: View {
                         Text(message)
                     } actions: {
                         Button("重试", systemImage: "arrow.clockwise", action: store.retryDetail)
+                            .secondaryActionGlassStyle()
                     }
                 }
                 if isActiveLayer, viewModel?.errorMessage == nil {
@@ -673,6 +674,11 @@ struct VideoPage: View {
                                     ?? viewModel?.detail.map(infoComponents)
                                     ?? [],
                                 showsRelated: pageOffline == nil,
+                                onOpenOwner: { owner in
+                                    guard owner.mid > 0 else { return }
+                                    spacePath.append(FollowedUp(mid: owner.mid, uname: owner.name,
+                                                                face: owner.face, hasUpdate: false))
+                                },
                                 consume: consumeVideoScroll, canConsume: canConsumeVideoScroll)
     }
 

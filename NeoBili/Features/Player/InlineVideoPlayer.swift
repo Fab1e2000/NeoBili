@@ -104,6 +104,7 @@ struct InlineVideoPlayer: View {
                     Text(message)
                 } actions: {
                     Button("重试播放") { Task { await viewModel.retry() } }
+                        .secondaryActionGlassStyle()
                         .disabled(viewModel.isLoading)
                 }
                 .foregroundStyle(.white)

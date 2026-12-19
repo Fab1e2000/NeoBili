@@ -199,7 +199,11 @@ struct DynamicCard: View {
         }
         .buttonStyle(CardPressStyle(cornerRadius: DynamicCardLayout.imageCornerRadius))
         .contextMenu {
+            CopyBvidMenuButton(bvid: video.bvid)
             WatchLaterMenuButton(aid: video.aid > 0 ? video.aid : nil, bvid: video.bvid)
+            if let onOpenAuthor, !entry.authorName.isEmpty {
+                Button("访问：\(entry.authorName)", systemImage: "person.crop.circle", action: onOpenAuthor)
+            }
         }
         .videoTransitionSource("\(videoTransitionPrefix)\(entry.id)-\(video.bvid)", in: videoTransition)
         .padding(.horizontal, DynamicCardLayout.contentInset)

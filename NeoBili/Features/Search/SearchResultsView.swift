@@ -52,6 +52,7 @@ struct SearchResultsView: View {
                         .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
                         // 搜索结果没有 avid，稍后再看接口用 bvid 也能加。
                         .contextMenu {
+                            CopyBvidMenuButton(bvid: item.bvid)
                             WatchLaterMenuButton(bvid: item.bvid)
                         }
                         // 与首页完全同款的转场源挂载（紧跟 buttonStyle）。
@@ -91,7 +92,7 @@ struct SearchResultsView: View {
                     Text(message)
                 } actions: {
                     Button("重试", action: viewModel.retryInitialSearch)
-                        .buttonStyle(.bordered)
+                        .secondaryActionGlassStyle()
                 }
             } else if visibleResults.isEmpty {
                 if viewModel.results.isEmpty {
@@ -103,7 +104,7 @@ struct SearchResultsView: View {
                         Text(message)
                     } actions: {
                         Button("重试") { Task { await viewModel.loadMore() } }
-                            .buttonStyle(.bordered)
+                            .secondaryActionGlassStyle()
                     }
                 } else {
                     ContentUnavailableView {
@@ -111,6 +112,7 @@ struct SearchResultsView: View {
                     } actions: {
                         if viewModel.hasMore {
                             Button("加载更多") { Task { await viewModel.loadMore() } }
+                                .secondaryActionGlassStyle()
                         }
                     }
 

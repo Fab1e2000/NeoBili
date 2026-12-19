@@ -172,6 +172,7 @@ struct CommentsPlaceholder: View {
                 Button("重试") {
                     Task { await viewModel.retry() }
                 }
+                .secondaryActionGlassStyle()
             }
         } else if viewModel.comments.isEmpty {
             ContentUnavailableView("还没有评论", systemImage: "bubble.left")

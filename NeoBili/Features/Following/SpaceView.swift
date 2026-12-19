@@ -408,6 +408,7 @@ private struct SpacePage: View {
                 Text(message)
             } actions: {
                 Button("重试") { Task { await viewModel.reloadVideos() } }
+                    .secondaryActionGlassStyle()
             }
             .padding(.vertical, 20)
         } else if visibleVideos.isEmpty {
@@ -426,6 +427,7 @@ private struct SpacePage: View {
                 } actions: {
                     if !viewModel.videoPages.items.isEmpty, viewModel.videoPages.canLoadMore {
                         Button("加载更多") { Task { await viewModel.loadReplacementPage() } }
+                            .secondaryActionGlassStyle()
                     }
                 }
                 .padding(.vertical, 20)
@@ -456,6 +458,7 @@ private struct SpacePage: View {
                 }
                 .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
                 .contextMenu {
+                    CopyBvidMenuButton(bvid: video.bvid)
                     WatchLaterMenuButton(aid: video.aid > 0 ? video.aid : nil, bvid: video.bvid)
                 }
                 .videoEntranceIdentity(video.bvid)
@@ -481,6 +484,7 @@ private struct SpacePage: View {
                 }
             } else if viewModel.videoPages.canLoadMore {
                 Button("加载更多") { Task { await viewModel.loadReplacementPage() } }
+                    .secondaryActionGlassStyle()
                     .padding()
             }
         }
@@ -543,6 +547,7 @@ private struct SpacePage: View {
             }
         } else if model.collections.isEmpty && list.canLoadMore {
             Button("加载更多") { Task { await model.loadMore() } }
+                .secondaryActionGlassStyle()
                 .padding()
         }
     }

@@ -68,11 +68,16 @@ struct OfflineCacheView: View {
         .leftEdgeTapDeadZone()
         .modifier(OfflineCachePageChrome(title: title, isTabRoot: isTabRoot && groupID == nil))
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if !showsDownloads && (!isTabRoot || groupID != nil || !completed.isEmpty || isEditing) {
-                    Button(isEditing ? "完成" : "管理") { isEditing.toggle(); selected = [] }
-                        .foregroundStyle(accent)
-                        .disabled(completed.isEmpty && !isEditing)
+            if !showsDownloads && (!completed.isEmpty || isEditing) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    LibrarySelectionToolbarButton(
+                        isSelecting: isEditing,
+                        isDisabled: completed.isEmpty,
+                        identifier: "offline.select"
+                    ) {
+                        isEditing.toggle()
+                        selected = []
+                    }
                 }
             }
         }
@@ -83,17 +88,17 @@ struct OfflineCacheView: View {
         .onChange(of: completed.isEmpty) { _, isEmpty in
             if isEmpty { isEditing = false; selected = [] }
         }
-        .confirmationDialog("删除缓存？", isPresented: $confirmsDeletion, titleVisibility: .visible) {
-            Button("删除 \(deletion.count) 项", role: .destructive, action: deleteConfirmed)
+        .alert("删除离线缓存？", isPresented: $confirmsDeletion) {
             Button("取消", role: .cancel) {}
+            Button("删除 \(deletion.count) 项", role: .destructive, action: deleteConfirmed)
         } message: { Text("将释放 \(Self.size(deletion.reduce(0) { $0 + $1.receivedBytes }))。") }
-        .confirmationDialog("允许使用蜂窝网络？", isPresented: Binding(
+        .alert("允许使用蜂窝网络？", isPresented: Binding(
             get: { cellularTask != nil }, set: { if !$0 { cellularTask = nil } }
-        ), titleVisibility: .visible) {
+        )) {
+            Button("取消", role: .cancel) {}
             if let entry = cellularTask {
                 Button("允许此任务") { cache.perform { [service = cache.service] in try await service.resume(entry.id, true) } }
             }
-            Button("取消", role: .cancel) {}
         }
         .alert("缓存操作失败", isPresented: Binding(get: { cache.errorMessage != nil }, set: { if !$0 { cache.errorMessage = nil } })) {
             Button("好") { cache.errorMessage = nil }
@@ -193,6 +198,7 @@ struct OfflineCacheView: View {
                                 }
                             }
                             if !isGroup {
+                                CopyBvidMenuButton(bvid: entry.video.bvid)
                                 Button("更换画质", systemImage: "slider.horizontal.3") { changingQuality = entry }
                             }
                             Button(isGroup ? "删除整组" : "删除", systemImage: "trash", role: .destructive) {
@@ -259,31 +265,23 @@ struct OfflineCacheView: View {
     }
 
     private var deletionBar: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
-        return GlassEffectContainer(spacing: 10) {
-            layout {
-                Button {
-                    selected = selected.count == completed.count ? [] : Set(completed.map(\.id))
-                } label: {
-                    Text(selected.count == completed.count ? "取消全选" : "全选")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.glass)
-
-                Button(role: .destructive) {
-                    askToDelete(selectedEntries)
-                } label: {
-                    Text("删除 \(selectedEntries.count) 项")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(.red)
-                .disabled(selectedEntries.isEmpty)
+        LibrarySelectionBar(
+            count: selectedEntries.count,
+            totalCount: completed.count,
+            isBusy: false,
+            removeTitle: "删除所选",
+            toggleAll: {
+                AppHaptics.selection()
+                selected = selected.count == completed.count ? [] : Set(completed.map(\.id))
+            },
+            done: {
+                isEditing = false
+                selected = []
+            },
+            remove: {
+                askToDelete(selectedEntries)
             }
-        }
-        .font(.app(.subheadline, weight: .medium))
-        .padding(.horizontal, AppLayout.standardPageInset).padding(.vertical, 12)
+        )
     }
 
     private func toggleSelection(_ entries: [OfflineCacheEntry]) {

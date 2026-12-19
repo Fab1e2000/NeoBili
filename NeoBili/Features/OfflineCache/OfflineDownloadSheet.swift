@@ -111,9 +111,9 @@ struct OfflineDownloadSheet: View {
                 }
             }
             .safeAreaBar(edge: .bottom, spacing: 0) { confirmationBar }
-            .confirmationDialog("替换已有缓存画质？", isPresented: $confirmsReplacement, titleVisibility: .visible) {
-                Button("下载并替换") { submit(replace: true) }
+            .alert("替换已有缓存画质？", isPresented: $confirmsReplacement) {
                 Button("取消", role: .cancel) {}
+                Button("下载并替换") { submit(replace: true) }
             }
         }
         .task { cache.connect(); await model.load() }

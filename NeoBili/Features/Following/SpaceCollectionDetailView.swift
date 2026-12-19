@@ -92,6 +92,7 @@ struct SpaceCollectionDetailView: View {
             }
             .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
             .contextMenu {
+                CopyBvidMenuButton(bvid: video.bvid)
                 WatchLaterMenuButton(aid: video.aid > 0 ? video.aid : nil, bvid: video.bvid)
             }
             .videoTransitionSource("space-collection-\(video.bvid)", in: videoTransition)
@@ -111,6 +112,7 @@ struct SpaceCollectionDetailView: View {
             }
         } else if list.canLoadMore {
             Button("加载更多") { Task { await model.loadReplacementPage() } }
+                .secondaryActionGlassStyle()
                 .padding()
         }
     }

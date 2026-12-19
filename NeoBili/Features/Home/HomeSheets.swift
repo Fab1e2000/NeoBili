@@ -68,10 +68,13 @@ struct RecommendedDynamicSheet: View {
                         } description: {
                             Text(errorMessage)
                         } actions: {
-                            if canRetry { Button("重试") { retryGeneration += 1 } }
+                            if canRetry {
+                                Button("重试") { retryGeneration += 1 }
+                                    .secondaryActionGlassStyle()
+                            }
                         }
                     } else {
-                        ProgressView()
+                        LoadingTaskAnchor()
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

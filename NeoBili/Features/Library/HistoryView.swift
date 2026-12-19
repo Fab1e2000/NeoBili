@@ -19,6 +19,7 @@ struct HistoryView: View {
     @State private var refresh = ListRefreshController()
     @State private var filterMemo = FilteredVideosMemo<HistoryItem>()
     @State private var menuRegistry = ResolvedMenuRegistry<String>()
+    @State private var confirmsBatchRemoval = false
 
     private var visibleItems: [HistoryItem] {
         filterMemo.videos(model.items, revision: model.contentRevision,
@@ -38,6 +39,7 @@ struct HistoryView: View {
                     Text(errorMessage)
                 } actions: {
                     Button("重试") { Task { await model.reload(services: services) } }
+                        .secondaryActionGlassStyle()
                 }
             } else if !model.hasMore, visibleItems.isEmpty {
                 ContentUnavailableView(
@@ -51,14 +53,13 @@ struct HistoryView: View {
                             row(item, loadsNextPage: paginationIDs.contains(item.id))
                                 .removalFillTransition()
                         }
-                        if model.hasMore, !model.isLoadingMore, model.errorMessage == nil {
-                            Button("加载更多") { Task { await model.loadNextPage(services: services, refreshing: refresh.isRefreshing) } }
-                                .padding(.vertical, 12)
-                                .disabled(model.isLoading)
-                        }
-                        if model.isLoadingMore {
+                        if model.isLoadingMore || (model.hasMore && model.errorMessage == nil && !model.isSelecting) {
                             LoadingTaskAnchor()
+                                .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
+                                .task(id: model.contentRevision) {
+                                    await model.loadMoreIfNeeded(services: services, refreshing: refresh.isRefreshing)
+                                }
                         }
                         if let errorMessage = model.errorMessage, !model.items.isEmpty {
                             InlineLoadFailure(title: "无法加载更多历史记录", message: errorMessage,
@@ -89,13 +90,16 @@ struct HistoryView: View {
         .leftEdgeTapDeadZone()
         .navigationTitle("历史记录")
         .toolbar {
-            // 从「我的服务」进入时右上角提供刷新；作为标签页挂载时只有下拉刷新。
-            if !isTabRoot {
+            if !visibleItems.isEmpty || model.isSelecting {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("刷新", systemImage: "arrow.clockwise", action: startRefresh)
-                        .labelStyle(.iconOnly)
-                        .disabled(!canRefresh)
-                        .accessibilityIdentifier("history.refresh")
+                    LibrarySelectionToolbarButton(
+                        isSelecting: model.isSelecting,
+                        isDisabled: model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
+                        identifier: "history.select"
+                    ) {
+                        model.isSelecting.toggle()
+                        model.selectedIDs = []
+                    }
                 }
             }
         }
@@ -115,12 +119,33 @@ struct HistoryView: View {
         .videoCardAnimationSource(.history)
         .safeAreaBar(edge: .bottom) {
             if model.isSelecting {
-                LibrarySelectionBar(count: model.selectedIDs.count,
+                let selectableIDs = Set(visibleItems.map(\.id))
+                LibrarySelectionBar(
+                    count: model.selectedIDs.count,
+                    totalCount: selectableIDs.count,
                     isBusy: model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
-                    done: { model.isSelecting = false; model.selectedIDs = [] }) {
-                    Task { await model.removeSelected(services: services, account: account, feedback: feedback, refreshing: refresh.isRefreshing) }
+                    removeTitle: "删除所选",
+                    toggleAll: {
+                        AppHaptics.selection()
+                        if selectableIDs.isSubset(of: model.selectedIDs), !selectableIDs.isEmpty {
+                            model.selectedIDs.subtract(selectableIDs)
+                        } else {
+                            model.selectedIDs.formUnion(selectableIDs)
+                        }
+                    },
+                    done: { model.isSelecting = false; model.selectedIDs = [] }
+                ) {
+                    confirmsBatchRemoval = true
                 }
             }
+        }
+        .alert("删除所选历史记录？", isPresented: $confirmsBatchRemoval) {
+            Button("取消", role: .cancel) {}
+            Button("删除 \(model.selectedIDs.count) 项", role: .destructive) {
+                Task { await model.removeSelected(services: services, account: account, feedback: feedback, refreshing: refresh.isRefreshing) }
+            }
+        } message: {
+            Text("将从历史记录中移除已选的 \(model.selectedIDs.count) 个视频。")
         }
         .onChange(of: account.sessionID) { _, _ in
             model.reset()
@@ -177,11 +202,18 @@ struct HistoryView: View {
 
     private func rowMenu(for id: String) -> UIMenu {
         let busy = model.isRemovingBatch || model.isLoading || model.isLoadingMore || model.removals.hasPending || refresh.isRefreshing
+        let current = model.items.first(where: { $0.id == id })
+        let bvid = current?.asVideoSummary?.bvid
         var actions: [UIAction] = []
         if !model.isSelecting {
             actions.append(menuRegistry.action("多选", systemImage: "checkmark.circle", enabled: !busy, id: id) { target in
                 model.isSelecting = true
                 model.selectedIDs = [target]
+            })
+        }
+        if let bvid, !bvid.isEmpty {
+            actions.append(menuRegistry.action("复制 \(bvid)", systemImage: "doc.on.doc", id: id) { _ in
+                CopyBvidAction.copy(bvid, feedback: feedback)
             })
         }
         actions.append(menuRegistry.action("稍后再看", systemImage: AppSymbol.watchLater, id: id) { target in

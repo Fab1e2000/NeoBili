@@ -1,5 +1,14 @@
 import SwiftUI
 
+extension View {
+    /// 全站加载失败、空状态刷新及过滤后继续加载共用的玻璃胶囊按钮样式。
+    func secondaryActionGlassStyle() -> some View {
+        font(.app(.subheadline, weight: .medium))
+            .buttonStyle(.glass)
+            .controlSize(.regular)
+    }
+}
+
 /// A recoverable error that belongs to a section or the end of a loaded list.
 struct InlineLoadFailure: View {
     let title: LocalizedStringKey
@@ -10,16 +19,15 @@ struct InlineLoadFailure: View {
     let onRetry: () -> Void
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             Text(title)
-                .font(.app(.subheadline, weight: .semibold))
+                .font(.app(.subheadline, weight: .medium))
             Text(message)
-                .font(.app(.subheadline))
+                .font(.app(.footnote))
                 .foregroundStyle(.secondary)
 
             Button(retryTitle, action: onRetry)
-                .buttonStyle(.glass)
-                .controlSize(.large)
+                .secondaryActionGlassStyle()
                 .disabled(isRetryDisabled)
                 .accessibilityIdentifier(retryIdentifier ?? "", isEnabled: retryIdentifier != nil)
         }

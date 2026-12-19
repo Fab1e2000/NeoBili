@@ -188,6 +188,10 @@ struct DynamicDetailView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            CopyBvidMenuButton(bvid: video.bvid)
+            WatchLaterMenuButton(aid: video.aid > 0 ? video.aid : nil, bvid: video.bvid)
+        }
         .videoTransitionSource("dynamic-detail-\(entry.id)-\(video.bvid)", in: videoTransition)
     }
 

@@ -120,6 +120,29 @@ extension View {
     }
 }
 
+/// 视频卡片菜单共用的「复制 BV 号」操作，集中触发轻提示。
+struct CopyBvidMenuButton: View {
+    var bvid: String?
+    @Environment(ActionFeedback.self) private var feedback
+
+    var body: some View {
+        if let bvid, !bvid.isEmpty {
+            Button("复制 \(bvid)", systemImage: "doc.on.doc") {
+                CopyBvidAction.copy(bvid, feedback: feedback)
+            }
+        }
+    }
+}
+
+@MainActor
+enum CopyBvidAction {
+    static func copy(_ bvid: String?, feedback: ActionFeedback) {
+        guard let bvid, !bvid.isEmpty else { return }
+        UIPasteboard.general.string = bvid
+        feedback.show(String(localized: "已复制"))
+    }
+}
+
 /// 视频卡片菜单共用的「稍后再看」操作，集中处理登录检查和结果提示。
 struct WatchLaterMenuButton: View {
     @Environment(\.applicationServices) private var services

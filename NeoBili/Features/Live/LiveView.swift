@@ -165,7 +165,7 @@ private struct LiveFeedPage: View {
     @ViewBuilder
     private var initialState: some View {
         if model.isLoading || (model.loadedPage == 0 && model.errorMessage == nil) {
-            ProgressView("正在加载直播")
+            LoadingTaskAnchor()
         } else if let message = model.errorMessage {
             ContentUnavailableView {
                 Label("直播加载失败", systemImage: "wifi.slash")
@@ -173,6 +173,7 @@ private struct LiveFeedPage: View {
                 Text(message)
             } actions: {
                 Button("重试") { startRefresh() }
+                    .secondaryActionGlassStyle()
             }
         } else {
             ContentUnavailableView {
@@ -183,17 +184,18 @@ private struct LiveFeedPage: View {
 
     @ViewBuilder
     private var pagination: some View {
-        if model.isLoadingMore {
-            ProgressView().padding(.vertical, 12)
-        } else if let message = model.paginationError {
+        if let message = model.paginationError {
             InlineLoadFailure(title: "无法加载更多直播", message: message) {
                 Task { await model.loadMore() }
             }
-        } else if model.hasMore {
-            Button("加载更多") { Task { await model.loadMore() } }
-                .font(.app(.subheadline))
-                .frame(minHeight: 44)
-                .disabled(model.isLoading || refresh.isRefreshing)
+        } else if model.isLoadingMore || model.hasMore {
+            LoadingTaskAnchor()
+                .padding(.vertical, 12)
+                .task(id: model.loadedPage) {
+                    if !model.isLoading, !refresh.isRefreshing {
+                        await model.loadMore()
+                    }
+                }
         } else {
             Text("已经到底了").font(.app(.footnote)).foregroundStyle(.secondary).padding(.vertical, 12)
         }

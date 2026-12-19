@@ -37,6 +37,7 @@ struct FavoriteFolderSheet: View {
                         Text(errorMessage)
                     } actions: {
                         Button("重试") { Task { await loadFolders() } }
+                            .secondaryActionGlassStyle()
                     }
                 } else if folders.isEmpty {
                     ContentUnavailableView("没有收藏夹", systemImage: "star")

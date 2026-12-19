@@ -26,8 +26,9 @@ struct FollowingAllUpsView: View {
                     initialState
                         .frame(maxWidth: .infinity, minHeight: 360)
                 } else if model.hasMore {
-                    Button("加载更多") { Task { await model.loadMore() } }
+                    LoadingTaskAnchor()
                         .frame(maxWidth: .infinity, minHeight: 360)
+                        .task(id: model.ups.count) { await model.loadMore() }
                 } else {
                     ContentUnavailableView("还没有关注任何 UP 主", systemImage: "person.2")
                         .frame(maxWidth: .infinity, minHeight: 360)
@@ -79,6 +80,7 @@ struct FollowingAllUpsView: View {
                 Text(message)
             } actions: {
                 Button("重试") { Task { await model.loadMore() } }
+                    .secondaryActionGlassStyle()
             }
         } else if model.isLoading || model.hasMore {
             LoadingTaskAnchor()

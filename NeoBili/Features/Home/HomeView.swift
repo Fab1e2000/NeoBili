@@ -199,12 +199,14 @@ private struct HomeFeedStatusOverlay: View {
                 Text(message)
             } actions: {
                 Button("重试", action: onRefresh)
+                    .secondaryActionGlassStyle()
             }
         } else if viewModel.videos.isEmpty {
             ContentUnavailableView {
                 Label("暂时没有推荐视频", systemImage: "rectangle.slash")
             } actions: {
                 Button("刷新推荐", action: onRefresh)
+                    .secondaryActionGlassStyle()
             }
         } else if !viewModel.videos.isEmpty,
                   !viewModel.hasVisibleVideos(hidingKnownPortraitVideos: hidesPortraitVideos) {
@@ -215,6 +217,7 @@ private struct HomeFeedStatusOverlay: View {
                     Label("没有可显示的视频", systemImage: "rectangle.slash")
                 } actions: {
                     Button("刷新推荐", action: onRefresh)
+                        .secondaryActionGlassStyle()
                 }
             }
         }

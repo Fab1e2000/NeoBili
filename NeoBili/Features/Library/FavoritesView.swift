@@ -40,6 +40,7 @@ struct FavoritesView: View {
                     Text(errorMessage)
                 } actions: {
                     Button("重试") { Task { await load() } }
+                        .secondaryActionGlassStyle()
                 }
             } else if !isLoadingFolders, folders.isEmpty {
                 ContentUnavailableView {
@@ -48,6 +49,7 @@ struct FavoritesView: View {
                     Text("新建收藏夹来分类整理喜欢的视频")
                 } actions: {
                     Button("新建收藏夹") { folderEditorMode = .create }
+                        .secondaryActionGlassStyle()
                         .accessibilityIdentifier("favorites.create")
                 }
             } else {
@@ -70,17 +72,6 @@ struct FavoritesView: View {
         .navigationDestination(for: FavFolder.self) { folder in
             FavoriteFolderView(folder: folder) { removedCount in
                 decrementMediaCount(for: folder.id, by: removedCount)
-            }
-        }
-        .toolbar {
-            // 从「我的服务」进入时右上角提供刷新。
-            if !isTabRoot {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("刷新", systemImage: "arrow.clockwise", action: startRefresh)
-                        .labelStyle(.iconOnly)
-                        .disabled(!canRefresh)
-                        .accessibilityIdentifier("favorites.refresh")
-                }
             }
         }
         .sheet(item: $folderEditorMode) { mode in
@@ -426,6 +417,7 @@ struct FavoriteFolderView: View {
     @State private var refresh = ListRefreshController()
     @State private var filterMemo = FilteredVideosMemo<FavMedia>()
     @State private var menuRegistry = ResolvedMenuRegistry<Int>()
+    @State private var confirmsBatchRemoval = false
 
     private var visibleVideos: [FavMedia] {
         filterMemo.videos(model.items, revision: model.contentRevision,
@@ -445,6 +437,7 @@ struct FavoriteFolderView: View {
                     Text(errorMessage)
                 } actions: {
                     Button("重试") { Task { await model.reload(services: services, folder: folder) } }
+                        .secondaryActionGlassStyle()
                 }
             } else if !model.isLoading, !model.hasMore, visibleVideos.isEmpty {
                 ContentUnavailableView(
@@ -458,14 +451,13 @@ struct FavoriteFolderView: View {
                             row(media, loadsNextPage: paginationIDs.contains(media.id))
                                 .removalFillTransition()
                         }
-                        if model.hasMore, !model.isLoadingMore, model.errorMessage == nil {
-                            Button("加载更多") { Task { await model.loadNextPage(services: services, folder: folder, refreshing: refresh.isRefreshing) } }
-                                .padding(.vertical, 12)
-                                .disabled(model.isLoading)
-                        }
-                        if model.isLoadingMore {
+                        if model.isLoadingMore || (model.hasMore && model.errorMessage == nil && !model.isSelecting) {
                             LoadingTaskAnchor()
+                                .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
+                                .task(id: model.contentRevision) {
+                                    await model.loadMoreIfNeeded(services: services, folder: folder, refreshing: refresh.isRefreshing)
+                                }
                         }
                         if let errorMessage = model.errorMessage, !model.items.isEmpty {
                             InlineLoadFailure(title: "无法加载更多收藏视频", message: errorMessage,
@@ -496,6 +488,20 @@ struct FavoriteFolderView: View {
         .leftEdgeTapDeadZone()
         .navigationTitle(folder.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !visibleVideos.isEmpty || model.isSelecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    LibrarySelectionToolbarButton(
+                        isSelecting: model.isSelecting,
+                        isDisabled: model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
+                        identifier: "favorites.select"
+                    ) {
+                        model.isSelecting.toggle()
+                        model.selectedIDs = []
+                    }
+                }
+            }
+        }
         .overlay {
             if model.isLoading, model.items.isEmpty { LoadingTaskAnchor() }
         }
@@ -512,15 +518,35 @@ struct FavoriteFolderView: View {
         .videoCardAnimationSource(.favorites)
         .safeAreaBar(edge: .bottom) {
             if model.isSelecting {
-                LibrarySelectionBar(count: model.selectedIDs.count,
+                let selectableIDs = Set(visibleVideos.map(\.id))
+                LibrarySelectionBar(
+                    count: model.selectedIDs.count,
+                    totalCount: selectableIDs.count,
                     isBusy: model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
-                    done: { model.isSelecting = false; model.selectedIDs = [] }) {
-                    Task {
-                        let removed = await model.removeSelected(services: services, account: account, feedback: feedback, folder: folder, refreshing: refresh.isRefreshing)
-                        if removed > 0 { onMediaRemoved(removed) }
-                    }
+                    toggleAll: {
+                        AppHaptics.selection()
+                        if selectableIDs.isSubset(of: model.selectedIDs), !selectableIDs.isEmpty {
+                            model.selectedIDs.subtract(selectableIDs)
+                        } else {
+                            model.selectedIDs.formUnion(selectableIDs)
+                        }
+                    },
+                    done: { model.isSelecting = false; model.selectedIDs = [] }
+                ) {
+                    confirmsBatchRemoval = true
                 }
             }
+        }
+        .alert("移出所选收藏？", isPresented: $confirmsBatchRemoval) {
+            Button("取消", role: .cancel) {}
+            Button("移出 \(model.selectedIDs.count) 项", role: .destructive) {
+                Task {
+                    let removed = await model.removeSelected(services: services, account: account, feedback: feedback, folder: folder, refreshing: refresh.isRefreshing)
+                    if removed > 0 { onMediaRemoved(removed) }
+                }
+            }
+        } message: {
+            Text("将从「\(folder.title)」移出已选的 \(model.selectedIDs.count) 个视频。")
         }
         .onChange(of: account.sessionID) { _, _ in
             model.reset()
@@ -575,11 +601,17 @@ struct FavoriteFolderView: View {
 
     private func rowMenu(for id: Int) -> UIMenu {
         let busy = model.isRemovingBatch || model.isLoading || model.isLoadingMore || model.removals.hasPending || refresh.isRefreshing
+        let bvid = model.items.first(where: { $0.id == id })?.bvid
         var actions: [UIAction] = []
         if !model.isSelecting {
             actions.append(menuRegistry.action("多选", systemImage: "checkmark.circle", enabled: !busy, id: id) { target in
                 model.isSelecting = true
                 model.selectedIDs = [target]
+            })
+        }
+        if let bvid, !bvid.isEmpty {
+            actions.append(menuRegistry.action("复制 \(bvid)", systemImage: "doc.on.doc", id: id) { _ in
+                CopyBvidAction.copy(bvid, feedback: feedback)
             })
         }
         actions.append(menuRegistry.action("稍后再看", systemImage: AppSymbol.watchLater, id: id) { target in

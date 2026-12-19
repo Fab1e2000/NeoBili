@@ -38,8 +38,10 @@ struct MineView: View {
                         Text(account.sessionError ?? String(localized: "登录信息已保留，可以重试加载。"))
                     } actions: {
                         Button("重试") { Task { await account.refreshProfile() } }
+                            .secondaryActionGlassStyle()
                             .disabled(account.isRefreshingProfile)
                         Button("退出登录", role: .destructive) { confirmLogout = true }
+                            .secondaryActionGlassStyle()
                         standaloneOfflineEntry
                     }
                 } else {
@@ -184,8 +186,7 @@ struct MineView: View {
         Button { pushService(.offlineCache) } label: {
             Label("离线缓存", systemImage: AppSymbol.cacheFill)
         }
-        .buttonStyle(.bordered)
-        .tint(themeColor)
+        .secondaryActionGlassStyle()
     }
 
     /// 个人资料竖排展示，昵称与等级、会员和硬币徽章各占一行。

@@ -18,6 +18,7 @@ struct WatchLaterView: View {
     @State private var refresh = ListRefreshController()
     @State private var menuRegistry = ResolvedMenuRegistry<Int>()
     @State private var filterMemo = FilteredVideosMemo<WatchLaterItem>()
+    @State private var confirmsBatchRemoval = false
 
     private var items: [WatchLaterItem] { model.items }
     private var isLoading: Bool { model.isLoading }
@@ -41,6 +42,7 @@ struct WatchLaterView: View {
                     Text(errorMessage)
                 } actions: {
                     Button("重试") { Task { await model.load(refresh: true) } }
+                        .secondaryActionGlassStyle()
                 }
             } else if !isLoading, visibleItems.isEmpty, !model.hasMore, errorMessage == nil {
                 ContentUnavailableView(
@@ -96,36 +98,49 @@ struct WatchLaterView: View {
         .resolvePortraitVideos(items, batchID: model.entranceGeneration, providesEntrance: false)
         .videoCardAnimationSource(.watchLater)
         .toolbar {
-            if !isTabRoot {
-                // 从「我的服务」进入时右上角提供刷新；作为标签页挂载时只有下拉刷新。
+            if !visibleItems.isEmpty || model.isSelecting {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("刷新", systemImage: "arrow.clockwise", action: startRefresh)
-                        .labelStyle(.iconOnly)
-                        .disabled(!canRefresh)
-                        .accessibilityIdentifier("watchlater.refresh")
+                    LibrarySelectionToolbarButton(
+                        isSelecting: model.isSelecting,
+                        isDisabled: items.isEmpty || model.isRemoving || isLoading || refresh.isRefreshing,
+                        identifier: "watchlater.select"
+                    ) {
+                        model.isSelecting.toggle()
+                        model.selectedIDs = []
+                    }
                 }
-                ToolbarItem(placement: .topBarTrailing) { selectionButton }
             }
         }
 
         .safeAreaBar(edge: .bottom) {
             if model.isSelecting {
-                LibrarySelectionBar(count: model.selectedIDs.count,
-                    isBusy: model.isRemoving || isLoading || refresh.isRefreshing, done: endSelection) {
-                    Task { await remove(ids: model.selectedIDs) }
+                let selectableIDs = Set(visibleItems.map(\.id))
+                LibrarySelectionBar(
+                    count: model.selectedIDs.count,
+                    totalCount: selectableIDs.count,
+                    isBusy: model.isRemoving || isLoading || refresh.isRefreshing,
+                    toggleAll: {
+                        AppHaptics.selection()
+                        if selectableIDs.isSubset(of: model.selectedIDs), !selectableIDs.isEmpty {
+                            model.selectedIDs.subtract(selectableIDs)
+                        } else {
+                            model.selectedIDs.formUnion(selectableIDs)
+                        }
+                    },
+                    done: endSelection
+                ) {
+                    confirmsBatchRemoval = true
                 }
             }
         }
-    }
-
-    private var selectionButton: some View {
-        Button(model.isSelecting ? String(localized: "完成") : String(localized: "选择")) {
-            model.isSelecting.toggle()
-            model.selectedIDs = []
+        .alert("移出所选视频？", isPresented: $confirmsBatchRemoval) {
+            Button("取消", role: .cancel) {}
+            Button("移出 \(model.selectedIDs.count) 项", role: .destructive) {
+                Task { await remove(ids: model.selectedIDs) }
+            }
+        } message: {
+            Text("将从稍后再看移出已选的 \(model.selectedIDs.count) 个视频。")
         }
-        .frame(minHeight: 44)
-        .disabled(items.isEmpty || model.isRemoving || isLoading || refresh.isRefreshing)
-        .accessibilityIdentifier("watchlater.select")
     }
 
     private var animatesExit: Bool { !reduceMotion && VideoCardAnimationSource.watchLater.supportedPhases.contains(.exit) }
@@ -198,22 +213,32 @@ struct WatchLaterView: View {
                                   message: error) {
                     Task { await model.load() }
                 }
-            } else if model.isLoading {
-                ProgressView()
-            } else {
-                Button("加载更多") { Task { await model.load() } }
+            } else if model.isLoading || (model.hasMore && !model.isSelecting) {
+                LoadingTaskAnchor()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .task(id: model.contentRevision) {
+                        if !model.isSelecting, model.errorMessage == nil {
+                            await model.load()
+                        }
+                    }
             }
         }
-        .padding()
     }
 
     private func rowMenu(for id: Int) -> UIMenu {
         let busy = model.isRemoving || isLoading || refresh.isRefreshing
+        let bvid = items.first(where: { $0.id == id })?.asVideoSummary?.bvid
         var actions: [UIAction] = []
         if !model.isSelecting {
             actions.append(menuRegistry.action("多选", systemImage: "checkmark.circle", enabled: !busy, id: id) { target in
                 model.isSelecting = true
                 model.selectedIDs = [target]
+            })
+        }
+        if let bvid, !bvid.isEmpty {
+            actions.append(menuRegistry.action("复制 \(bvid)", systemImage: "doc.on.doc", id: id) { _ in
+                CopyBvidAction.copy(bvid, feedback: feedback)
             })
         }
         actions.append(menuRegistry.action("移出稍后再看", systemImage: AppSymbol.watchLaterRemove, destructive: true, enabled: !busy, id: id) { target in

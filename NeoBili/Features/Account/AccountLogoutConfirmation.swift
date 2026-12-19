@@ -8,7 +8,8 @@ private struct AccountLogoutConfirmation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog("确定退出登录？", isPresented: $isPresented, titleVisibility: .visible) {
+            .alert("确定退出登录？", isPresented: $isPresented) {
+                Button("取消", role: .cancel, action: {})
                 Button("退出登录", role: .destructive) {
                     guard let expectedSession, account.sessionID == expectedSession else { return }
                     Task {
@@ -16,7 +17,6 @@ private struct AccountLogoutConfirmation: ViewModifier {
                         await account.logout()
                     }
                 }
-                Button("取消", role: .cancel, action: {})
             }
             .onChange(of: isPresented) {
                 expectedSession = isPresented ? account.sessionID : nil

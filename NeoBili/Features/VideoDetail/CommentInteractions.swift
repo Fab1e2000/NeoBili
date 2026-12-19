@@ -125,41 +125,80 @@ extension CommentSort {
     var title: String { self == .hot ? String(localized: "热门") : String(localized: "最新") }
 }
 
+struct CommentSortCapsuleMenu: View {
+    let sort: CommentSort
+    var isBusy = false
+    var height: CGFloat = 32
+    var isDisabled = false
+    let onSelect: (CommentSort) -> Void
+
+    private var sortBinding: Binding<CommentSort> {
+        Binding(
+            get: { sort },
+            set: { next in
+                guard next != sort else { return }
+                onSelect(next)
+            }
+        )
+    }
+
+    var body: some View {
+        Menu {
+            Picker("评论排序", selection: sortBinding) {
+                ForEach(CommentSort.allCases, id: \.rawValue) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.app(.caption2, weight: .semibold))
+                }
+                Text(sort.title)
+                    .font(.app(.footnote, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .frame(height: height)
+            .glassEffect(.regular.interactive(), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .disabled(isDisabled)
+        .accessibilityLabel(String(localized: "评论排序，\(sort.title)"))
+        .accessibilityIdentifier("comment.sort")
+    }
+}
+
 struct CommentSortHeader: View {
     let viewModel: CommentsViewModel
     static let scrollID = "comment-list-top"
     private static let topInset: CGFloat = 8
-    private static let bottomInset: CGFloat = 2
-    private static let menuHeight: CGFloat = 44
+    private static let bottomInset: CGFloat = 4
+    private static let menuHeight: CGFloat = 36
     static let minimumHeight = topInset + menuHeight + bottomInset
 
     static func height(forLineHeight lineHeight: CGFloat) -> CGFloat {
         max(minimumHeight, topInset + lineHeight + bottomInset)
     }
+
     var body: some View {
         HStack(spacing: 10) {
             Text(viewModel.displayCount > 0 ? String(localized: "评论 \(viewModel.displayCount)") : String(localized: "评论"))
                 .font(.app(.subheadline, weight: .semibold))
             Spacer(minLength: 4)
-            if viewModel.isRefreshing { ProgressView().controlSize(.small) }
-            Menu {
-                Picker("评论排序", selection: Binding(get: { viewModel.sort }, set: { sort in
-                    Task { await viewModel.changeSort(to: sort) }
-                })) {
-                    ForEach(CommentSort.allCases, id: \.rawValue) { Text($0.title).tag($0) }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(viewModel.sort.title)
-                    Image(systemName: "chevron.down").font(.app(.caption2, weight: .semibold))
-                }
-                .font(.app(.subheadline)).foregroundStyle(Color.secondary).frame(minHeight: Self.menuHeight)
+            CommentSortCapsuleMenu(sort: viewModel.sort, isBusy: viewModel.isRefreshing) { sort in
+                Task { await viewModel.changeSort(to: sort) }
             }
-            .accessibilityLabel(String(localized: "评论排序，\(viewModel.sort.title)"))
-            .accessibilityIdentifier("comment.sort")
         }
+        .frame(minHeight: Self.menuHeight)
         .padding(.horizontal, CommentLayout.pageHorizontalInset)
-        .padding(.top, Self.topInset).padding(.bottom, Self.bottomInset)
+        .padding(.top, Self.topInset)
+        .padding(.bottom, Self.bottomInset)
         .id(Self.scrollID)
     }
 }

@@ -33,6 +33,7 @@ struct VideoDescriptionCollection: UIViewRepresentable {
     var footers: [VideoDescriptionComponent] = []
     let scrollState: VideoDescriptionScrollState
     let onSelect: (VideoSummary) -> Void
+    var onOpenOwner: ((VideoOwner) -> Void)? = nil
     var loadsEmptyPage = false
     var manualPageRequest = 0
     var onReachEnd: @MainActor (Bool) async -> Void = { _ in }
@@ -86,6 +87,7 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         c.feedback = feedback
         view.verticalScrollIndicatorInsets.bottom = context.environment.commentBottomInset
         c.onSelect = onSelect
+        c.onOpenOwner = onOpenOwner
         c.onReachEnd = onReachEnd
         c.collapse.consume = consume
         c.collapse.canConsume = canConsume
@@ -318,6 +320,7 @@ struct VideoDescriptionCollection: UIViewRepresentable {
         var initialized = false
         var selected = true
         var onSelect: ((VideoSummary) -> Void)?
+        var onOpenOwner: ((VideoOwner) -> Void)?
         var manualPageRequest = 0
         var onReachEnd: (@MainActor (Bool) async -> Void)?
         private var pagination: Task<Void, Never>?
@@ -383,12 +386,24 @@ struct VideoDescriptionCollection: UIViewRepresentable {
                 return controller
             } : nil
             return UIContextMenuConfiguration(identifier: nil, previewProvider: previewProvider) { [weak self] _ in
-                let action = UIAction(title: String(localized: "稍后再看"), image: UIImage(systemName: AppSymbol.watchLater)) { [weak self] _ in
+                var actions: [UIAction] = []
+                if !video.bvid.isEmpty {
+                    actions.append(UIAction(title: String(localized: "复制 \(video.bvid)"), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                        UIPasteboard.general.string = video.bvid
+                        self?.feedback?.show(String(localized: "已复制"))
+                    })
+                }
+                actions.append(UIAction(title: String(localized: "稍后再看"), image: UIImage(systemName: AppSymbol.watchLater)) { [weak self] _ in
                     guard let self, let account = self.account, let feedback = self.feedback else { return }
                     WatchLaterAction.add(aid: video.aid, bvid: video.bvid, services: self.environment.applicationServices,
                                          account: account, feedback: feedback)
+                })
+                if video.owner.mid > 0, let onOpenOwner = self?.onOpenOwner {
+                    actions.append(UIAction(title: String(localized: "访问：\(video.owner.name)"), image: UIImage(systemName: "person.crop.circle")) { _ in
+                        onOpenOwner(video.owner)
+                    })
                 }
-                return UIMenu(children: [action])
+                return UIMenu(children: actions)
             }
         }
         func configure(_ cell: UICollectionViewCell, at index: Int) {
@@ -781,6 +796,7 @@ struct VideoDescriptionContent: View {
     let scrollState: VideoDescriptionScrollState
     let components: [VideoDescriptionComponent]
     var showsRelated = true
+    var onOpenOwner: ((VideoOwner) -> Void)? = nil
     let consume: (CGFloat) -> CGFloat
     let canConsume: (CGFloat) -> Bool
     @State private var manualPageRequest = 0
@@ -807,7 +823,7 @@ struct VideoDescriptionContent: View {
                 }
             } else if manualContinuation {
                 Button("加载更多") { manualPageRequest += 1 }
-                    .buttonStyle(.bordered)
+                    .secondaryActionGlassStyle()
                     .padding()
             } else {
                 Text(all.isEmpty ? "暂时没有相关视频" : "相关视频已被内容过滤设置隐藏")
@@ -817,6 +833,7 @@ struct VideoDescriptionContent: View {
         let rows = components + (videos.isEmpty ? status : [])
         VideoDescriptionCollection(videos: videos, components: rows, footers: videos.isEmpty ? [] : status,
                                    scrollState: scrollState, onSelect: store.openRelated,
+                                   onOpenOwner: onOpenOwner,
                                    loadsEmptyPage: loadsEmptyPage, manualPageRequest: manualPageRequest,
                                    onReachEnd: { [weak viewModel] manual in
                                        if manual { await viewModel?.retryRelated(hasVisibleRows: hasVisibleRows) }

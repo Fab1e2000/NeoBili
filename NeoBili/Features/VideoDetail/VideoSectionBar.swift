@@ -119,45 +119,15 @@ struct VideoSectionBar: View {
     }
 
     private var commentSortMenu: some View {
-        Menu {
-            Picker("评论排序", selection: sortBinding) {
-                ForEach(CommentSort.allCases, id: \.rawValue) { sort in
-                    Text(sort.title).tag(sort)
-                }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                if isSortingComments {
-                    ProgressView()
-                        .controlSize(.mini)
-                } else {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.app(.caption2, weight: .semibold))
-                }
-                Text(commentSort.title)
-                    .font(.app(.footnote, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, VideoSectionBarLayout.capsuleHorizontalPadding)
-            .frame(height: controlHeight)
-            .glassEffect(.regular.interactive(), in: Capsule())
-            .contentShape(Capsule())
+        CommentSortCapsuleMenu(
+            sort: commentSort,
+            isBusy: isSortingComments,
+            height: controlHeight,
+            isDisabled: onSelectCommentSort == nil
+        ) { newSort in
+            onSelectCommentSort?(newSort)
         }
         .glassEffectID("commentSort", in: glassNamespace)
-        .disabled(onSelectCommentSort == nil)
-        .accessibilityLabel(String(localized: "评论排序，\(commentSort.title)"))
-        .accessibilityIdentifier("comment.sort")
-    }
-
-    private var sortBinding: Binding<CommentSort> {
-        Binding(
-            get: { commentSort },
-            set: { newSort in
-                guard newSort != commentSort else { return }
-                onSelectCommentSort?(newSort)
-            }
-        )
     }
 
     /// 分段控件改选中项时带上动画，下面那对分页与右侧玻璃变形同步过渡；
