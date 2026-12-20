@@ -8,26 +8,31 @@ struct AppTheme: Identifiable, Sendable {
     let name: String
     let hex: UInt32
 
+    // 动态 UIColor 按实例比较。复用预设的颜色，避免切集重绘时反复触发 tint 更新。
+    private init(id: String, name: String, hex: UInt32) {
+        self.id = id
+        self.name = name
+        self.hex = hex
+        let accent = Self.accentHexPair(for: id)
+        let fill = Self.fillHexPair(for: id)
+        uiAccentColor = Self.dynamicColor(light: accent.light, dark: accent.dark)
+        uiFillColor = Self.dynamicColor(light: fill.light, dark: fill.dark)
+    }
+
     /// 主题色盘圆点与桌面图标对应的原始品牌色。
     var swatchColor: Color {
         Color(uiColor: Self.uiColor(hex: hex))
     }
 
     /// 深浅色自适应的前景文字与交互强调色（保留明亮轻快的品牌主色，深色下适度提亮暗色系预设并与次级灰拉开层次）。
-    var uiAccentColor: UIColor {
-        let pair = accentHexPair
-        return Self.dynamicColor(light: pair.light, dark: pair.dark)
-    }
+    let uiAccentColor: UIColor
 
     var color: Color {
         Color(uiColor: uiAccentColor)
     }
 
     /// 深浅色自适应的实心填充底色（保持明快清透的品牌色感）。
-    var uiFillColor: UIColor {
-        let pair = fillHexPair
-        return Self.dynamicColor(light: pair.light, dark: pair.dark)
-    }
+    let uiFillColor: UIColor
 
     var fillColor: Color {
         Color(uiColor: uiFillColor)
@@ -63,7 +68,7 @@ struct AppTheme: Identifiable, Sendable {
         .init(id: "graphite", name: String(localized: "石墨灰"), hex: 0x7C8087)
     ]
 
-    private var accentHexPair: (light: UInt32, dark: UInt32) {
+    private static func accentHexPair(for id: String) -> (light: UInt32, dark: UInt32) {
         switch id {
         case "pink": (0xFB7AB3, 0xFB7AB3)
         case "ruby": (0xC43C51, 0xEE5D72)
@@ -77,7 +82,7 @@ struct AppTheme: Identifiable, Sendable {
         }
     }
 
-    private var fillHexPair: (light: UInt32, dark: UInt32) {
+    private static func fillHexPair(for id: String) -> (light: UInt32, dark: UInt32) {
         switch id {
         case "pink": (0xFB7AB3, 0xFB7AB3)
         case "ruby": (0xC43C51, 0xD14359)
@@ -129,8 +134,6 @@ private struct AppThemeModifier: ViewModifier {
             .environment(\.appThemeFillColor, theme.fillColor)
             .accentColor(theme.color)
             .tint(theme.color)
-            .onAppear { AppTheme.syncWindowTint(themeID: themeID) }
-            .onChange(of: themeID) { _, newID in AppTheme.syncWindowTint(themeID: newID) }
     }
 }
 

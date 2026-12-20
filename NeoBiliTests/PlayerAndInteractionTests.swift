@@ -8,6 +8,53 @@ import XCTest
 
 @MainActor
 final class PlayerAndInteractionTests: XCTestCase {
+    func testEpisodePickerRedrawKeepsWindowTintAndThemeStable() {
+        let window = UIWindow()
+        for theme in AppTheme.presets {
+            window.tintColor = theme.uiAccentColor
+            let redraw = AppTheme.selected(theme.id)
+            XCTAssertEqual(window.tintColor, redraw.uiAccentColor, theme.id)
+            XCTAssertEqual(theme.color, redraw.color, theme.id)
+            XCTAssertEqual(theme.fillColor, redraw.fillColor, theme.id)
+        }
+    }
+
+    func testSeasonSheetSwitchesEpisodesWithoutRewritingWindowTint() async throws {
+        let suite = "season-switch-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = NowPlayingStore(defaults: defaults, dependencies: .isolated(defaults: defaults))
+        defer { store.close() }
+        let episodes = (1...3).map { index in
+            UgcSeasonEpisode(episodeId: index, aid: index, cid: index, bvid: "BV\(index)",
+                             title: "第\(index)集", arc: nil, pages: nil)
+        }
+        let season = UgcSeason(id: 1, title: "合集", cover: nil, mid: nil,
+                               sections: [.init(id: 1, title: nil, episodes: episodes)])
+        store.open(.init(bvid: "BV1", cid: 1), from: "card")
+        store.videoPageDidAppear()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.tintColor = .systemTeal
+        let host = UIHostingController(rootView: Color.clear.sheet(isPresented: .constant(true)) {
+            UgcSeasonPlaybackSheet(season: season).environment(store).appTextSize()
+        })
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(500))
+        let sheet = try XCTUnwrap(host.presentedViewController)
+        for episode in episodes.dropFirst() {
+            store.openEpisode(episode)
+            store.requestPlayback()
+            await Task.yield()
+            sheet.view.layoutIfNeeded()
+            XCTAssertTrue(host.presentedViewController === sheet)
+            XCTAssertEqual(store.player?.bvid, episode.bvid)
+            XCTAssertEqual(window.tintColor, .systemTeal)
+        }
+    }
+
     // MARK: - Task 1: Single-Pass HTML Entity Decoding & Link Routing
 
     func testSinglePassHTMLEntityDecodingBeforeQueryParamParsing() throws {

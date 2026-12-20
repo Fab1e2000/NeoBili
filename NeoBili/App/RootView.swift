@@ -75,6 +75,9 @@ struct RootView: View {
             .environment(\.tabContentOpacity, tabContentOpacity)
             .environment(\.hidesPortraitVideos, hidesPortraitVideos)
             .appTextSize()
+            .onChange(of: themeID, initial: true) { _, id in
+                AppTheme.syncWindowTint(themeID: id)
+            }
             // 冷启动时用 Keychain 里可能存在的登录凭据恢复会话；
             // 「我的」页在恢复完成前不会闪出登录按钮。
             .task { await account.restoreSessionIfNeeded() }
