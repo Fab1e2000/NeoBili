@@ -485,3 +485,21 @@ final class PlaybackBugFixTests: XCTestCase {
         XCTAssertTrue(didClose)
     }
 }
+
+extension PlaybackBugFixTests {
+    @MainActor func testDanmakuHandlesBackgroundThermalNotification() async {
+        let engine = DanmakuEngine(frame: .zero)
+        await Task.detached {
+            NotificationCenter.default.post(name: ProcessInfo.thermalStateDidChangeNotification, object: ProcessInfo.processInfo)
+        }.value
+        withExtendedLifetime(engine) {}
+    }
+
+    @MainActor func testDanmakuHandlesBackgroundPowerNotification() async {
+        let engine = DanmakuEngine(frame: .zero)
+        await Task.detached {
+            NotificationCenter.default.post(name: .NSProcessInfoPowerStateDidChange, object: ProcessInfo.processInfo)
+        }.value
+        withExtendedLifetime(engine) {}
+    }
+}

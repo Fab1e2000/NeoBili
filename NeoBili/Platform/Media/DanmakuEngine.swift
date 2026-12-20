@@ -217,7 +217,14 @@ final class DanmakuEngine: UIView {
             name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
     }
 
-    @objc private func resourceStateDidChange() {
+    // 系统可能在后台线程发送温度和低电量通知，回到主线程后再读取最新状态。
+    @objc nonisolated private func resourceStateDidChange() {
+        Task { @MainActor [weak self] in
+            self?.refreshResourceState()
+        }
+    }
+
+    private func refreshResourceState() {
         cachedResourceConstrained = ProcessInfo.processInfo.isLowPowerModeEnabled ||
             ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
     }

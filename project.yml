@@ -73,7 +73,7 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         CFBundleDisplayName: NeoBili
         CFBundleShortVersionString: "1.4.1"
-        CFBundleVersion: "28"
+        CFBundleVersion: "29"
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
