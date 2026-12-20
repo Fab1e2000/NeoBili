@@ -27,10 +27,14 @@ Built with SwiftUI · Liquid Glass on iOS 26 · Native AVPlayer Playback
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/home.webp" width="200" alt="Recommended feed"><br><sub><b>Recommended</b></sub></td>
-    <td align="center"><img src="docs/images/following.webp" width="200" alt="Following page"><br><sub><b>Following</b></sub></td>
-    <td align="center"><img src="docs/images/search.webp" width="200" alt="Search page"><br><sub><b>Search</b></sub></td>
-    <td align="center"><img src="docs/images/video.webp" width="200" alt="Video page with danmaku"><br><sub><b>Video &amp; danmaku</b></sub></td>
+    <td align="center"><img src="docs/images/home.webp" width="270" alt="Home"><br><sub><b>Home</b></sub></td>
+    <td align="center"><img src="docs/images/following.webp" width="270" alt="Following"><br><sub><b>Following</b></sub></td>
+    <td align="center"><img src="docs/images/search.webp" width="270" alt="Search results"><br><sub><b>Search results</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/video.webp" width="270" alt="Video details"><br><sub><b>Video details</b></sub></td>
+    <td align="center"><img src="docs/images/mini-player.webp" width="270" alt="Mini player"><br><sub><b>Mini player</b></sub></td>
+    <td align="center"><img src="docs/images/live.webp" width="270" alt="Live chat"><br><sub><b>Live chat</b></sub></td>
   </tr>
 </table>
 
@@ -58,16 +62,33 @@ Built with SwiftUI · Liquid Glass on iOS 26 · Native AVPlayer Playback
 - **LIVE badges** for creators who are streaming. Long-press an avatar to jump into the room.
 - **Dedicated Live tab** with Recommended and Following lists, quality switching, reconnect, danmaku, casting and sharing. Streams over HLS first via native AVPlayer with fallback lines.
 
+### Keep watching while you browse
+
+Leave a playing video or live stream to keep watching in the mini player. Switch apps to use iOS Picture in Picture. Both options are on by default and can be changed independently in Settings.
+
+| In the mini player | Gesture |
+| --- | --- |
+| Show or hide controls | Tap once |
+| Switch between two sizes | Double-tap |
+| Move the player | Drag to either side at any height. The player moves out of the keyboard’s way. |
+| Return to the full page | Tap the restore button or drag past either side of the screen and hold briefly |
+| Stop playback | Tap × or drag to the close target at the bottom and release |
+
 ### Watch
 
-- **In-app floating mini player & system PiP.** Both *In-App Mini Player* and *Auto Picture in Picture on Leave* are enabled by default and can be toggled independently in Settings. Leaving a playing video or stream zooms back to the card and fades into a draggable floating window (clean playback by default; tap for controls, double-tap to resize, docks along the left or right edge at any vertical position, and moves out of the way of the keyboard). Leaving the app enters iOS Picture in Picture seamlessly, while locking the screen or turning off auto PiP keeps background audio playing.
-- **In-app link routing & nested browsing.** Bilibili links in descriptions, comments, and dynamics—including BV/av videos (with part and timestamp), short links (`b23.tv`, etc.), UP spaces, live rooms, dynamics, and search links—open directly inside the app. Opening another video from a creator's space inside a video page pushes it with a zoom transition and resumes the original video when you return.
+- **Follow Bilibili links** from descriptions, comments, and posts. Short links such as `b23.tv` open in the app, and video links can take you to a specific part and timestamp.
+- **Explore a creator’s videos.** Open their profile from a video and play another one. Go back to the original video and it resumes where you left off.
 - **Send danmaku** (Bilibili's scrolling comments) from the video page or in full screen. Your own messages get a green outline. Colored danmaku can be turned off.
 - **Native glass controls.** Full-screen controls stay clear of rounded corners and the Dynamic Island. Resolution and audio quality each have their own menu.
 - **Fits every aspect ratio.** The player follows each video's real shape, vertical videos shrink as you swipe up, and playback position is remembered per video and per part.
 - **Gestures** for brightness, full screen and volume, in three equal zones, with an option to reverse vertical swipes. Swipe horizontally to seek.
-- **Playback speed, modes & library tools.** Adjustable playback speed, single-episode loop, auto-advance / pause on finish, paginated Watch Later, and multi-selection for Watch Later, history, and favorites.
-- **Offline cache & DLNA casting.** Cache single videos, multi-part videos, or collections (with danmaku, subtitles, and chapters) for offline playback; cast online videos, cached videos, and live streams to DLNA receivers on your local network with live quality/audio switching and a persistent cast floating window.
+- **Playback options.** Choose a speed from 0.5× to 2×, loop the current part, play the next video automatically, or pause at the end.
+
+### Library and casting
+
+- **Manage multiple items.** In History, Favorites, Watch Later, or Offline Cache, long-press an item or tap **Select** to choose several items or select all.
+- **Watch offline.** Cache individual episodes, multiple parts, or collections with available danmaku, subtitles, and chapters.
+- **Cast over DLNA.** Send online videos, cached videos, or live streams to a TV on the same network. You can change quality during playback. Closing the floating cast controls leaves the TV playing.
 
 ### Make it yours
 
@@ -162,7 +183,7 @@ Bug reports and feature requests are welcome in [Issues](https://github.com/Fab1
 
 - Bilibili does not publish or guarantee these APIs. Server-side changes can break features until NeoBili is updated.
 - Resolutions, audio quality and some content depend on your account, membership, copyright and region.
-- NeoBili does not download videos and does not try to get around paid, membership or regional restrictions.
+- Offline caching is for playback in NeoBili and casting. Account and regional restrictions still apply.
 - Releases have an ad-hoc signature and no Apple developer certificate. There is no App Store or TestFlight build.
 - iPhone only for now. The user guide, architecture notes and release notes are in Chinese.
 
@@ -170,7 +191,7 @@ Bug reports and feature requests are welcome in [Issues](https://github.com/Fab1
 
 - NeoBili is an **unofficial** third-party client developed independently by an individual. It has no affiliation, partnership or authorization with Bilibili. "Bilibili", "哔哩哔哩" and related marks belong to their respective owners.
 - NeoBili **does not host, re-upload or redistribute** any content. Videos, streams, comments and other content are requested directly from Bilibili's public services by your device, and their copyrights belong to the original creators.
-- It offers **no** video downloading and **no** way around paid or membership restrictions. It runs **no servers** and collects no user data. Login credentials stay in your device's Keychain.
+- It offers **no** way around paid or membership restrictions. It runs **no servers** and collects no user data. Login credentials stay in your device's Keychain.
 - It is free, for personal and educational use only, and **may not be used commercially**. You are responsible for complying with applicable laws and Bilibili's Terms of Service, and you use it at your own risk.
 - Rights holders who believe this project infringes their rights can reach us through [Issues](https://github.com/Fab1e2000/NeoBili/issues). We will review each report promptly.
 
