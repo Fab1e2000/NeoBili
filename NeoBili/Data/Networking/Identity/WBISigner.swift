@@ -23,6 +23,8 @@ public actor WBISigner {
     private let defaults: UserDefaults
     private let session: URLSession
     private let cookieHeader: @Sendable () async -> String
+    private let nowProvider: @Sendable () -> Date
+    private let monotonicClock: @Sendable () -> TimeInterval
     private let mixinKeyDefaultsKey = "neobili.wbi.mixinKey"
     private let savedAtDefaultsKey = "neobili.wbi.mixinKeySavedAt"
 
@@ -37,10 +39,14 @@ public actor WBISigner {
         networkMonitor?.cancel()
     }
     public init(session: URLSession, defaults: UserDefaults = .standard,
-         cookieHeader: @escaping @Sendable () async -> String) {
+         cookieHeader: @escaping @Sendable () async -> String,
+         nowProvider: @escaping @Sendable () -> Date = { Date() },
+         monotonicClock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.session = session
         self.defaults = defaults
         self.cookieHeader = cookieHeader
+        self.nowProvider = nowProvider
+        self.monotonicClock = monotonicClock
         // 密钥写进本地存储，冷启动时不必再等一次 nav 请求。
         cachedMixinKey = defaults.string(forKey: mixinKeyDefaultsKey)
         let savedAt = defaults.double(forKey: savedAtDefaultsKey)
@@ -68,7 +74,7 @@ public actor WBISigner {
 
     /// 清除失败冷却（例如网络重新连接后），不丢弃已缓存的有效密钥。
     public func clearFailureCooldown() {
-        lastFailedAt = nil
+        lastFailedUptime = nil
         lastError = nil
     }
 
@@ -76,7 +82,7 @@ public actor WBISigner {
     public func invalidate() async {
         cachedMixinKey = nil
         cachedAt = nil
-        lastFailedAt = nil
+        lastFailedUptime = nil
         lastError = nil
         refreshTask = nil
         defaults.removeObject(forKey: mixinKeyDefaultsKey)
@@ -94,7 +100,7 @@ public actor WBISigner {
         // 过滤要在签名之前做，而且**过滤后的值也要原样发出去**：
         // 摘要是按这些值算的，发别的就对不上了。
         var signedParams = params.mapValues(sanitize)
-        let wts = String(Int(Date().timeIntervalSince1970))
+        let wts = String(Int(nowProvider().timeIntervalSince1970))
         signedParams["wts"] = wts
 
         let sortedKeys = signedParams.keys.sorted()
@@ -124,17 +130,17 @@ public actor WBISigner {
         if let cached = cachedMixinKey,
            let cachedAt,
            Self.isValidKey(cached),
-           Self.isCacheFresh(savedAt: cachedAt) {
+           Self.isCacheFresh(savedAt: cachedAt, now: nowProvider()) {
             return cached
         }
-        // 断网/风控期间 nav 必失败：不设冷却的话，之后每个 WBI 请求都会立刻
-        // 再发一次 nav，形成请求风暴。失败后 30 秒冷却期内直接重抛最后一次
-        // 的错误，不再发起新的 nav；成功路径的行为不变。
-        if let lastFailedAt,
-           let lastError,
-           Date().timeIntervalSince(lastFailedAt) < Self.navFailureCooldown {
-            if let refreshTask { return try await refreshTask.value }
-            throw lastError
+        // 断网/风控期间 nav 必失败：使用单调时钟记录冷却窗口，防止系统墙钟回拨把冷却期无限拉长。
+        if let lastFailedUptime,
+           let lastError {
+            let elapsed = monotonicClock() - lastFailedUptime
+            if elapsed >= 0, elapsed < Self.navFailureCooldown {
+                if let refreshTask { return try await refreshTask.value }
+                throw lastError
+            }
         }
         if let refreshTask {
             return try await refreshTask.value
@@ -149,25 +155,25 @@ public actor WBISigner {
 
         do {
             let key = try await task.value
-            let now = Date()
+            let now = nowProvider()
             cachedMixinKey = key
             cachedAt = now
-            lastFailedAt = nil
+            lastFailedUptime = nil
             lastError = nil
             defaults.set(key, forKey: mixinKeyDefaultsKey)
             defaults.set(now.timeIntervalSince1970, forKey: savedAtDefaultsKey)
             return key
         } catch {
-            lastFailedAt = Date()
+            lastFailedUptime = monotonicClock()
             lastError = error
             throw error
         }
     }
 
-    /// nav 最近一次失败的时间与错误；短暂冷却期内合并突发请求，避免离线风暴，网络恢复后立即清空。
-    private var lastFailedAt: Date?
+    /// nav 最近一次失败的单调时钟时刻与错误；短暂冷却期内合并突发请求，网络恢复后立即清空。
+    private var lastFailedUptime: TimeInterval?
     private var lastError: Error?
-    private static let navFailureCooldown: TimeInterval = 5
+    static let navFailureCooldown: TimeInterval = 5
 
     static let beijingCalendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)

@@ -23,39 +23,40 @@ final class DynamicFeedModel {
     private let likeStore: VideoLikeStore
     private var accountSessionID: UUID
 
-    private(set) var entriesGeneration = 0
-    private(set) var entries: [DynamicEntry] = []
-    private(set) var isLoading = false
-    private(set) var isLoadingMore = false
-    private(set) var errorMessage: String?
-
-    /// 随已提交列表维护的身份索引；不参与视图观察。
-    @ObservationIgnored private var entryIDs: Set<String> = []
-    @ObservationIgnored private var seenOffsets: Set<String> = []
-    /// 下一页的游标。空串表示要从头取。
-    private var offset = ""
-    private var page = 1
-    private(set) var hasMore = true
-    private struct LoadedPage {
-        let entries: [DynamicEntry]
-        let offset: String
-        let hasMore: Bool
-        let page: Int
-        let seenOffsets: Set<String>
+    private struct Cursor {
+        var page: Int
+        var offset: String?
+        var seenOffsets: Set<String>
     }
-    private var pendingRefresh: LoadedPage?
-    private static let maxInitialEmptyPages = 6
-    private var pendingRefreshID: UUID?
-    private var reloadTask: Task<Void, Never>?
-    private var loadGeneration = UUID()
+
+    static let maxConsecutiveEmptyPages = 5
+
+    private let feedState: PagedFeedState<DynamicEntry, Cursor>
     private let fetchFeed: @MainActor (Source, Int, String?) async throws -> DynamicFeedPage
 
-    init(source: Source, likeStore: VideoLikeStore = .shared, services: ApplicationServices = .live,
-         fetchFeed: (@MainActor (Source, Int, String?) async throws -> DynamicFeedPage)? = nil) {
+    var entriesGeneration: Int { feedState.generation }
+    var entries: [DynamicEntry] { feedState.items }
+    var isLoading: Bool { feedState.isLoading }
+    var isLoadingMore: Bool { feedState.isLoadingMore }
+    var errorMessage: String? { feedState.errorMessage }
+    var hasMore: Bool { feedState.hasMore }
+
+    init(
+        source: Source,
+        likeStore: VideoLikeStore = .shared,
+        services: ApplicationServices = .live,
+        maxConsecutiveEmptyPages: Int = DynamicFeedModel.maxConsecutiveEmptyPages,
+        fetchFeed: (@MainActor (Source, Int, String?) async throws -> DynamicFeedPage)? = nil
+    ) {
         self.services = services
         self.source = source
         self.likeStore = likeStore
         self.accountSessionID = likeStore.sessionID
+        self.feedState = PagedFeedState(
+            initialCursor: Cursor(page: 0, offset: nil, seenOffsets: []),
+            hasMore: true,
+            maxConsecutiveEmptyPages: maxConsecutiveEmptyPages
+        )
         self.fetchFeed = fetchFeed ?? { source, page, offset in
              switch source {
              case .following: try await services.community.followedDynamics(page: page, offset: offset)
@@ -71,21 +72,11 @@ final class DynamicFeedModel {
     func resetForCurrentSession() {
         guard accountSessionID != likeStore.sessionID else { return }
         accountSessionID = likeStore.sessionID
-        pendingRefresh = nil
-        pendingRefreshID = nil
-        reloadTask?.cancel()
-        reloadTask = nil
-        loadGeneration = UUID()
-        isLoading = false
-        isLoadingMore = false
-        errorMessage = nil
-        entriesGeneration += 1
-        entries = []
-        entryIDs = []
-        seenOffsets = []
-        offset = ""
-        page = 1
-        hasMore = true
+        feedState.reset(
+            cursor: Cursor(page: 0, offset: nil, seenOffsets: []),
+            hasMore: true,
+            bumpingGeneration: true
+        )
     }
 
     func loadInitial() async {
@@ -98,155 +89,75 @@ final class DynamicFeedModel {
     }
 
     private func reload(staged: Bool = false, stagingID: UUID? = nil) async {
-        guard likeStore.sessionID == accountSessionID else { return }
-        pendingRefresh = nil
-        reloadTask?.cancel()
-        let generation = UUID()
-        loadGeneration = generation
-        isLoading = true
-        isLoadingMore = false
-        let task = Task { [weak self] in
-            guard let self else { return }
-            await self.performReload(generation: generation, staged: staged, stagingID: stagingID)
-        }
-        reloadTask = task
-        await task.value
-        if loadGeneration == generation { reloadTask = nil }
+        let session = accountSessionID
+        _ = await feedState.loadFirstPage(
+            initialCursor: Cursor(page: 0, offset: nil, seenOffsets: []),
+            staged: staged,
+            stagingID: stagingID,
+            cancelsActiveReload: true,
+            skipInitialEmptyPages: true,
+            isCurrent: { [weak self] in
+                guard let self else { return false }
+                return self.likeStore.sessionID == session && self.accountSessionID == session
+            },
+            fetch: { [weak self] cursor, _ in
+                guard let self else { throw CancellationError() }
+                return try await self.fetchBatch(from: cursor)
+            }
+        )
     }
 
-    private func performReload(generation: UUID, staged: Bool, stagingID: UUID?) async {
-        guard likeStore.sessionID == accountSessionID, loadGeneration == generation, !Task.isCancelled else { return }
-        isLoading = true
-        errorMessage = nil
-        defer {
-            if loadGeneration == generation {
-                isLoading = false
-                isLoadingMore = false
-            }
-        }
-
-        do {
-            var currentPage = 1
-            var feed = try await fetch(page: currentPage, offset: nil)
-            guard likeStore.sessionID == accountSessionID, loadGeneration == generation, !Task.isCancelled else { return }
-            var collected = Self.removingDuplicates(feed.entries)
-            var currentOffset = feed.offset
-            var more = feed.hasMore && !currentOffset.isEmpty
-            var visitedOffsets: Set<String> = more ? [currentOffset] : []
-
-            // 首屏可能全为转发/直播/专栏等过滤类型；若仍有下一页游标则自动续拉，避免误报“还没有动态”。
-            while collected.isEmpty, more, currentPage < Self.maxInitialEmptyPages {
-                try Task.checkCancellation()
-                currentPage += 1
-                feed = try await fetch(page: currentPage, offset: currentOffset)
-                guard likeStore.sessionID == accountSessionID, loadGeneration == generation, !Task.isCancelled else { return }
-                currentOffset = feed.offset
-                more = feed.hasMore && !currentOffset.isEmpty && visitedOffsets.insert(currentOffset).inserted
-                collected = Self.removingDuplicates(feed.entries)
-            }
-
-            let loaded = LoadedPage(entries: collected, offset: currentOffset, hasMore: more,
-                                    page: currentPage, seenOffsets: visitedOffsets)
-            if staged { pendingRefresh = loaded; pendingRefreshID = stagingID }
-            else { applyRefresh(loaded) }
-        } catch {
-            guard likeStore.sessionID == accountSessionID, loadGeneration == generation, !error.isCancellation else { return }
-            errorMessage = error.loadFailureDescription
-        }
+    func hasStagedRefresh(id: UUID) -> Bool {
+        feedState.hasStagedRefresh(id: id)
     }
 
-    func hasStagedRefresh(id: UUID) -> Bool { pendingRefresh != nil && pendingRefreshID == id }
-
-    /// 放弃暂存的刷新，并让仍在进行的刷新请求作废：晚到的结果不会再写进 `pendingRefresh`，
-    /// 否则它会一直挡住分页。
-    ///
-    /// 只有确实有暂存页或进行中的刷新时才作废加载代数。没有刷新时（例如离开页面）不能动它：
-    /// 正在进行的分页请求靠同一个代数收尾，作废后它的响应被丢弃，`isLoadingMore` 也不会被清掉。
-    /// 作废时两个加载标志一并复位，因为被作废的请求不会再替自己清除。
+    /// 放弃暂存的刷新，并让仍在进行的刷新请求作废；没有暂存/刷新时不干扰进行中的翻页。
     func discardStagedRefresh() {
-        let hadRefresh = pendingRefresh != nil || reloadTask != nil
-        pendingRefresh = nil
-        pendingRefreshID = nil
-        guard hadRefresh else { return }
-        reloadTask?.cancel()
-        reloadTask = nil
-        loadGeneration = UUID()
-        isLoading = false
-        isLoadingMore = false
+        feedState.discardStagedRefresh(cancellingLoad: true, onlyIfRefreshing: true)
     }
 
     func commitStagedRefresh(id: UUID? = nil) {
-        guard id == nil || id == pendingRefreshID else { return }
-        guard let feed = pendingRefresh else { return }
-        pendingRefresh = nil
-        guard likeStore.sessionID == accountSessionID else { return }
-        applyRefresh(feed)
-    }
-
-    private func applyRefresh(_ feed: LoadedPage) {
-        entriesGeneration += 1
-        entries = feed.entries
-        entryIDs = Set(entries.map(\.id))
-        offset = feed.offset
-        hasMore = feed.hasMore
-        seenOffsets = feed.seenOffsets
-        page = feed.page
+        let session = accountSessionID
+        _ = feedState.commitStagedRefresh(id: id) { [weak self] in
+            guard let self else { return false }
+            return self.likeStore.sessionID == session && self.accountSessionID == session
+        }
     }
 
     /// 滚到列表尾部附近时取下一页。失败就静默收手，再滚一次会自动重试。
     func loadMoreIfNeeded(current entry: DynamicEntry, lastVisibleID: String? = nil) async {
-        guard likeStore.sessionID == accountSessionID, hasMore, !isLoading, !isLoadingMore, pendingRefresh == nil,
-              entryIDs.contains(entry.id),
+        guard likeStore.sessionID == accountSessionID, feedState.canLoadMore,
+              entries.contains(where: { $0.id == entry.id }),
               entry.id == lastVisibleID || entries.suffix(4).contains(where: { $0.id == entry.id })
         else { return }
-
-        // 行滑出视口会取消可见性 task，但已经发出的分页应完成并进入缓存。
-        // 否则快速滚动时其他尾行撞上 isLoadingMore 后，可能没有新的事件重试。
-        // 刷新及账号切换仍由 loadGeneration / accountSessionID 拦截旧响应。
-        let generation = loadGeneration
-        let task = Task {
-            guard self.loadGeneration == generation else { return }
-            await self.loadReplacementPage()
-        }
-        await task.value
+        await loadReplacementPage()
     }
 
     func loadReplacementPage() async {
-        guard likeStore.sessionID == accountSessionID, hasMore, !isLoading, !isLoadingMore,
-              pendingRefresh == nil else { return }
-        let generation = loadGeneration
-        isLoadingMore = true
-        defer { if loadGeneration == generation { isLoadingMore = false } }
-
-        do {
-            while hasMore {
-                try Task.checkCancellation()
-                let feed = try await fetch(page: page + 1, offset: offset)
-                guard likeStore.sessionID == accountSessionID, loadGeneration == generation, !Task.isCancelled else { return }
-                page += 1
-                offset = feed.offset
-                hasMore = feed.hasMore && !offset.isEmpty && seenOffsets.insert(offset).inserted
-
-                // 没有新行时，可见尾行不会再次触发分页。沿有效游标继续，失败后从已推进的游标重试。
-                let incoming = feed.entries.filter { entryIDs.insert($0.id).inserted }
-                if !incoming.isEmpty {
-                    entries.append(contentsOf: incoming)
-                    return
-                }
-            }
-        } catch {
-            // 翻页失败不打扰用户：列表里已有的内容仍然能看。
+        let session = accountSessionID
+        await feedState.loadMore(
+            isCurrent: { [weak self] in
+                guard let self else { return false }
+                return self.likeStore.sessionID == session && self.accountSessionID == session
+            },
+            silencesPaginationError: true
+        ) { [weak self] cursor, _ in
+            guard let self else { throw CancellationError() }
+            return try await self.fetchBatch(from: cursor)
         }
     }
 
-    private func fetch(page: Int, offset: String?) async throws -> DynamicFeedPage {
-        try await fetchFeed(source, page, offset)
-    }
-
-    /// 合集更新会让同一个稿件在一页里出现两次，重复的 id 会打乱 SwiftUI 的列表标识。
-    private static func removingDuplicates(_ entries: [DynamicEntry]) -> [DynamicEntry] {
-        var seen = Set<String>()
-        return entries.filter { seen.insert($0.id).inserted }
+    private func fetchBatch(from cursor: Cursor) async throws -> PagedFeedState<DynamicEntry, Cursor>.PageBatch {
+        let nextPage = cursor.page + 1
+        let response = try await fetchFeed(source, nextPage, cursor.offset)
+        let nextOffset = response.offset
+        var visited = cursor.seenOffsets
+        let hasMore = response.hasMore && !nextOffset.isEmpty && visited.insert(nextOffset).inserted
+        return .init(
+            items: response.entries,
+            nextCursor: Cursor(page: nextPage, offset: nextOffset, seenOffsets: visited),
+            hasMore: hasMore
+        )
     }
 
     // MARK: - 点赞

@@ -293,6 +293,9 @@ struct HomeFeedCollection: UIViewRepresentable {
                 themeID: AppTheme.current.id
             )
             if updated.signature != environment.signature { needsReconfigureAll = true }
+            if updated.nowPlaying?.hasMedia == true || updated.nowPlaying?.hasOpenVideoLayer == true {
+                preview.stop()
+            }
             let sizeChanged = updated.dynamicTypeSize != environment.dynamicTypeSize
             environment = updated
             if sizeChanged {

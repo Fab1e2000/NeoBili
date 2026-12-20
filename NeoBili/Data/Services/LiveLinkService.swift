@@ -47,11 +47,15 @@ extension LinkService {
         if let redirected = capturer.redirectURL {
             return redirected
         }
-        if let http = response as? HTTPURLResponse,
-           (300...399).contains(http.statusCode),
-           let location = http.value(forHTTPHeaderField: "Location"),
-           let target = URL(string: location, relativeTo: url)?.absoluteURL {
-            return target
+        if let http = response as? HTTPURLResponse {
+            if (300...399).contains(http.statusCode),
+               let location = http.value(forHTTPHeaderField: "Location"),
+               let target = URL(string: location, relativeTo: url)?.absoluteURL {
+                return target
+            }
+            guard (200...299).contains(http.statusCode) else {
+                return nil
+            }
         }
         if let finalURL = response.url, finalURL != url {
             return finalURL

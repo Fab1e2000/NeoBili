@@ -5,6 +5,21 @@ import XCTest
 @testable import NeoBili
 
 final class AccountSessionTests: XCTestCase {
+    func testFailedCookieWriteKeepsPreviousAccount() async {
+        let backing = CredentialStorage.memory()
+        let storage = CredentialStorage(read: backing.read, write: { value, key in
+            if value != "cannot-save" { backing.write(value, key) }
+        })
+        let identity = DeviceIdentity(defaults: .standard, credentials: storage, allowsNetwork: false, purgeCookies: {})
+        await identity.setLoginCookies(sessdata: "old", biliJct: "old-token", dedeUserID: "42")
+        let saved = await identity.saveLogin(.init(sessdata: "new", biliJct: "cannot-save", dedeUserID: "43"), accessKey: nil)
+        XCTAssertFalse(saved)
+        let snapshot = await identity.accountSnapshot()
+        XCTAssertEqual(snapshot.accountID, 42)
+        XCTAssertEqual(storage.read("neobili.sessdata"), "old")
+        XCTAssertEqual(storage.read("neobili.bili_jct"), "old-token")
+    }
+
     @MainActor
     func testLegacyHDTokenIsExcludedAndIPhoneTokenSurvivesRelaunch() async {
         let suite = "neobili.migration.tests.\(UUID().uuidString)"
@@ -260,7 +275,7 @@ extension AccountSessionTests {
         XCTAssertFalse(restored.hasAppCredential)
 
         let account = AccountStore(client: client, defaults: try temporaryDefaults(), likeStore: VideoLikeStore(), monitorNetwork: false)
-        await account.completeLogin(LoginModels.LoginCookies(sessdata: "s", biliJct: "j", dedeUserID: "42"))
+        try await account.completeLogin(LoginModels.LoginCookies(sessdata: "s", biliJct: "j", dedeUserID: "42"))
         for _ in 0..<20 where !account.hasAppCredential { await Task.yield() }
         XCTAssertEqual(exchanges, 0)
         XCTAssertFalse(account.hasAppCredential)

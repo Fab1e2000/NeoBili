@@ -88,6 +88,7 @@ final class AppUpdateStore {
 
     private(set) var lastCheckDate: Date? {
         didSet {
+            autoCheckCooldown.update(recordedAt: lastCheckDate)
             if let lastCheckDate {
                 defaults.set(lastCheckDate.timeIntervalSince1970, forKey: AppUpdateConstants.lastCheckDateKey)
             } else {
@@ -95,6 +96,8 @@ final class AppUpdateStore {
             }
         }
     }
+
+    @ObservationIgnored private var autoCheckCooldown: CooldownGate
 
     init(
         service: AppUpdateService,
@@ -119,12 +122,19 @@ final class AppUpdateStore {
             self._autoCheckEnabled = true
         }
         self._ignoredVersion = defaults.string(forKey: AppUpdateConstants.ignoredVersionKey)
+        let restoredLastCheck: Date?
         if defaults.object(forKey: AppUpdateConstants.lastCheckDateKey) != nil {
             let timestamp = defaults.double(forKey: AppUpdateConstants.lastCheckDateKey)
-            self._lastCheckDate = timestamp > 0 ? Date(timeIntervalSince1970: timestamp) : nil
+            restoredLastCheck = timestamp > 0 ? Date(timeIntervalSince1970: timestamp) : nil
         } else {
-            self._lastCheckDate = nil
+            restoredLastCheck = nil
         }
+        self._lastCheckDate = restoredLastCheck
+        self.autoCheckCooldown = CooldownGate(
+            interval: AppUpdateConstants.autoCheckInterval,
+            initialDate: restoredLastCheck,
+            now: now
+        )
     }
 
     var currentVersion: String {
@@ -171,10 +181,7 @@ final class AppUpdateStore {
             service.cleanupPackages()
         }
         // A background check must not cancel an explicit check or hide its result.
-        guard autoCheckEnabled, checkTask == nil else { return }
-        if let lastCheckDate, now().timeIntervalSince(lastCheckDate) < AppUpdateConstants.autoCheckInterval {
-            return
-        }
+        guard autoCheckEnabled, checkTask == nil, autoCheckCooldown.canProceed() else { return }
         await performCheck(isManual: false)
     }
 

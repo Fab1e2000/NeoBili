@@ -12,9 +12,11 @@ private final class PlayerScrubProgressBox {
 /// 原生按钮、菜单与滑杆组成媒体控制层；手势区域与稳定的视频渲染层分别管理。
 struct PlayerControlsOverlay: View {
     @Environment(\.applicationServices) private var services
+    @Environment(NowPlayingStore.self) private var nowPlaying: NowPlayingStore?
     @Environment(AccountStore.self) private var account
     @Environment(ActionFeedback.self) private var feedback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.playbackModePreferences) private var modePreferences
     let viewModel: PlayerViewModel
     @Binding var controlsVisible: Bool
@@ -38,8 +40,7 @@ struct PlayerControlsOverlay: View {
     @State private var scrubBox = PlayerScrubProgressBox()
     @State private var isGestureSeeking = false
     @State private var seekTask: Task<Void, Never>?
-    @State private var hideTask: Task<Void, Never>?
-    @State private var keepsControlsForMenu = false
+    @State private var autoHide = PlayerControlsAutoHideController()
     @State private var isAddingWatchLater = false
     @AppStorage(DanmakuSettings.videoEnabledKey) private var danmakuEnabled = DanmakuSettings.defaultValue
 
@@ -53,7 +54,7 @@ struct PlayerControlsOverlay: View {
         let box = scrubBox
         return PlayerProgressSource(previewStore: viewModel.isOffline ? nil : viewModel.storyboardStore) {
             .init(position: scrubbing ? box.time : viewModel.currentTime,
-                  duration: viewModel.duration, buffered: 0,
+                  duration: viewModel.duration, buffered: viewModel.bufferedTime,
                   previewVideo: viewModel.isOffline ? nil : VideoPreviewID(bvid: viewModel.bvid, cid: viewModel.cid),
                   chapters: viewModel.chapters)
         }
@@ -128,9 +129,17 @@ struct PlayerControlsOverlay: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: showsControls)
         .onChange(of: isFullScreen) { scheduleAutoHide(afterInteraction: false) }
         .onChange(of: viewModel.isPlaying) { scheduleAutoHide(afterInteraction: false) }
+        .onChange(of: voiceOverEnabled) { scheduleAutoHide(afterInteraction: false) }
+        .onChange(of: nowPlaying?.isVideoPageInteractionInProgress) { _, interacting in
+            if interacting == true {
+                resetTransientScrubState()
+            } else if interacting == false {
+                scheduleAutoHide(afterInteraction: false)
+            }
+        }
         .onDisappear {
-            seekTask?.cancel()
-            hideTask?.cancel()
+            resetTransientScrubState()
+            autoHide.cancel()
         }
     }
 
@@ -293,15 +302,21 @@ struct PlayerControlsOverlay: View {
         }
     }
 
+    private var canAutoHideControls: Bool {
+        controlsVisible && viewModel.isPlaying && !isScrubbing
+            && !voiceOverEnabled && !UIAccessibility.isVoiceOverRunning
+    }
+
     private func keepControlsForMenu() {
-        hideTask?.cancel()
-        keepsControlsForMenu = true
-        controlsVisible = true
+        autoHide.beginMenuInteraction {
+            controlsVisible = true
+        }
     }
 
     private func endMenuInteraction() {
-        guard keepsControlsForMenu else { return }
-        scheduleAutoHide(afterInteraction: true)
+        autoHide.endMenuInteraction(canAutoHide: canAutoHideControls) {
+            controlsVisible = false
+        }
     }
 
     private var compactAction: (() -> Void)? {
@@ -316,7 +331,7 @@ struct PlayerControlsOverlay: View {
 
     private func changeQuality(video: Int? = nil, audio: Int? = nil) {
         guard canControlPlayback, !isScrubbing else { return }
-        hideTask?.cancel()
+        autoHide.pauseAutoHide()
         Task {
             if let message = await viewModel.selectQuality(video: video, audio: audio) { feedback.show(message) }
             scheduleAutoHide()
@@ -343,8 +358,7 @@ struct PlayerControlsOverlay: View {
 
     private func scrub(to time: Double) {
         guard canControlPlayback else { return }
-        keepsControlsForMenu = false
-        hideTask?.cancel()
+        autoHide.clearMenuHold()
         seekTask?.cancel()
         if !isScrubbing { isScrubbing = true }
         scrubBox.time = time
@@ -365,8 +379,16 @@ struct PlayerControlsOverlay: View {
 
     private func cancelScrub() {
         seekTask?.cancel()
+        seekTask = nil
         isScrubbing = false
         scheduleAutoHide()
+    }
+
+    private func resetTransientScrubState() {
+        seekTask?.cancel()
+        seekTask = nil
+        isGestureSeeking = false
+        isScrubbing = false
     }
 
     private func toggleControls() {
@@ -375,12 +397,7 @@ struct PlayerControlsOverlay: View {
     }
 
     private func scheduleAutoHide(afterInteraction: Bool = true) {
-        hideTask?.cancel()
-        if afterInteraction { keepsControlsForMenu = false }
-        guard !keepsControlsForMenu, controlsVisible, viewModel.isPlaying, !isScrubbing, !UIAccessibility.isVoiceOverRunning else { return }
-        hideTask = Task {
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled else { return }
+        autoHide.schedule(afterInteraction: afterInteraction, canAutoHide: canAutoHideControls) {
             controlsVisible = false
         }
     }

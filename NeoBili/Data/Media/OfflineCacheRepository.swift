@@ -64,7 +64,20 @@ public actor OfflineCacheRepository {
             pause: { _ = try await self.pause($0) }, resume: { try await self.resume($0, allowsCellular: $1) },
             cancel: { try await self.cancel($0) }, delete: { try await self.delete($0) },
             playback: { try await self.playback($0) }, releasePlayback: { await self.release($0) },
-            setOnlinePlaybackActive: { await self.setOnlinePlaybackActive($0) })
+            setOnlinePlaybackActive: { await self.setOnlinePlaybackActive($0) },
+            acquireFileLease: { await self.acquireLease(for: $0) })
+    }
+
+    nonisolated static func cleanTransfersDirectory(in directory: URL) {
+        let spool = directory.appendingPathComponent("Transfers", isDirectory: true)
+        guard let items = try? FileManager.default.contentsOfDirectory(
+            at: spool,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        for item in items {
+            try? FileManager.default.removeItem(at: item)
+        }
     }
 
     public func start() async {
@@ -100,6 +113,9 @@ public actor OfflineCacheRepository {
             while !startupEvents.isEmpty {
                 let events = startupEvents; startupEvents = []
                 for event in events { await process(event) }
+            }
+            if !(transport is BackgroundCacheTransport) {
+                Self.cleanTransfersDirectory(in: directory)
             }
             active.formIntersection(existing)
         } catch { storageError = error.localizedDescription }
@@ -398,11 +414,26 @@ public actor OfflineCacheRepository {
         publish()
     }
 
+    private func requiredAvailableBytes(for resource: OfflineResource, excludingToken key: String) -> Int64 {
+        let ownRemaining = max(Int64(1_048_576), resource.expectedBytes - resource.receivedBytes)
+        var inFlightReserved: Int64 = 0
+        for activeKey in active where activeKey != key {
+            guard let (entryID, index) = resourceLocation(activeKey),
+                  let other = manifest.pending[entryID]?.resources[index],
+                  !other.isComplete else { continue }
+            let remaining = max(Int64(0), other.expectedBytes - other.receivedBytes)
+            let (sum, overflow) = inFlightReserved.addingReportingOverflow(remaining)
+            inFlightReserved = overflow ? Int64.max : sum
+        }
+        let (total, overflow) = ownRemaining.addingReportingOverflow(inFlightReserved)
+        return overflow ? Int64.max : total
+    }
+
     private func beginTransfer(_ entry: OfflineCacheEntry, _ resource: OfflineResource, transport: any OfflineCacheTransport) async {
         let key = token(entry, resource)
         guard active.contains(key), manifest.pending[entry.id]?.state.canSchedule == true else { active.remove(key); return }
         do {
-            guard capacity() > max(1_048_576, resource.expectedBytes - resource.receivedBytes) else { throw OfflineCacheError.storageFull }
+            guard capacity() > requiredAvailableBytes(for: resource, excludingToken: key) else { throw OfflineCacheError.storageFull }
             try await transport.start(token: key, url: resource.url, cellular: entry.allowsCellular, resumeData: resource.resumeData)
             if !active.contains(key) { await transport.cancel(token: key) }
         } catch {
@@ -491,15 +522,27 @@ public actor OfflineCacheRepository {
                       currentEntry.state != .paused, currentEntry.state != .accountPaused,
                       currentEntry.resources.indices.contains(index),
                       !currentEntry.resources[index].isComplete else { return }
-                let destination = folder(entryGeneration).appendingPathComponent(resourceFilename)
-                if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
-                try FileManager.default.moveItem(at: file, to: destination)
+                let targetFolder = folder(entryGeneration)
+                try FileManager.default.createDirectory(at: targetFolder, withIntermediateDirectories: true,
+                    attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+                let destination = targetFolder.appendingPathComponent(resourceFilename)
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    _ = try FileManager.default.replaceItemAt(destination, withItemAt: file)
+                } else {
+                    try FileManager.default.moveItem(at: file, to: destination)
+                }
                 manifest.pending[id]?.resources[index].isComplete = true
                 manifest.pending[id]?.resources[index].receivedBytes = size
                 manifest.pending[id]?.resources[index].expectedBytes = size
                 manifest.pending[id]?.resources[index].resumeData = nil
                 try completeIfReady(id)
-            } catch { await fail(key, id: id, message: error.localizedDescription, resumeData: nil) }
+            } catch {
+                // 校验资源期间可能已取消并重新入队，旧下载不能改变新任务的 CDN。
+                guard resourceLocation(key) != nil else { return }
+                if !rotateToBackupURLIfPossible(entryID: id, resourceIndex: index) {
+                    await fail(key, id: id, message: error.localizedDescription, resumeData: nil)
+                }
+            }
             publish(refreshCapacity: true); schedule()
         case .failed(let key, let message, let resume, let diskFull):
             guard active.remove(key) != nil, let (id, index) = resourceLocation(key) else { return }
@@ -511,11 +554,36 @@ public actor OfflineCacheRepository {
                 schedule()
                 return
             }
+            if !diskFull, rotateToBackupURLIfPossible(entryID: id, resourceIndex: index) {
+                return
+            }
             await fail(key, id: id, message: diskFull ? OfflineCacheError.storageFull.localizedDescription : message, resumeData: resume)
         case .finishedEvents(let identifier):
             do { try persist() } catch { storageError = error.localizedDescription; publish() }
             await backgroundFinished(identifier)
         }
+    }
+
+    private func rotateToBackupURLIfPossible(entryID id: String, resourceIndex index: Int) -> Bool {
+        guard var entry = manifest.pending[id],
+              entry.state.canSchedule,
+              entry.resources.indices.contains(index),
+              !entry.resources[index].isComplete,
+              !entry.resources[index].backupURLs.isEmpty,
+              available,
+              (!cellular || entry.allowsCellular) else {
+            return false
+        }
+        let nextURL = entry.resources[index].backupURLs.removeFirst()
+        entry.resources[index].url = nextURL
+        entry.resources[index].resumeData = nil
+        entry.resources[index].receivedBytes = 0
+        entry.resources[index].transferID = UUID()
+        manifest.pending[id] = entry
+        do { try persist() } catch { storageError = error.localizedDescription }
+        publish()
+        schedule()
+        return true
     }
 
     private func fail(_ key: String, id: String, message: String, resumeData: Data?) async {
@@ -590,6 +658,32 @@ public actor OfflineCacheRepository {
     @concurrent
     private static func validateOffActor(_ file: URL, kind: OfflineResource.Kind) async throws {
         try validate(file, kind: kind)
+    }
+
+    public func acquireLease(for fileURL: URL) async -> UUID? {
+        await start()
+        try? load()
+        guard fileURL.isFileURL, FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        let rootPath = directory.resolvingSymlinksInPath().standardizedFileURL.path
+        let targetPath = fileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard targetPath.hasPrefix(prefix) else { return nil }
+        let relative = String(targetPath.dropFirst(prefix.count))
+        guard let generationPart = relative.split(separator: "/").first,
+              let generation = UUID(uuidString: String(generationPart)) else {
+            return nil
+        }
+        let knownGeneration = manifest.completed.values.contains(where: { $0.generation == generation })
+            || manifest.pending.values.contains(where: { $0.generation == generation })
+            || manifest.retired.contains(generation)
+        guard knownGeneration else { return nil }
+        let lease = UUID()
+        leases[lease] = generation
+        return lease
+    }
+
+    public func releaseLease(_ id: UUID) {
+        release(id)
     }
 
     private func release(_ id: UUID) {

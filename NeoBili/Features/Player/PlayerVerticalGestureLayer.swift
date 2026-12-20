@@ -31,6 +31,18 @@ struct PlayerVerticalGestureLayer: View {
 
     private enum Zone { case brightness, volume, fullscreen, seek }
 
+    /// 左右两侧亮度与音量共用同一垂直调节行程，避免亮度比音量迟钝。
+    static let verticalAdjustmentHeightFactor: CGFloat = 0.65
+    static func adjustedVerticalValue(current: CGFloat, deltaY: CGFloat, viewportHeight: CGFloat) -> CGFloat {
+        let travel = max(viewportHeight * verticalAdjustmentHeightFactor, 1)
+        return min(max(current - deltaY / travel, 0), 1)
+    }
+
+    /// 中区上下滑进出全屏阈值：须明显越过 18pt 锁区阈值，杜绝轻微斜碰误触旋转。
+    static func fullscreenSwipeThreshold(for viewportHeight: CGFloat) -> CGFloat {
+        min(max(viewportHeight * 0.24, 48), 76)
+    }
+
     var body: some View {
         GeometryReader { geometry in
             PlayerGestureInput(
@@ -164,10 +176,10 @@ struct PlayerVerticalGestureLayer: View {
             seek?.update(translation: drag.translation.width, location: drag.location, height: size.height)
             if let seek { onSeekChanged(seek.target) }
         case .brightness:
-            value = min(max(value - dy / max(size.height * 3, 1), 0), 1)
+            value = Self.adjustedVerticalValue(current: value, deltaY: dy, viewportHeight: size.height)
             output.setBrightness(value)
         case .volume:
-            value = min(max(value - dy / max(size.height * 0.5, 1), 0), 1)
+            value = Self.adjustedVerticalValue(current: value, deltaY: dy, viewportHeight: size.height)
             let now = ProcessInfo.processInfo.systemUptime
             if now - output.lastVolumeUpdate >= 0.02 {
                 output.setVolume(value)
@@ -175,7 +187,7 @@ struct PlayerVerticalGestureLayer: View {
             }
         case .fullscreen:
             let cumulativeDy = drag.translation.height * output.direction
-            guard !output.fired, abs(cumulativeDy) > 2.5 else { return }
+            guard !output.fired, abs(cumulativeDy) >= Self.fullscreenSwipeThreshold(for: size.height) else { return }
             output.fired = true
             if output.beganFullscreen ? cumulativeDy > 0 : cumulativeDy < 0 {
                 onToggleFullScreen()

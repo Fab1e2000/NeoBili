@@ -10,7 +10,9 @@ struct AboutSettingsView: View {
             Section {
                 LabeledContent("版本", value: appVersion)
                 LabeledContent("播放内核", value: "mpv (MPVKit)")
-                LabeledContent("接口与交互参考", value: "PiliPlus / MeloX")
+                NavigationLink("开源许可与致谢") {
+                    OpenSourceNoticesView()
+                }
             }
 
             if let store = appUpdate {
@@ -106,5 +108,56 @@ struct AboutSettingsView: View {
             ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
         return "\(short) (\(build))"
+    }
+}
+
+
+private struct OpenSourceNoticesView: View {
+    var body: some View {
+        List {
+            Section("播放与投屏") {
+                externalLink("MPVKit", urlString: "https://github.com/mpvkit/MPVKit")
+                externalLink("mpv", urlString: "https://github.com/mpv-player/mpv")
+                externalLink("FFmpeg", urlString: "https://ffmpeg.org/")
+            }
+            Section("字体") {
+                externalLink("Source Han Serif · 思源宋体", urlString: "https://github.com/adobe-fonts/source-han-serif")
+            }
+            Section("参考项目") {
+                externalLink("PiliPlus · 接口与播放行为", urlString: "https://github.com/bggRGjQaUbCoE/PiliPlus")
+                externalLink("MeloX · 项目说明文档结构", urlString: "https://github.com/youshen2/MeloX")
+            }
+            Section("许可文本") {
+                license("GNU LGPL 2.1", resource: "LGPL-2.1")
+                license("GNU LGPL 3", resource: "LGPL-3")
+                license("GNU GPL 3", resource: "GPL-3")
+                license("SIL Open Font License 1.1 · 思源宋体", resource: "SourceHanSerif-LICENSE")
+            }
+        }
+        .settingsPage("开源许可与致谢")
+    }
+
+    @ViewBuilder
+    private func externalLink(_ title: LocalizedStringKey, urlString: String) -> some View {
+        if let url = URL(string: urlString) {
+            Link(title, destination: url)
+        }
+    }
+
+    private func license(_ title: String, resource: String) -> some View {
+        NavigationLink(title) {
+            ScrollView {
+                if let url = Bundle.main.url(forResource: resource, withExtension: "txt"),
+                   let text = try? String(contentsOf: url, encoding: .utf8) {
+                    Text(verbatim: text)
+                        .font(.app(.footnote))
+                        .textSelection(.enabled)
+                        .padding()
+                } else {
+                    Text("无法读取许可文本")
+                }
+            }
+            .settingsPage(LocalizedStringKey(title))
+        }
     }
 }

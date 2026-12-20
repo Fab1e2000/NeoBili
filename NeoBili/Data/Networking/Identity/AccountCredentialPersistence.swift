@@ -73,10 +73,29 @@ struct AccountCredentialPersistence: Sendable {
         return credentials.read(Self.telemetryEpochKey)
     }
 
-    func writeLegacyCookies(sessdata: String, csrf: String, accountID: String) {
-        credentials.write(sessdata, Self.sessdataKeychainKey)
-        credentials.write(csrf, Self.biliJctKeychainKey)
-        credentials.write(accountID, Self.dedeUserIDKeychainKey)
+    /// Verify the cookie set before changing the in-memory account. Restore older
+    /// values on a partial write, keeping the previous renewal bundle authoritative.
+    func saveLegacyLogin(_ cookies: LoginModels.LoginCookies, accessKey: String?) -> Bool {
+        let updates: [(String, String?)] = [
+            (Self.sessdataKeychainKey, cookies.sessdata),
+            (Self.biliJctKeychainKey, cookies.biliJct),
+            (Self.dedeUserIDKeychainKey, cookies.dedeUserID),
+            (Self.accessKeyKeychainKey, accessKey),
+            (Self.accessKeyClientKey, accessKey?.isEmpty == false ? scope : nil),
+            (Self.renewalKey, nil)
+        ]
+        var previous: [(String, String?)] = []
+        for (key, value) in updates {
+            let old = credentials.read(key)
+            guard value != old else { continue }
+            previous.append((key, old))
+            credentials.write(value, key)
+            if credentials.read(key) != value {
+                for (key, old) in previous.reversed() { credentials.write(old, key) }
+                return false
+            }
+        }
+        return true
     }
 
     func writeAccessKey(_ accessKey: String?) {

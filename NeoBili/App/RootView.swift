@@ -198,11 +198,19 @@ struct RootView: View {
         // 有底部操作栏的列表按编辑状态控制滚动边缘效果。
         switch tab {
         case .live:
-            LiveView(onOpenRoom: openLiveRoom)
-                .scrollEdgeEffectHidden(true, for: .bottom)
+            if !account.hasRestoredLocalSession {
+                sessionRestoringPlaceholder(title: String(localized: "直播"), barFollowsCollapse: true)
+            } else {
+                LiveView(onOpenRoom: openLiveRoom)
+                    .scrollEdgeEffectHidden(true, for: .bottom)
+            }
         case .home:
-            HomeView(isSelected: displayedTab == .home)
-                .scrollEdgeEffectHidden(true, for: .bottom)
+            if !account.hasRestoredLocalSession {
+                sessionRestoringPlaceholder(title: String(localized: "推荐"), barFollowsCollapse: false)
+            } else {
+                HomeView(isSelected: displayedTab == .home)
+                    .scrollEdgeEffectHidden(true, for: .bottom)
+            }
         case .following:
             FollowingView(onOpenLiveRoom: { openLiveRoom($0, sourceID: $1) })
                 .scrollEdgeEffectHidden(true, for: .bottom)
@@ -219,6 +227,16 @@ struct RootView: View {
         case .search:
             EmptyView()
         }
+    }
+
+    private func sessionRestoringPlaceholder(title: String, barFollowsCollapse: Bool) -> some View {
+        NavigationStack {
+            LoadingTaskAnchor()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(uiColor: .systemGroupedBackground))
+                .rootPageChrome(title: title, barFollowsCollapse: barFollowsCollapse)
+        }
+        .scrollEdgeEffectHidden(true, for: .bottom)
     }
 
     private var visibleTabs: [MainTab] {

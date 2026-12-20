@@ -1,3 +1,4 @@
+import AVFoundation
 import NeoBiliDomain
 import Foundation
 import SwiftUI
@@ -9,7 +10,7 @@ typealias PlaybackSourceOpener = @MainActor (MPVPlayerSession, PlaybackSource, T
 @MainActor
 @Observable
 final class PlayerViewModel {
-    @ObservationIgnored private let dependencies: PlaybackDependencies
+    @ObservationIgnored let dependencies: PlaybackDependencies
     let storyboardStore = VideoStoryboardStore()
     let bvid: String
     let cid: Int
@@ -18,16 +19,25 @@ final class PlayerViewModel {
     private(set) var chapters: [VideoChapter]
     @ObservationIgnored private var chaptersTask: Task<Void, Never>?
     var selectedSubtitleID: String?
-    private(set) var configuration: VideoPlaybackConfiguration
-    private(set) var session: MPVPlayerSession
+    var configuration: VideoPlaybackConfiguration
+    var session: MPVPlayerSession
     /// 弹幕控制器与播放器同生命周期；开关打开时由界面触发创建。
     private(set) var danmaku: DanmakuController?
 
-    private(set) var isLoading = true
-    private(set) var errorMessage: String?
-    private(set) var isPlaying = false
+    var isLoading = true
+    var errorMessage: String?
+    var isPlaying = false
     private(set) var playbackRate: Double = 1
     @ObservationIgnored var onPlaybackEnded: (@MainActor () -> Void)?
+
+    /// 无线投屏激活期间压制本机音频与自动播放（不依赖视图是否挂载），防止退到小窗/后台自动切集时手机扬声器突然出声。
+    var suppressesLocalPlaybackForCasting = false {
+        didSet {
+            if suppressesLocalPlaybackForCasting {
+                enforceCastPlaybackSuppression()
+            }
+        }
+    }
 
     private var rateBeforeLongPress: Double?
 
@@ -54,156 +64,61 @@ final class PlayerViewModel {
             sessionID: systemMediaSessionID, rate: rate)
     }
 
-    private(set) var currentTime: Double = 0
-    private(set) var duration: Double = 0
-    /// 已经缓冲到的位置（当前 UI 不绘制缓冲条，避免无意义的观测失效）。
-    @ObservationIgnored private(set) var bufferedTime: Double = 0
-    private(set) var hasRenderedFirstFrame = false
-    private(set) var displayAspectRatio: Double?
-    private(set) var decodedVideoWidth: Int?
-    private(set) var decodedVideoHeight: Int?
-    private(set) var selectedVideoWidth: Int?
-    private(set) var selectedVideoHeight: Int?
-    private(set) var hasDecodedAspectRatio = false
+    var currentTime: Double = 0
+    var duration: Double = 0
+    /// 已缓冲到的位置，仅由进度条读取，暂停时也能刷新。
+    var bufferedTime: Double = 0
+    var hasRenderedFirstFrame = false
+    var displayAspectRatio: Double?
+    var decodedVideoWidth: Int?
+    var decodedVideoHeight: Int?
+    var selectedVideoWidth: Int?
+    var selectedVideoHeight: Int?
+    var hasDecodedAspectRatio = false
 
-    private var playbackPayload: PlayURLData? {
+    var playbackPayload: PlayURLData? {
         didSet {
             availableVideoQualities = playbackPayload?.declaredVideoQualities ?? []
             availableAudioQualities = Array(Set(playbackPayload?.dash?.allAudio.filter { URL(string: $0.baseUrl) != nil }.map(\.id) ?? []))
                 .sorted { PlaybackQuality.audioRank($0) > PlaybackQuality.audioRank($1) }
         }
     }
-    private(set) var isSwitchingQuality = false
+    var isSwitchingQuality = false
 
     private(set) var availableVideoQualities: [Int] = []
     private(set) var availableAudioQualities: [Int] = []
 
-    private(set) var selectedVideoQuality: Int?
-    private(set) var selectedAudioQuality: Int?
-    private var qualityRequestID = UUID()
-    private var qualityFetchTask: Task<PlayURLData, Error>?
-    private var isFetchingQuality = false
+    var selectedVideoQuality: Int?
+    var selectedAudioQuality: Int?
+    var qualityRequestID = UUID()
+    var qualityFetchTask: Task<PlayURLData, Error>?
+    @ObservationIgnored var qualitySwitchTimeoutTask: Task<Void, Never>?
+    let qualitySwitchTimeout: Duration
+    var isFetchingQuality = false
     /// 换源期间保留最后一次播放/暂停意图，防止新内核默认播放覆盖用户暂停。
-    private var qualityPlaybackIntent: Bool?
+    var qualityPlaybackIntent: Bool?
 
-    func videoQualityTitle(_ quality: Int) -> String {
-        let title = PlaybackQuality.videoTitle(quality)
-        guard playbackPayload?.hasVideoStream(quality: quality) != true,
-              let format = playbackPayload?.supportFormats?.first(where: { $0.quality == quality }) else { return title }
-        if format.needsVIP == true { return title + String(localized: "（需大会员）") }
-        if format.needsLogin == true { return title + String(localized: "（需登录）") }
-        return title
-    }
-
-    /// 已有轨道直接切换；服务端声明但未下发的画质按所选 qn 正常补取，不能把降级响应当成成功。
-    func selectQuality(video: Int? = nil, audio: Int? = nil) async -> String? {
-        guard !isStopped, !isLoading, !isFetchingSource, !isSwitchingQuality,
-              let originalPayload = playbackPayload else { return nil }
-        if let video, !availableVideoQualities.contains(video) { return String(localized: "当前视频不支持该分辨率") }
-        if let audio, !availableAudioQualities.contains(audio) { return String(localized: "当前视频不支持该音质") }
-        guard video.map({ $0 != selectedVideoQuality }) == true || audio.map({ $0 != selectedAudioQuality }) == true else { return nil }
-        let requestID = UUID()
-        let initialEngineID = engineID
-        qualityRequestID = requestID
-        isSwitchingQuality = true
-        var didBeginOpening = false
-        defer {
-            if qualityRequestID == requestID {
-                qualityFetchTask = nil
-                isFetchingQuality = false
-                if !didBeginOpening { isSwitchingQuality = false }
-            }
-        }
-        var next = configuration
-        if let video { next.quality = video }
-        if let audio { next.audioQuality = audio }
-        do {
-            var payload = originalPayload
-            if let video, !payload.hasVideoStream(quality: video) {
-                isFetchingQuality = true
-                let loader = qualityPlaybackURLLoader
-                let bvid = self.bvid, cid = self.cid
-                let task = Task { try await loader(bvid, cid, video) }
-                qualityFetchTask = task
-                payload = try await task.value
-                try Task.checkCancellation()
-                guard !isStopped, qualityRequestID == requestID, engineID == initialEngineID else { return nil }
-                isFetchingQuality = false
-                if !payload.hasVideoStream(quality: video) {
-                    return PlaybackTrackSelection.unavailableQualityMessage(video, response: payload, previous: originalPayload)
-                }
-            }
-            let selection = try PlaybackTrackSelection(payload: payload, configuration: next)
-            let source = selection.source
-            if let video, selection.videoQuality != video {
-                return PlaybackTrackSelection.unavailableQualityMessage(video, response: payload, previous: originalPayload)
-            }
-            guard !isStopped, qualityRequestID == requestID, engineID == initialEngineID else { return nil }
-            let position = currentTime
-            let playing = isPlaying
-            savePlaybackProgress()
-            resumeState.prepareForOpen(at: position)
-            configuration = next
-            playbackPayload = payload.preservingDeclaredQualities(from: originalPayload)
-            apply(selection)
-            sourceCandidates = source.candidates
-            candidateIndex = 0
-            recoveryTask?.cancel()
-            recoveryTask = nil
-            qualityPlaybackIntent = playing
-            isLoading = true
-            didBeginOpening = true
-            // 换独立内核，使旧轨道的 position/firstFrame/error 无法落到新画质。
-            replaceSession()
-            seedDisplayAspectRatio(from: payload)
-            let openedSession = session
-            let openedEngineID = engineID
-            do {
-                try await openCandidateWithFallback(on: openedSession, startTime: position)
-                try Task.checkCancellation()
-                guard !isStopped, qualityRequestID == requestID, engineID == openedEngineID else { return nil }
-                let shouldPlay = qualityPlaybackIntent ?? isPlaying
-                if shouldPlay { openedSession.play() } else { openedSession.pause() }
-                isPlaying = shouldPlay
-            } catch {
-                guard !isStopped, qualityRequestID == requestID, engineID == openedEngineID else { return nil }
-                if !error.isCancellation { showPlaybackError(error.localizedDescription) }
-                else { showPlaybackError(String(localized: "画质切换已取消，请重试")) }
-            }
-            return nil
-        } catch {
-            guard !isStopped, qualityRequestID == requestID, engineID == initialEngineID else { return nil }
-            return error.isCancellation ? nil : error.localizedDescription
-        }
-    }
-
-    private func apply(_ selection: PlaybackTrackSelection) {
-        selectedVideoQuality = selection.videoQuality
-        selectedVideoWidth = selection.video?.width
-        selectedVideoHeight = selection.video?.height
-        selectedAudioQuality = selection.audioQuality
-    }
-
-    private var isStopped = false
-    private var isFetchingSource = false
-    private var engineID = UUID()
-    private var sourceCandidates: [PlaybackSource] = []
-    private var candidateIndex = 0
-    private var recoveryTask: Task<Void, Never>?
+    var isStopped = false
+    var isFetchingSource = false
+    var engineID = UUID()
+    var sourceCandidates: [PlaybackSource] = []
+    var candidateIndex = 0
+    var recoveryTask: Task<Void, Never>?
     private var metadata: SystemMediaMetadata?
-    private(set) var isBuffering = false
-    private let playbackURLLoader: PlaybackURLLoader
+    var isBuffering = false
+    let playbackURLLoader: PlaybackURLLoader
     @ObservationIgnored private let playbackRequestOwnerID: UUID
     @ObservationIgnored private let loginSessionID: UUID
-    private let qualityPlaybackURLLoader: QualityPlaybackURLLoader
-    private let sourceOpener: PlaybackSourceOpener
-    @ObservationIgnored private let reporting: PlaybackReportingCoordinator
-    private let progressStore: PlaybackProgressStore
+    let qualityPlaybackURLLoader: QualityPlaybackURLLoader
+    let sourceOpener: PlaybackSourceOpener
+    @ObservationIgnored let reporting: PlaybackReportingCoordinator
+    let progressStore: PlaybackProgressStore
+    @ObservationIgnored private let realtimePositionProvider: (() -> TimeInterval?)?
     private(set) var isPlaybackCompleted = false
 
     // Publish the replay affordance only at EOF and when playback leaves EOF.
     // Updating the cursor on every mpv position event is internal bookkeeping.
-    @ObservationIgnored private var resumeState: PlaybackResumeState {
+    @ObservationIgnored var resumeState: PlaybackResumeState {
         didSet {
             if oldValue.isCompleted != resumeState.isCompleted {
                 isPlaybackCompleted = resumeState.isCompleted
@@ -211,9 +126,9 @@ final class PlayerViewModel {
         }
     }
     private var hasPreparedInitialSource = false
-    private let explicitStartTime: TimeInterval?
-    private var lastSavedPosition: TimeInterval
-    private let systemMediaSessionID = UUID()
+    private var explicitStartTime: TimeInterval?
+    var lastSavedPosition: TimeInterval
+    let systemMediaSessionID = UUID()
 
     // MARK: - 定时休眠
 
@@ -232,7 +147,7 @@ final class PlayerViewModel {
 
     func cancelSleepTimer() { sleepTimer.cancel() }
 
-    private func enterSleep() {
+    func enterSleep() {
         cancelSleepTimer()
         // 取流或重建内核期间也要留下暂停意图，阻止迟到的自动播放。
         pause()
@@ -254,6 +169,8 @@ final class PlayerViewModel {
         sleepWaiter: @escaping @Sendable (TimeInterval) async throws -> Void = { seconds in
             try await Task.sleep(for: .seconds(seconds))
         },
+        qualitySwitchTimeout: Duration = .seconds(12),
+        realtimePositionProvider: (() -> TimeInterval?)? = nil,
         danmakuLoader: @escaping @Sendable (Int) async throws -> [DanmakuItem] = ApplicationServices.loadDanmaku,
         sourceOpener: @escaping PlaybackSourceOpener = { session, source, position in
             try await session.open(source: source, startTime: position)
@@ -271,6 +188,8 @@ final class PlayerViewModel {
         self.bvid = bvid
         self.cid = cid
         self.configuration = configuration
+        self.qualitySwitchTimeout = qualitySwitchTimeout
+        self.realtimePositionProvider = realtimePositionProvider
         let playbackRequestOwnerID = UUID()
         let loginSessionID = services.session.currentID()
         self.playbackRequestOwnerID = playbackRequestOwnerID
@@ -333,6 +252,7 @@ final class PlayerViewModel {
 
     isolated deinit {
         chaptersTask?.cancel()
+        qualitySwitchTimeoutTask?.cancel()
         savePlaybackProgress()
         reporting.enqueueLegacyCheckpoint()
         reporting.finishWatchReport(context: reportingContext)
@@ -340,6 +260,14 @@ final class PlayerViewModel {
         danmaku?.shutdown()
         sleepTimer.cancel()
         session.stop()
+    }
+
+    func applyPendingStartTime(_ seconds: TimeInterval) {
+        guard !isStopped, seconds.isFinite, seconds >= 0 else { return }
+        let clamped = duration > 0 ? min(max(0, seconds), max(0, duration - 1)) : max(0, seconds)
+        explicitStartTime = clamped
+        currentTime = clamped
+        resumeState.prepareForOpen(at: clamped)
     }
 
     func updateSystemMediaMetadata(title: String, artist: String, artworkURL: URL?) {
@@ -399,12 +327,18 @@ final class PlayerViewModel {
                 }
                 duration = source.duration
                 if !hasPreparedInitialSource {
-                    currentTime = progressStore.resumePosition(bvid: bvid, cid: cid, duration: duration)
+                    currentTime = explicitStartTime ?? progressStore.resumePosition(bvid: bvid, cid: cid, duration: duration)
                     hasPreparedInitialSource = true
                 }
                 resumeState.prepareForOpen(at: currentTime)
-                try await sourceOpener(session, source, currentTime)
-                if qualityPlaybackIntent == false { session.pause() }
+                let targetSession = session
+                let targetEngineID = engineID
+                try await sourceOpener(targetSession, source, currentTime)
+                guard !isStopped, engineID == targetEngineID else { return }
+                if qualityPlaybackIntent == false || suppressesLocalPlaybackForCasting {
+                    targetSession.pause()
+                    isPlaying = false
+                }
                 return
             }
             let payload = try await playbackURLLoader(bvid, cid)
@@ -427,8 +361,14 @@ final class PlayerViewModel {
                 hasPreparedInitialSource = true
             }
             resumeState.prepareForOpen(at: currentTime)
-            try await openCandidateWithFallback(on: session, startTime: currentTime)
-            if qualityPlaybackIntent == false { session.pause() }
+            let targetSession = session
+            let targetEngineID = engineID
+            try await openCandidateWithFallback(on: targetSession, startTime: currentTime)
+            guard !isStopped, engineID == targetEngineID else { return }
+            if qualityPlaybackIntent == false || suppressesLocalPlaybackForCasting {
+                targetSession.pause()
+                isPlaying = false
+            }
         } catch {
             guard !isStopped else { return }
             isLoading = false
@@ -440,8 +380,6 @@ final class PlayerViewModel {
         guard !isOffline, chapters.isEmpty, chaptersTask == nil else { return }
         let services = dependencies.services
         let bvid = self.bvid, cid = self.cid, sessionID = loginSessionID
-        // Each model owns a single video part. Stopping it cancels the request
-        // and prevents a late response from populating an outgoing timeline.
         chaptersTask = Task { [weak self] in
             let chapters = (try? await services.video.chapters(bvid: bvid, cid: cid, expectedSessionID: sessionID)) ?? []
             guard let self, !Task.isCancelled, !isStopped else { return }
@@ -455,6 +393,7 @@ final class PlayerViewModel {
     func retry() async {
         guard !isStopped, !isFetchingSource, !isLoading else { return }
         savePlaybackProgress()
+        cancelQualitySwitchState()
         isLoading = true
         recoveryTask?.cancel()
         recoveryTask = nil
@@ -469,7 +408,7 @@ final class PlayerViewModel {
         await load()
     }
 
-    private func bindEvents() {
+    func bindEvents() {
         let id = engineID
         session.onEvent = { [weak self] event in
             guard let self, self.engineID == id else { return }
@@ -477,10 +416,11 @@ final class PlayerViewModel {
         }
     }
 
-    private func replaceSession() {
+    func replaceSession() {
         reporting.checkpointWatchProgress(context: reportingContext)
         reporting.interrupt(discontinuity: true)
         let surfacePresentation = session.surfacePresentation
+        let onPageHostMounted = session.surfaceOwnership.onPageHostMounted
         resumeState.prepareForOpen(at: currentTime)
         engineID = UUID()
         session.onEvent = nil
@@ -488,6 +428,7 @@ final class PlayerViewModel {
         session = MPVPlayerSession(configuration: configuration)
         session.setPlaybackRate(playbackRate)
         session.surfacePresentation = surfacePresentation
+        session.surfaceOwnership.onPageHostMounted = onPageHostMounted
         bindEvents()
         hasRenderedFirstFrame = false
         decodedVideoWidth = nil
@@ -495,79 +436,6 @@ final class PlayerViewModel {
         isPlaying = false
         isBuffering = false
         bufferedTime = currentTime
-    }
-
-    private func showPlaybackError(_ message: String) {
-        reporting.checkpointWatchProgress(context: reportingContext)
-        reporting.interrupt(discontinuity: true)
-        isSwitchingQuality = false
-        qualityPlaybackIntent = nil
-        errorMessage = message
-        isPlaying = false
-        isLoading = false
-        isBuffering = false
-        dependencies.systemMedia.deactivate(sessionID: systemMediaSessionID)
-    }
-
-    private func recoverFromSourceFailure(_ message: String) {
-        if isFetchingQuality {
-            qualityRequestID = UUID()
-            qualityFetchTask?.cancel()
-            qualityFetchTask = nil
-            isFetchingQuality = false
-            isSwitchingQuality = false
-        }
-        savePlaybackProgress()
-        guard candidateIndex + 1 < sourceCandidates.count else {
-            showPlaybackError(message)
-            return
-        }
-        candidateIndex += 1
-        isLoading = true
-        errorMessage = nil
-        replaceSession()
-        let recoverySession = session
-        let recoveryEngineID = engineID
-        recoveryTask = Task { [weak self] in
-            guard let self, !isStopped, !Task.isCancelled, engineID == recoveryEngineID else { return }
-            do {
-                try await openCandidateWithFallback(on: recoverySession, startTime: currentTime)
-                guard !isStopped, !Task.isCancelled, engineID == recoveryEngineID else { return }
-                if let playing = qualityPlaybackIntent {
-                    if playing { recoverySession.play() } else { recoverySession.pause() }
-                    isPlaying = playing
-                }
-            } catch {
-                guard !isStopped, !Task.isCancelled, engineID == recoveryEngineID else { return }
-                if !error.isCancellation { showPlaybackError(error.localizedDescription) }
-            }
-        }
-    }
-
-    /// 依次尝试当前及剩余候选播放地址：当首个 CDN 节点在预读/起播阶段连接失败时自动切到备用节点。
-    private func openCandidateWithFallback(
-        on targetSession: MPVPlayerSession,
-        startTime: TimeInterval
-    ) async throws {
-        guard !sourceCandidates.isEmpty else { throw PlayerSessionError.invalidSource }
-        var lastError: Error = PlayerSessionError.invalidSource
-        var index = min(max(candidateIndex, 0), sourceCandidates.count - 1)
-        while index < sourceCandidates.count {
-            try Task.checkCancellation()
-            guard !isStopped else { throw CancellationError() }
-            candidateIndex = index
-            do {
-                try await sourceOpener(targetSession, sourceCandidates[index], startTime)
-                return
-            } catch {
-                if error.isCancellation || Task.isCancelled || isStopped {
-                    throw error
-                }
-                lastError = error
-                index += 1
-            }
-        }
-        throw lastError
     }
 
     /// 终止当前播放会话，释放内核、观察器和网络任务。
@@ -579,12 +447,8 @@ final class PlayerViewModel {
         chaptersTask?.cancel()
         chaptersTask = nil
         chapters = []
-        qualityRequestID = UUID()
-        qualityFetchTask?.cancel()
-        qualityFetchTask = nil
+        cancelQualitySwitchState()
         qualityPlaybackIntent = nil
-        isFetchingQuality = false
-        isSwitchingQuality = false
         recoveryTask?.cancel()
         recoveryTask = nil
         cancelSleepTimer()
@@ -613,7 +477,7 @@ final class PlayerViewModel {
         controller.update(currentTime: currentTime)
     }
 
-    private func syncDanmakuPauseState() {
+    func syncDanmakuPauseState() {
         danmaku?.setPaused(!isPlaying || isBuffering)
     }
 
@@ -621,6 +485,28 @@ final class PlayerViewModel {
     func disableDanmaku() {
         danmaku?.shutdown()
         danmaku = nil
+    }
+
+    private func enforceCastPlaybackSuppression() {
+        endTemporaryDoubleSpeed()
+        savePlaybackProgress()
+        danmaku?.setPaused(true)
+        guard !isStopped else { return }
+        if qualityPlaybackIntent != nil || !hasRenderedFirstFrame {
+            qualityPlaybackIntent = false
+        }
+        session.pause()
+        if isPlaying {
+            reporting.setPaused(true)
+            isPlaying = false
+            reporting.checkpointWatchProgress(context: reportingContext)
+            reporting.interrupt()
+            dependencies.systemMedia.updatePlaybackState(
+                isPlaying: false,
+                sessionID: systemMediaSessionID,
+                rate: playbackRate
+            )
+        }
     }
 
     /// 被另一个视频页盖住时调用。只停声音和画面，不释放播放项目。
@@ -642,7 +528,7 @@ final class PlayerViewModel {
     }
 
     func play() {
-        guard !isStopped, errorMessage == nil else { return }
+        guard !isStopped, errorMessage == nil, !suppressesLocalPlaybackForCasting else { return }
         if qualityPlaybackIntent != nil, !hasRenderedFirstFrame {
             qualityPlaybackIntent = true
             return
@@ -661,18 +547,26 @@ final class PlayerViewModel {
             hasRenderedFirstFrame = false
             bufferedTime = 0
             recoveryTask?.cancel()
+            let replaySession = session
+            let replayEngineID = engineID
             recoveryTask = Task { [weak self] in
-                guard let self else { return }
+                guard let self, !isStopped, !Task.isCancelled, engineID == replayEngineID else { return }
                 do {
                     if sourceCandidates.indices.contains(candidateIndex) {
-                        try await openCandidateWithFallback(on: session, startTime: 0)
+                        try await openCandidateWithFallback(on: replaySession, startTime: 0)
                     } else {
                         await load()
                     }
-                    guard !isStopped, !Task.isCancelled else { return }
-                    session.play()
+                    guard !isStopped, !Task.isCancelled, engineID == replayEngineID else { return }
+                    if !suppressesLocalPlaybackForCasting {
+                        replaySession.play()
+                    } else {
+                        replaySession.pause()
+                        isPlaying = false
+                    }
                 } catch {
-                    if !isStopped, !error.isCancellation { showPlaybackError(error.localizedDescription) }
+                    guard !isStopped, engineID == replayEngineID else { return }
+                    if !error.isCancellation { showPlaybackError(error.localizedDescription) }
                 }
             }
         } else {
@@ -695,7 +589,7 @@ final class PlayerViewModel {
         guard !isStopped, seconds.isFinite else { return }
         let needsReopen = resumeState.isCompleted
         if needsReopen { reporting.resetWatchReport(context: reportingContext) }
-        let wasPlaying = isPlaying
+        let wasPlaying = isPlaying && !suppressesLocalPlaybackForCasting
         let upperBound = duration > 0 ? duration : max(seconds, 0)
         let target = min(max(seconds, 0), upperBound)
         reporting.checkpointWatchProgress(context: reportingContext)
@@ -715,25 +609,58 @@ final class PlayerViewModel {
             isLoading = true
             hasRenderedFirstFrame = false
             bufferedTime = target
+            let reopenSession = session
+            let reopenEngineID = engineID
             do {
                 if sourceCandidates.indices.contains(candidateIndex) {
-                    try await openCandidateWithFallback(on: session, startTime: target)
+                    try await openCandidateWithFallback(on: reopenSession, startTime: target)
                 } else {
                     await load()
                 }
-                guard !isStopped, !Task.isCancelled else { return }
-                if wasPlaying { session.play() } else { session.pause() }
+                guard !isStopped, !Task.isCancelled, engineID == reopenEngineID else { return }
+                if wasPlaying && !suppressesLocalPlaybackForCasting {
+                    reopenSession.play()
+                } else {
+                    reopenSession.pause()
+                }
             } catch {
-                if !isStopped, !error.isCancellation { showPlaybackError(error.localizedDescription) }
+                guard !isStopped, engineID == reopenEngineID else { return }
+                if !error.isCancellation { showPlaybackError(error.localizedDescription) }
             }
         } else {
             await session.seek(to: target)
         }
     }
 
+    /// 暂停、退出、切后台前先同步一次解码器实时位置，防止刚恢复播放尚未等到周期性 `.position` 回调就秒暂停时丢失真实位置或被零值冲掉。
+    private func flushRealtimePositionBeforeSave() {
+        guard !isStopped,
+              hasRenderedFirstFrame,
+              !isLoading,
+              (!isSwitchingQuality || isFetchingQuality),
+              !resumeState.isCompleted else { return }
+        let livePosition: TimeInterval?
+        if let realtimePositionProvider {
+            livePosition = realtimePositionProvider()
+        } else if let item = session.avPlayer.currentItem, item.status == .readyToPlay {
+            let cmTime = item.currentTime()
+            if cmTime.isValid, !cmTime.isIndefinite, cmTime.seconds.isFinite, cmTime.seconds >= 0 {
+                livePosition = cmTime.seconds
+            } else {
+                livePosition = nil
+            }
+        } else {
+            livePosition = nil
+        }
+        if let livePosition, resumeState.accept(position: livePosition) {
+            currentTime = livePosition
+        }
+    }
+
     /// 暂停、退出、切后台时同步落盘；尚未真正播放过的加载页不能覆盖旧记录。
     func savePlaybackProgress() {
         guard !isStopped else { return }
+        flushRealtimePositionBeforeSave()
         if resumeState.isCompleted {
             progressStore.remove(bvid: bvid, cid: cid)
         } else if resumeState.hasUpdatedPosition {
@@ -742,158 +669,9 @@ final class PlayerViewModel {
         }
     }
 
-    private func seedDisplayAspectRatio(from payload: PlayURLData) {
-        guard !hasDecodedAspectRatio, let dash = payload.dash,
-              let stream = PlaybackSourceBuilder.bestVideoStream(dash.video, preferredQuality: configuration.quality),
-              let width = stream.width, let height = stream.height, width > 0, height > 0 else { return }
-        displayAspectRatio = Double(width) / Double(height)
-    }
-
-    private func handle(_ event: PlayerPlaybackEvent) {
-        guard !isStopped, errorMessage == nil else { return }
-
-        switch event {
-        case .firstFrame:
-            isSwitchingQuality = false
-            hasRenderedFirstFrame = true
-            isLoading = false
-            isBuffering = false
-            if let playing = qualityPlaybackIntent {
-                if playing { session.play() } else { session.pause() }
-                isPlaying = playing
-                qualityPlaybackIntent = nil
-            }
-            syncDanmakuPauseState()
-            if isPlaying { session.refreshAudioFocusIfNeeded() }
-            dependencies.systemMedia.updateElapsed(currentTime, sessionID: systemMediaSessionID, force: true)
-            if isPlaying {
-                dependencies.systemMedia.updatePlaybackState(
-                    isPlaying: true,
-                    sessionID: systemMediaSessionID,
-                    rate: playbackRate
-                )
-            }
-            reporting.startPlayerBehaviorIfReady(context: reportingContext)
-        case .playing(let playing):
-            reporting.recordPlayingTransition(playing, context: reportingContext)
-            reporting.setPaused(!playing)
-            if qualityPlaybackIntent == false, playing {
-                session.pause()
-                isPlaying = false
-                syncDanmakuPauseState()
-                return
-            }
-            isPlaying = playing
-            syncDanmakuPauseState()
-            reporting.startPlayerBehaviorIfReady(context: reportingContext)
-            if !playing {
-                endTemporaryDoubleSpeed()
-                savePlaybackProgress()
-                reporting.checkpointWatchProgress(context: reportingContext)
-                reporting.interrupt()
-            }
-            dependencies.systemMedia.updateElapsed(currentTime, sessionID: systemMediaSessionID, force: true)
-            dependencies.systemMedia.updatePlaybackState(
-                isPlaying: playing,
-                sessionID: systemMediaSessionID, rate: isBuffering ? 0 : playbackRate
-            )
-        case .buffering(let buffering):
-            let changed = isBuffering != buffering
-            isBuffering = buffering
-            syncDanmakuPauseState()
-            if buffering { reporting.interrupt() }
-            if !hasRenderedFirstFrame { isLoading = true }
-            if changed, isPlaying {
-                dependencies.systemMedia.updateElapsed(currentTime, sessionID: systemMediaSessionID, force: true)
-                dependencies.systemMedia.updatePlaybackState(
-                    isPlaying: true,
-                    sessionID: systemMediaSessionID,
-                    rate: buffering ? 0 : playbackRate
-                )
-            }
-        case .position(let position):
-            guard hasRenderedFirstFrame, !isLoading, (!isSwitchingQuality || isFetchingQuality),
-                  resumeState.accept(position: position) else { return }
-            // MPVEngine limits progress delivery before dispatching to the main queue.
-            if isPlaying && !isBuffering { reporting.noteActivePosition() }
-            currentTime = position
-            reporting.startPlayerBehaviorIfReady(context: reportingContext)
-            danmaku?.update(currentTime: position)
-            if abs(position - lastSavedPosition) >= 15 { savePlaybackProgress() }
-            let checkpoint = reporting.observe(
-                position: position, isActive: isPlaying && !isBuffering,
-                isMiniPlayer: session.surfacePresentation == .mini
-            )
-            reporting.startWatchReportIfReady(context: reportingContext)
-            reporting.enqueueWatchReport(checkpoint, context: reportingContext)
-            dependencies.systemMedia.updateElapsed(
-                position,
-                sessionID: systemMediaSessionID
-            )
-        case .seekCompleted(let position):
-            guard hasRenderedFirstFrame, !isLoading, (!isSwitchingQuality || isFetchingQuality),
-                  resumeState.confirm(position: position) else { return }
-            currentTime = position
-            // Decoding the requested frame confirms a seek, not watched time.
-            reporting.interrupt()
-            savePlaybackProgress()
-            dependencies.systemMedia.updateElapsed(position, sessionID: systemMediaSessionID, force: true)
-        case .duration(let duration):
-            if duration.isFinite, duration > 0 {
-                self.duration = duration
-                dependencies.systemMedia.updateDuration(
-                    duration,
-                    sessionID: systemMediaSessionID
-                )
-            }
-        case .buffered(let buffered):
-            let next = max(currentTime + buffered, currentTime)
-            // 缓存前沿只在明显前进时才写：这个属性没有界面消费缓冲区段时
-            // 也会把控制层子树整体打失效，高频事件纯属浪费。
-            if abs(next - bufferedTime) >= 0.25 { bufferedTime = next }
-        case .displayAspectRatio(let ratio):
-            if ratio.isFinite, ratio > 0 {
-                displayAspectRatio = ratio
-                hasDecodedAspectRatio = true
-            }
-        case .decodedVideoSize(let width, let height):
-            if width > 0, height > 0 {
-                decodedVideoWidth = width
-                decodedVideoHeight = height
-            }
-        case .ended:
-            guard hasRenderedFirstFrame, !isLoading, !isSwitchingQuality else { return }
-            isPlaying = false
-            endTemporaryDoubleSpeed()
-            isLoading = false
-            danmaku?.setPaused(true)
-            resumeState.complete()
-            savePlaybackProgress()
-            // Final App history is carried by finish, not a second checkpoint.
-            reporting.complete(duration: duration)
-            reporting.finishPlayerBehavior(context: reportingContext)
-            reporting.finishWatchReport(context: reportingContext)
-            if sleepsAfterVideoEnd {
-                enterSleep()
-                dependencies.systemMedia.updatePlaybackState(
-                    isPlaying: false,
-                    sessionID: systemMediaSessionID, rate: playbackRate
-                )
-            } else {
-                dependencies.systemMedia.updatePlaybackState(
-                    isPlaying: false,
-                    sessionID: systemMediaSessionID, rate: playbackRate
-                )
-                onPlaybackEnded?()
-            }
-        case .error(let message):
-            recoverFromSourceFailure(message)
-        }
-    }
-
     func updateWatchAid(_ aid: Int) { reporting.updateWatchAid(aid, context: reportingContext) }
 
-    private var reportingContext: PlaybackReportingCoordinator.Context {
+    var reportingContext: PlaybackReportingCoordinator.Context {
         .init(currentTime: currentTime, duration: duration, selectedVideoQuality: selectedVideoQuality,
               playbackRate: playbackRate, isPage: session.surfacePresentation == .page,
               isStopped: isStopped, hasRenderedFirstFrame: hasRenderedFirstFrame,

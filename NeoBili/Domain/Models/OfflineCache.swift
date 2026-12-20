@@ -46,6 +46,7 @@ public struct OfflineResource: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var kind: Kind
     public var url: URL
+    public var backupURLs: [URL]
     public var filename: String
     public var language: String?
     public var title: String?
@@ -55,10 +56,31 @@ public struct OfflineResource: Codable, Hashable, Sendable, Identifiable {
     public var resumeData: Data?
     public var transferID = UUID()
 
-    public init(id: String, kind: Kind, url: URL, filename: String, expectedBytes: Int64 = 0,
-                language: String? = nil, title: String? = nil) {
-        self.id = id; self.kind = kind; self.url = url; self.filename = filename
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, url, backupURLs, filename, language, title
+        case expectedBytes, receivedBytes, isComplete, resumeData, transferID
+    }
+
+    public init(id: String, kind: Kind, url: URL, backupURLs: [URL] = [], filename: String,
+                expectedBytes: Int64 = 0, language: String? = nil, title: String? = nil) {
+        self.id = id; self.kind = kind; self.url = url; self.backupURLs = backupURLs; self.filename = filename
         self.expectedBytes = expectedBytes; self.language = language; self.title = title
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.decode(String.self, forKey: .id)
+        kind = try fields.decode(Kind.self, forKey: .kind)
+        url = try fields.decode(URL.self, forKey: .url)
+        backupURLs = try fields.decodeIfPresent([URL].self, forKey: .backupURLs) ?? []
+        filename = try fields.decode(String.self, forKey: .filename)
+        language = try fields.decodeIfPresent(String.self, forKey: .language)
+        title = try fields.decodeIfPresent(String.self, forKey: .title)
+        expectedBytes = try fields.decode(Int64.self, forKey: .expectedBytes)
+        receivedBytes = try fields.decodeIfPresent(Int64.self, forKey: .receivedBytes) ?? 0
+        isComplete = try fields.decodeIfPresent(Bool.self, forKey: .isComplete) ?? false
+        resumeData = try fields.decodeIfPresent(Data.self, forKey: .resumeData)
+        transferID = try fields.decodeIfPresent(UUID.self, forKey: .transferID) ?? UUID()
     }
 }
 

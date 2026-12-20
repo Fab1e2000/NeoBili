@@ -57,6 +57,7 @@ struct HomeFeedCellView: View {
     private func videoCard(_ video: VideoSummary, size: CGSize) -> some View {
         let titleWidth = max(0, size.width - HomeCardLayout.detailsHorizontalPadding * 2)
         Button {
+            preview?.stop()
             switch video.recommendationTarget {
             case .live(let room):
                 nowPlaying.openLive(room, from: video.bvid)

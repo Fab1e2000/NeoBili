@@ -2,9 +2,7 @@ import NeoBiliDomain
 import SwiftUI
 
 struct SpaceCollectionDetailView: View {
-    @Environment(\.videoPreparation) private var preparation
     @Environment(NowPlayingStore.self) private var nowPlaying
-    @Environment(\.videoTransitionNamespace) private var videoTransition
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @State private var model: SpaceCollectionDetailModel
     @State private var refresh = ListRefreshController()
@@ -77,43 +75,35 @@ struct SpaceCollectionDetailView: View {
             }
         }
 
-        ForEach(visible) { video in
-            Button {
+        PaginatedVideoList(items: visible, footer: PaginatedLoadMoreFooter(
+                isLoadingMore: list.isLoadingMore && !visible.isEmpty,
+                paginationError: list.paginationError,
+                failureTitle: "更多分集加载失败",
+                isRetryDisabled: list.isLoading,
+                showsManualLoadMore: list.canLoadMore,
+                onLoadMore: { Task { await model.loadReplacementPage() } }
+            )) { video, _ in
+            PaginatedVideoCardRow(
+                bvid: video.bvid,
+                aid: video.aid,
+                coverURL: URL.biliSecure(video.pic),
+                title: video.title,
+                author: video.pubdate > 0 ? video.pubdate.biliRelativeTimeText : "",
+                playCount: video.viewCount,
+                durationText: video.durationText,
+                transitionSourceID: "space-collection-\(video.bvid)",
+                animatesEntrance: false
+            ) {
                 nowPlaying.open(
                     VideoDetailRoute(bvid: video.bvid, cover: video.pic, title: video.title,
                                      artist: authorName, aid: video.aid, playbackEntry: .spaceVideo,
                                      dimension: video.dimension),
                     from: "space-collection-\(video.bvid)"
                 )
-            } label: {
-                VideoListCard(coverURL: URL.biliSecure(video.pic), title: video.title,
-                              author: video.pubdate > 0 ? video.pubdate.biliRelativeTimeText : "",
-                              playCount: video.viewCount, durationText: video.durationText, animatesEntrance: false)
             }
-            .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
-            .contextMenu {
-                CopyBvidMenuButton(bvid: video.bvid)
-                WatchLaterMenuButton(aid: video.aid > 0 ? video.aid : nil, bvid: video.bvid)
-            }
-            .videoTransitionSource("space-collection-\(video.bvid)", in: videoTransition)
-            .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
-            .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
             .task(id: list.generation) {
                 await model.loadMoreIfNeeded(current: video, hidingKnownPortraitVideos: hidesPortraitVideos)
             }
-            .task { await preparation.prefetchWhenSettled(bvid: video.bvid) }
-        }
-
-        if list.isLoadingMore, !visible.isEmpty {
-            LoadingTaskAnchor().padding()
-        } else if let message = list.paginationError {
-            InlineLoadFailure(title: "更多分集加载失败", message: message, isRetryDisabled: list.isLoading) {
-                Task { await model.loadReplacementPage() }
-            }
-        } else if list.canLoadMore {
-            Button("加载更多") { Task { await model.loadReplacementPage() } }
-                .secondaryActionGlassStyle()
-                .padding()
         }
     }
 

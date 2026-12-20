@@ -25,10 +25,9 @@ extension BiliAPI {
     ///
     /// 和一级评论不同，这个接口对未登录用户没有条数限制，可以正常一页页翻。
     func sendComment(oid: Int, type: Int, message: String, root: Int, parent: Int) async throws -> CommentSubmission {
-        let csrf = await identity.csrfToken ?? ""
-        let result: CommentSubmission = try await client.post(path: "x/v2/reply/add", form: [
+        let result: CommentSubmission = try await client.postAuthenticated(path: "x/v2/reply/add", form: [
             "oid": String(oid), "type": String(type), "message": message,
-            "root": String(root), "parent": String(parent), "plat": "1", "csrf": csrf
+            "root": String(root), "parent": String(parent), "plat": "1"
         ])
         guard result.needCaptcha != true else { throw CommentSubmissionError.verificationRequired }
         return result
@@ -49,23 +48,20 @@ extension BiliAPI {
     }
 
     func deleteComment(oid: Int, type: Int, rpid: Int, expectedSessionID: UUID) async throws {
-        let csrf = await identity.csrfToken ?? ""
-        try await client.post(path: "x/v2/reply/del", form: [
-            "oid": String(oid), "type": String(type), "rpid": String(rpid), "csrf": csrf
+        try await client.postAuthenticated(path: "x/v2/reply/del", form: [
+            "oid": String(oid), "type": String(type), "rpid": String(rpid)
         ], expectedSessionID: expectedSessionID)
     }
 
     /// 给评论点赞 / 取消点赞。`oid` 和 `type` 的含义与拉取评论时相同。
     func likeComment(oid: Int, type: Int, rpid: Int, like: Bool) async throws {
-        let csrf = await identity.csrfToken ?? ""
-        try await client.post(
+        try await client.postAuthenticated(
             path: "x/v2/reply/action",
             form: [
                 "type": String(type),
                 "oid": String(oid),
                 "rpid": String(rpid),
-                "action": like ? "1" : "0",
-                "csrf": csrf
+                "action": like ? "1" : "0"
             ]
         )
     }

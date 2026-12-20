@@ -389,7 +389,6 @@ struct PlayerGlassChrome: View {
                     image: UIImage(systemName: compactSymbol)
                 ) { _ in
                     onToggleCompact()
-                    onMenuInteraction()
                 }
                 elements.append(UIMenu(title: "", options: .displayInline, children: [compactAction]))
             }

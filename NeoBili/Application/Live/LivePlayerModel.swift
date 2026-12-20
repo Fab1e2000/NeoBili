@@ -36,6 +36,13 @@ final class LivePlayerModel {
     private var candidateIndex = 0
     private var isStopped = false
     private var wantsPlayback = true
+    var suppressesLocalPlaybackForCasting = false {
+        didSet {
+            if suppressesLocalPlaybackForCasting {
+                pause()
+            }
+        }
+    }
     private var recovering = false
     private var loadTask: Task<Void, Never>?
     private var metadataTask: Task<Void, Never>?
@@ -108,7 +115,7 @@ final class LivePlayerModel {
         session.onEvent = nil
         session.pause()
         isPlaying = false
-        wantsPlayback = true
+        wantsPlayback = !suppressesLocalPlaybackForCasting
         isLoading = true
         isBuffering = false
         hasRenderedFirstFrame = false
@@ -162,7 +169,7 @@ final class LivePlayerModel {
     func togglePlayback() { isPlaying || wantsPlayback && isLoading ? pause() : play() }
 
     func play() {
-        guard !isStopped, !isOffline, errorMessage == nil else { return }
+        guard !isStopped, !isOffline, errorMessage == nil, !suppressesLocalPlaybackForCasting else { return }
         wantsPlayback = true
         session.play()
         if hasRenderedFirstFrame { isPlaying = true }
@@ -238,7 +245,7 @@ final class LivePlayerModel {
             return
         }
         guard isCurrent(request), engineID == nextID else { return }
-        if wantsPlayback { next.play() } else { next.pause() }
+        if wantsPlayback && !suppressesLocalPlaybackForCasting { next.play() } else { next.pause() }
     }
 
     /// 事件不包含历史进度：直播时间轴不能当作点播位置保存或跳转。
@@ -249,11 +256,19 @@ final class LivePlayerModel {
             timeoutTask?.cancel()
             hasRenderedFirstFrame = true
             isLoading = false
-            isPlaying = wantsPlayback
+            let shouldPlay = wantsPlayback && !suppressesLocalPlaybackForCasting
+            isPlaying = shouldPlay
             errorMessage = nil
-            if !wantsPlayback { session.pause() }
+            if !shouldPlay { session.pause() }
             publishPlaybackState()
         case .playing(let playing):
+            if suppressesLocalPlaybackForCasting, playing {
+                wantsPlayback = false
+                session.pause()
+                isPlaying = false
+                publishPlaybackState()
+                return
+            }
             if hasRenderedFirstFrame { isPlaying = playing && wantsPlayback; publishPlaybackState() }
         case .buffering(let buffering): isBuffering = buffering
         case .displayAspectRatio(let ratio):

@@ -104,12 +104,18 @@ struct SMSSecurityView: UIViewRepresentable {
         try { const u = new URL(raw, location.href); return u.protocol === 'https:' && u.hostname === 'api.bilibili.com' && securityPaths.includes(u.pathname); }
         catch (_) { return false; }
       };
+      const toRawURL = input => {
+        if (input instanceof URL) return input.href;
+        if (typeof input === 'string') return input;
+        if (input && typeof input.url === 'string') return input.url;
+        return String(input ?? '');
+      };
       const sign = (raw, method, body) => window.webkit.messageHandlers.smsRequest.postMessage({url: new URL(raw, location.href).href, method, body: body || ''});
       const originalFetch = window.fetch;
       window.fetch = async function(...args) {
-        let raw = typeof args[0] === 'string' ? args[0] : args[0].url;
+        let raw = toRawURL(args[0]);
         if (isSecurity(raw)) {
-          const request = new Request(args[0], args[1]);
+          const request = new Request(args[0] instanceof URL ? args[0].href : args[0], args[1]);
           const method = request.method.toUpperCase();
           const signed = await sign(raw, method, method === 'POST' ? await request.clone().text() : '');
           const headers = new Headers(request.headers);
@@ -126,10 +132,11 @@ struct SMSSecurityView: UIViewRepresentable {
       const send = XMLHttpRequest.prototype.send;
       const setHeader = XMLHttpRequest.prototype.setRequestHeader;
       XMLHttpRequest.prototype.open = function(method, url, ...rest) {
-        this.__smsRequest = {method: String(method).toUpperCase(), url, rest, headers: []};
+        const rawURL = toRawURL(url);
+        this.__smsRequest = {method: String(method).toUpperCase(), url: rawURL, rest, headers: []};
         this.addEventListener('readystatechange', event => {
-          if (this.readyState === 4 && this.status === 200 && isSecurity(url) &&
-              ['', 'text', 'json'].includes(this.responseType) && accept(url, this.responseType === 'json' ? this.response : this.responseText)) {
+          if (this.readyState === 4 && this.status === 200 && isSecurity(rawURL) &&
+              ['', 'text', 'json'].includes(this.responseType) && accept(rawURL, this.responseType === 'json' ? this.response : this.responseText)) {
             event.stopImmediatePropagation();
             this.addEventListener('load', e => e.stopImmediatePropagation(), {once:true});
           }

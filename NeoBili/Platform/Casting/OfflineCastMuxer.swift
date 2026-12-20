@@ -4,8 +4,14 @@ import Foundation
 
 /// 将离线缓存的分离音视频轨（如 DASH 的 video-0.m4s + audio.m4s）无损封装为单个临时 MP4，供 DLNA 电视播放。
 actor OfflineCastMuxer {
+    private struct CachedMux {
+        let key: String
+        let url: URL
+        var retainCount: Int
+    }
+
     private let directory: URL
-    private var cachedOutputs: [String: URL] = [:]
+    private var cachedByKey: [String: CachedMux] = [:]
 
     init(directory: URL? = nil) {
         self.directory = directory ?? FileManager.default.temporaryDirectory
@@ -14,8 +20,10 @@ actor OfflineCastMuxer {
 
     func muxToMP4(videoURL: URL, audioURL: URL) async throws -> URL {
         let key = "\(videoURL.path)|\(audioURL.path)"
-        if let existing = cachedOutputs[key], FileManager.default.fileExists(atPath: existing.path) {
-            return existing
+        if var existing = cachedByKey[key], FileManager.default.fileExists(atPath: existing.url.path) {
+            existing.retainCount += 1
+            cachedByKey[key] = existing
+            return existing.url
         }
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -53,19 +61,20 @@ actor OfflineCastMuxer {
         compositionVideo.preferredTransform = try await sourceVideo.load(.preferredTransform)
 
         let audioTracks = try await audioAsset.loadTracks(withMediaType: .audio)
-        if let sourceAudio = audioTracks.first,
-           let compositionAudio = composition.addMutableTrack(
-            withMediaType: .audio,
-            preferredTrackID: kCMPersistentTrackID_Invalid
-           ) {
-            let audioDuration = try await audioAsset.load(.duration)
-            let rangeDuration = CMTimeMinimum(videoDuration, audioDuration)
-            try compositionAudio.insertTimeRange(
-                CMTimeRange(start: .zero, duration: rangeDuration),
-                of: sourceAudio,
-                at: .zero
-            )
+        guard let sourceAudio = audioTracks.first,
+              let compositionAudio = composition.addMutableTrack(
+                withMediaType: .audio,
+                preferredTrackID: kCMPersistentTrackID_Invalid
+              ) else {
+            throw CastError.offlineMuxFailed(String(localized: "未找到有效的音频轨道"))
         }
+        let audioDuration = try await audioAsset.load(.duration)
+        let rangeDuration = CMTimeMinimum(videoDuration, audioDuration)
+        try compositionAudio.insertTimeRange(
+            CMTimeRange(start: .zero, duration: rangeDuration),
+            of: sourceAudio,
+            at: .zero
+        )
 
         guard let exportSession = AVAssetExportSession(
             asset: composition,
@@ -82,8 +91,23 @@ actor OfflineCastMuxer {
             throw CastError.offlineMuxFailed(error.localizedDescription)
         }
 
-        cachedOutputs[key] = outputURL
+        cachedByKey[key] = CachedMux(key: key, url: outputURL, retainCount: 1)
         return outputURL
+    }
+
+    func releaseOutput(at url: URL) {
+        guard let (key, entry) = cachedByKey.first(where: { $0.value.url == url }) else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        if entry.retainCount > 1 {
+            var updated = entry
+            updated.retainCount -= 1
+            cachedByKey[key] = updated
+        } else {
+            cachedByKey.removeValue(forKey: key)
+            try? FileManager.default.removeItem(at: entry.url)
+        }
     }
 
     private func makeReadableAssetURL(for sourceURL: URL, fallbackExtension: String, jobID: String) throws -> URL {
@@ -103,10 +127,10 @@ actor OfflineCastMuxer {
     }
 
     func cleanup() {
-        for url in cachedOutputs.values {
-            try? FileManager.default.removeItem(at: url)
+        for entry in cachedByKey.values {
+            try? FileManager.default.removeItem(at: entry.url)
         }
-        cachedOutputs.removeAll()
+        cachedByKey.removeAll()
         try? FileManager.default.removeItem(at: directory)
     }
 }

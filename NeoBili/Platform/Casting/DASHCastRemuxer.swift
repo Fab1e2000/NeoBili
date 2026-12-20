@@ -102,13 +102,15 @@ enum DASHCastRemuxer {
             } catch where isCancelled() {
                 return
             }
-            if let aCtx = audioCtx {
-                let idx = av_find_best_stream(aCtx, AVMEDIA_TYPE_AUDIO, -1, -1, nil, 0)
-                if idx >= 0, let aStreams = aCtx.pointee.streams {
-                    audioInIndex = idx
-                    aInStream = aStreams[Int(idx)]
-                }
+            guard let aCtx = audioCtx else {
+                throw CastError.transportFailed(String(localized: "无法打开 DASH 音频流"))
             }
+            let idx = av_find_best_stream(aCtx, AVMEDIA_TYPE_AUDIO, -1, -1, nil, 0)
+            guard idx >= 0, let aStreams = aCtx.pointee.streams, let resolvedAudio = aStreams[Int(idx)] else {
+                throw CastError.transportFailed(String(localized: "未找到有效的 DASH 音频轨道"))
+            }
+            audioInIndex = idx
+            aInStream = resolvedAudio
         }
 
         guard !isCancelled() else { return }
@@ -139,12 +141,13 @@ enum DASHCastRemuxer {
 
         var aOutStream: UnsafeMutablePointer<AVStream>?
         if let aInStream {
-            if let stream = avformat_new_stream(oCtx, nil),
-               avcodec_parameters_copy(stream.pointee.codecpar, aInStream.pointee.codecpar) >= 0 {
-                stream.pointee.codecpar.pointee.codec_tag = 0
-                stream.pointee.time_base = aInStream.pointee.time_base
-                aOutStream = stream
+            guard let stream = avformat_new_stream(oCtx, nil),
+                  avcodec_parameters_copy(stream.pointee.codecpar, aInStream.pointee.codecpar) >= 0 else {
+                throw CastError.transportFailed(String(localized: "无法复制音频编码参数"))
             }
+            stream.pointee.codecpar.pointee.codec_tag = 0
+            stream.pointee.time_base = aInStream.pointee.time_base
+            aOutStream = stream
         }
 
         let writer = ChunkWriter(onChunk: onChunk)

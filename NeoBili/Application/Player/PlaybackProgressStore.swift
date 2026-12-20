@@ -1,12 +1,34 @@
 import Foundation
+import Observation
+
+extension Notification.Name {
+    static let playbackProgressDidChange = Notification.Name("NeoBili.playbackProgressDidChange")
+}
+
+struct PlaybackProgressUpdate: Equatable, Sendable {
+    let bvid: String
+    let cid: Int
+    /// `nil` 表示已播完或回退到开头，进度记录已清除。
+    let position: TimeInterval?
+    let duration: TimeInterval?
+    let storageNamespace: String?
+}
 
 /// 本机续播记录不依赖登录或历史记录接口；分 P 用 cid 分开保存。
 @MainActor
+@Observable
 final class PlaybackProgressStore {
-    private let legacyStorageKey: String
-    private let indexKey: String
-    private let timestampsKey: String
-    private let entryPrefix: String
+    static let offlineStorageNamespace = "offline"
+    private static let legacyOfflineSuiteName = "neobili.offline-progress"
+
+    /// 每次落盘或移除进度时递增，供列表或视图按需刷新本地播放进度条。
+    private(set) var progressRevision = 0
+
+    @ObservationIgnored private let storageNamespace: String?
+    @ObservationIgnored private let legacyStorageKey: String
+    @ObservationIgnored private let indexKey: String
+    @ObservationIgnored private let timestampsKey: String
+    @ObservationIgnored private let entryPrefix: String
 
     private struct Entry: Codable {
         let position: TimeInterval
@@ -14,18 +36,44 @@ final class PlaybackProgressStore {
         let updatedAt: Date
     }
 
-    private let defaults: UserDefaults
-    private let now: () -> Date
-    private let maximumEntries: Int
-    private let decoder = JSONDecoder()
-    private let encoder = JSONEncoder()
-    private lazy var keys = Set(defaults.stringArray(forKey: indexKey) ?? [])
-    private lazy var timestamps: [String: TimeInterval] = (defaults.dictionary(forKey: timestampsKey) as? [String: TimeInterval]) ?? [:]
-    private var decodedEntries: [String: Entry] = [:]
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let notificationCenter: NotificationCenter
+    @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let maximumEntries: Int
+    @ObservationIgnored private let decoder = JSONDecoder()
+    @ObservationIgnored private let encoder = JSONEncoder()
+    @ObservationIgnored private lazy var keys = Set(defaults.stringArray(forKey: indexKey) ?? [])
+    @ObservationIgnored private lazy var timestamps: [String: TimeInterval] =
+        (defaults.dictionary(forKey: timestampsKey) as? [String: TimeInterval]) ?? [:]
+    @ObservationIgnored private var decodedEntries: [String: Entry] = [:]
+
+    /// 统一的离线缓存播放进度存储：固定走 `defaults` + `"offline"` 命名空间，
+    /// 并在首次访问 `.standard` 时无损迁移历史 `neobili.offline-progress` suite 中的旧记录。
+    static func offline(
+        defaults: UserDefaults = .standard,
+        maximumEntries: Int = 2_000,
+        notificationCenter: NotificationCenter = .default,
+        now: @escaping () -> Date = Date.init
+    ) -> PlaybackProgressStore {
+        let store = PlaybackProgressStore(
+            defaults: defaults,
+            maximumEntries: maximumEntries,
+            storageNamespace: offlineStorageNamespace,
+            notificationCenter: notificationCenter,
+            now: now
+        )
+        if defaults === UserDefaults.standard {
+            store.migrateLegacyOfflineSuiteIfNeeded()
+        }
+        return store
+    }
 
     init(defaults: UserDefaults = .standard, maximumEntries: Int = 2_000, storageNamespace: String? = nil,
+         notificationCenter: NotificationCenter = .default,
          now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
+        self.storageNamespace = storageNamespace
+        self.notificationCenter = notificationCenter
         let prefix = storageNamespace.map { "neobili.\($0).playbackProgress" } ?? "neobili.playbackProgress"
         legacyStorageKey = prefix + ".v1"
         indexKey = prefix + ".v2.keys"
@@ -50,6 +98,24 @@ final class PlaybackProgressStore {
             return 0
         }
         return entry.position
+    }
+
+    /// 按 bvid 查询最新一次保存的进度（当列表条目缺少 cid 时也能匹配对应视频进度）。
+    func latestProgress(bvid: String) -> (position: TimeInterval, duration: TimeInterval?)? {
+        guard !bvid.isEmpty else { return nil }
+        let prefix = bvid + ":"
+        var best: (entry: Entry, timestamp: TimeInterval)?
+        for candidate in keys where candidate.hasPrefix(prefix) {
+            guard let loaded = entry(for: candidate),
+                  loaded.position.isFinite,
+                  loaded.position > 0,
+                  !Self.isNearEnd(position: loaded.position, duration: loaded.duration) else { continue }
+            let ts = timestamps[candidate] ?? loaded.updatedAt.timeIntervalSince1970
+            if best == nil || ts > best!.timestamp {
+                best = (loaded, ts)
+            }
+        }
+        return best.map { ($0.entry.position, $0.entry.duration) }
     }
 
     func save(bvid: String, cid: Int, position: TimeInterval, duration: TimeInterval) {
@@ -87,6 +153,7 @@ final class PlaybackProgressStore {
             }
         }
         if isNewEntry || needsTrimming { persistIndex() }
+        broadcastProgressChange(bvid: bvid, cid: cid, position: position, duration: duration)
     }
 
     func remove(bvid: String, cid: Int) {
@@ -97,6 +164,42 @@ final class PlaybackProgressStore {
         timestamps.removeValue(forKey: key)
         persistIndex()
         defaults.removeObject(forKey: entryPrefix + key)
+        broadcastProgressChange(bvid: bvid, cid: cid, position: nil, duration: nil)
+    }
+
+    private func broadcastProgressChange(bvid: String, cid: Int, position: TimeInterval?, duration: TimeInterval?) {
+        progressRevision &+= 1
+        let update = PlaybackProgressUpdate(
+            bvid: bvid,
+            cid: cid,
+            position: position,
+            duration: duration,
+            storageNamespace: storageNamespace
+        )
+        notificationCenter.post(name: .playbackProgressDidChange, object: update)
+    }
+
+    private func migrateLegacyOfflineSuiteIfNeeded() {
+        let migrationFlag = "neobili.offline.playbackProgress.v2.suiteMigrated"
+        guard !defaults.bool(forKey: migrationFlag) else { return }
+        defer { defaults.set(true, forKey: migrationFlag) }
+        guard let legacySuite = UserDefaults(suiteName: Self.legacyOfflineSuiteName) else { return }
+        let legacyIndexKey = "neobili.playbackProgress.v2.keys"
+        let legacyEntryPrefix = "neobili.playbackProgress.v2.entry."
+        guard let legacyKeys = legacySuite.stringArray(forKey: legacyIndexKey), !legacyKeys.isEmpty else { return }
+        var didCopy = false
+        for legacyKey in legacyKeys where !keys.contains(legacyKey) {
+            guard let data = legacySuite.data(forKey: legacyEntryPrefix + legacyKey),
+                  let decoded = try? decoder.decode(Entry.self, from: data) else { continue }
+            decodedEntries[legacyKey] = decoded
+            keys.insert(legacyKey)
+            timestamps[legacyKey] = decoded.updatedAt.timeIntervalSince1970
+            persistEntry(decoded, for: legacyKey)
+            didCopy = true
+        }
+        if didCopy {
+            persistIndex()
+        }
     }
 
     private func migrateLegacy(_ legacy: Data) {

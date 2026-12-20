@@ -1,24 +1,19 @@
+import Combine
 import Foundation
 import Observation
 
 /// Coordinates list updates while each model translates its own page and cursor.
 @MainActor @Observable
 final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable {
-    struct Page {
-        let items: [Item]
-        let nextCursor: Cursor
-        let hasMore: Bool
-    }
-
+    typealias Page = PagedFeedState<Item, Cursor>.PageBatch
+    private let pages: PagedFeedState<Item, Cursor>
     private let firstCursor: Cursor
-    private var cursor: Cursor
-    private var stagedPage: Page?
     private var loadID = UUID()
+    @ObservationIgnored private var progressObserver: AnyCancellable?
 
-    private(set) var items: [Item] = []
-    @ObservationIgnored private var knownIDs: Set<Item.ID> = []
-    private(set) var hasLoaded = false
-    private(set) var hasMore: Bool
+    var items: [Item] { pages.items }
+    var hasLoaded: Bool { pages.hasLoaded }
+    var hasMore: Bool { pages.hasMore }
     private(set) var isLoading = false
     private(set) var isLoadingMore = false
     private(set) var isRemovingBatch = false
@@ -27,22 +22,28 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
     var isSelecting = false
     var selectedIDs: Set<Item.ID> = []
     /// A first-page replacement restarts card entrance animations.
-    private(set) var entranceGeneration = 0
+    var entranceGeneration: Int { pages.generation }
     /// Row changes invalidate the view's filtering cache.
     private(set) var contentRevision = 0
+    /// Incremented when local playback progress broadcasts an update so History / WatchLater views refresh progress bars.
+    private(set) var progressRevision = 0
 
-    init(firstCursor: Cursor, hasMore: Bool = true) {
+    init(firstCursor: Cursor, hasMore: Bool = true, notificationCenter: NotificationCenter = .default) {
         self.firstCursor = firstCursor
-        cursor = firstCursor
-        self.hasMore = hasMore
+        pages = PagedFeedState(initialCursor: firstCursor, hasMore: hasMore)
+        progressObserver = notificationCenter.publisher(for: .playbackProgressDidChange)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.items.isEmpty else { return }
+                    self.progressRevision &+= 1
+                    self.contentRevision += 1
+                }
+            }
     }
 
     func reset(hasMore: Bool = true) {
         loadID = UUID()
-        stagedPage = nil
-        cursor = firstCursor
-        items = []
-        knownIDs.removeAll()
+        pages.reset(cursor: firstCursor, hasMore: hasMore)
         selectedIDs = []
         isSelecting = false
         contentRevision += 1
@@ -50,12 +51,10 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
         isLoadingMore = false
         isRemovingBatch = false
         removals = ListRemovalState()
-        hasLoaded = false
-        self.hasMore = hasMore
         errorMessage = nil
     }
 
-    func discardStagedPage() { stagedPage = nil }
+    func discardStagedPage() { pages.discardStagedRefresh() }
 
     @discardableResult
     func loadFirstPage(
@@ -65,7 +64,7 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
         guard !removals.hasPending else { return false }
         discardStagedPage()
         return await loadPage(from: firstCursor, loadingMore: false, isCurrent: isCurrent, fetch: fetch) { page in
-            stagedPage = page
+            pages.stagePage(page)
             if !staged { commitStagedPage(exitsEmptySelection: exitsEmptySelection) }
         } onFailure: { message in
             if let onFailure { onFailure(message) }
@@ -75,14 +74,10 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
 
     @discardableResult
     func commitStagedPage(exitsEmptySelection: Bool = true) -> Bool {
-        guard let page = stagedPage else { return false }
-        discardStagedPage()
-        items = LibraryPageRules.unique(page.items)
-        knownIDs = Set(items.map(\.id))
-        entranceGeneration += 1
-        if !selectedIDs.isEmpty { selectedIDs.formIntersection(knownIDs) }
+        guard pages.commitStagedRefresh() else { return false }
+        if !selectedIDs.isEmpty { selectedIDs = selectedIDs.filter(pages.contains) }
         if exitsEmptySelection, selectedIDs.isEmpty { isSelecting = false }
-        applyPageMetadata(page)
+        didPublishPage()
         return true
     }
 
@@ -90,14 +85,12 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
         isCurrent: () -> Bool = { true }, prunesSelection: Bool = false,
         fetch: @MainActor (Cursor) async throws -> Page
     ) async {
-        guard !removals.hasPending, stagedPage == nil, hasMore, !isLoading, !isLoadingMore else { return }
+        guard !removals.hasPending, !pages.hasStagedRefresh, hasMore, !isLoading, !isLoadingMore else { return }
         errorMessage = nil
-        await loadPage(from: cursor, loadingMore: !items.isEmpty, isCurrent: isCurrent, fetch: fetch) { page in
-            let additions = LibraryPageRules.unique(page.items, excluding: knownIDs)
-            items.append(contentsOf: additions)
-            knownIDs.formUnion(additions.map(\.id))
-            if prunesSelection, !selectedIDs.isEmpty { selectedIDs.formIntersection(knownIDs) }
-            applyPageMetadata(page)
+        await loadPage(from: pages.cursor, loadingMore: !items.isEmpty, isCurrent: isCurrent, fetch: fetch) { page in
+            pages.appendPage(page)
+            if prunesSelection, !selectedIDs.isEmpty { selectedIDs = selectedIDs.filter(pages.contains) }
+            didPublishPage()
         } onFailure: { errorMessage = $0 }
     }
 
@@ -130,10 +123,7 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
         }
     }
 
-    private func applyPageMetadata(_ page: Page) {
-        cursor = page.nextCursor
-        hasMore = page.hasMore
-        hasLoaded = true
+    private func didPublishPage() {
         contentRevision += 1
         errorMessage = nil
     }
@@ -143,18 +133,16 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
         write: @MainActor (Item) async throws -> Void
     ) async -> String? {
         let removals = removals
-        guard !isRemovingBatch, knownIDs.contains(item.id), removals.begin(item.id) else { return nil }
+        guard !isRemovingBatch, pages.contains(item.id), removals.begin(item.id) else { return nil }
         discardStagedPage()
         removals.hide(item.id)
-        let index = removals.remove(item.id, from: &items)
-        knownIDs.remove(item.id)
+        let index = pages.editItems { removals.remove(item.id, from: &$0) }
         contentRevision += 1
         let result = await LibraryBatchRemoval.perform(ids: [item.id],
             isCurrent: { self.removals === removals && isCurrent() }, confirm: confirm, remove: { _ in try await write(item) })
         guard self.removals === removals, isCurrent() else { return nil }
         if result.succeeded.isEmpty, let index {
-            removals.restore(item, at: index, in: &items)
-            knownIDs.insert(item.id)
+            pages.editItems { removals.restore(item, at: index, in: &$0) }
             contentRevision += 1
         } else {
             finishRemoval(of: result.succeeded)
@@ -177,8 +165,7 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
         isRemovingBatch = true
         let targetIDs = targets.map(\.id)
         removals.beginAndHide(targetIDs)
-        items.removeAll { removals.hiddenIDs.contains($0.id) }
-        knownIDs.subtract(targetIDs)
+        pages.editItems { rows in rows.removeAll { removals.hiddenIDs.contains($0.id) } }
         contentRevision += 1
         let byID = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, $0) })
         let result = await LibraryBatchRemoval.perform(ids: targetIDs,
@@ -187,8 +174,7 @@ final class LibraryListState<Item: Identifiable, Cursor> where Item.ID: Sendable
                 if let item = byID[id] { try await write(item) }
             })
         guard self.removals === removals, isCurrent() else { return nil }
-        items = snapshot.filter { !result.succeeded.contains($0.id) }
-        knownIDs = Set(items.map(\.id))
+        pages.editItems { rows in rows = snapshot.filter { !result.succeeded.contains($0.id) } }
         finishRemoval(of: result.succeeded)
         removals.finish(targetIDs)
         isRemovingBatch = false

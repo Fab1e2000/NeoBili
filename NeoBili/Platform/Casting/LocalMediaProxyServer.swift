@@ -1,12 +1,13 @@
+import Synchronization
 import NeoBiliDomain
 import Foundation
 import Network
-import Synchronization
 
 /// 本地轻量 HTTP 媒体代理：
-/// 1. 向上游 B 站 CDN 注入 Referer / User-Agent，解决 DLNA 电视直连 403；
+/// 1. 向上游 B 站 CDN 注入 Referer / User-Agent（并严格校验 CDN 白名单与禁止内网/回环 IP）；
 /// 2. 完整支持 HTTP Range（206 Partial Content），保证点播与离线缓存可自由拖动进度条；
-/// 3. 重写直播 HLS (.m3u8) 分片地址，使电视拉取每个分片都经过本代理携带请求头。
+/// 3. 重写直播 HLS (.m3u8) 全部分片及标签内多处 `URI=` 地址；
+/// 4. 路由切换或停止时主动断开旧 token 连接并触发离线缓存租约 / 临时混流文件清理。
 actor LocalMediaProxyServer {
     enum Route: Sendable {
         case localFile(url: URL, mimeType: String)
@@ -14,20 +15,32 @@ actor LocalMediaProxyServer {
         case remoteDualTrack(videoURL: URL, audioURL: URL?, headers: [String: String], startPosition: TimeInterval)
     }
 
-    struct ByteRange: Equatable, Sendable {
-        let start: Int64
-        let end: Int64
-        var length: Int64 { end - start + 1 }
+    typealias ByteRange = HTTPRequestParser.ByteRange
+    typealias ParsedHTTPRequest = HTTPRequestParser.ParsedHTTPRequest
+
+    private struct ActiveConnection {
+        let task: Task<Void, Never>
+        let box: SendableConnectionBox
+        var token: String?
     }
 
     private let queue = DispatchQueue(label: "com.elsterlee.NeoBili.cast-proxy", qos: .userInitiated)
     private let upstreamSession: URLSession
+    private let allowedUpstreamDomains: Set<String>
+    private let headerReadTimeout: Duration
     private var listener: NWListener?
     private var port: UInt16?
     private var routes: [String: Route] = [:]
-    private var activeConnections: [UUID: Task<Void, Never>] = [:]
+    private var routeReleases: [String: @Sendable () async -> Void] = [:]
+    private var activeConnections: [UUID: ActiveConnection] = [:]
 
-    init(upstreamSession: URLSession? = nil) {
+    init(
+        upstreamSession: URLSession? = nil,
+        allowedUpstreamDomains: Set<String> = HTTPRequestParser.defaultAllowedDomainSuffixes,
+        headerReadTimeout: Duration = .seconds(10)
+    ) {
+        self.allowedUpstreamDomains = allowedUpstreamDomains
+        self.headerReadTimeout = headerReadTimeout
         if let upstreamSession {
             self.upstreamSession = upstreamSession
         } else {
@@ -56,8 +69,8 @@ actor LocalMediaProxyServer {
         }
 
         let boundPort: UInt16 = try await withCheckedThrowingContinuation { continuation in
-            let resumed = Atomic(false)
-            let claim: @Sendable () -> Bool = { !resumed.exchange(true, ordering: .sequentiallyConsistent) }
+            let resumed = ProxyFlag()
+            let claim: @Sendable () -> Bool = { !resumed.value.exchange(true, ordering: .sequentiallyConsistent) }
             newListener.stateUpdateHandler = { [weak self, weak newListener] state in
                 switch state {
                 case .ready:
@@ -90,6 +103,8 @@ actor LocalMediaProxyServer {
             }
 
             let session = upstreamSession
+            let allowedDomains = allowedUpstreamDomains
+            let timeout = headerReadTimeout
             newListener.newConnectionHandler = { [weak self, weak newListener] connection in
                 let box = SendableConnectionBox(connection)
                 Task { [weak self, weak newListener] in
@@ -97,7 +112,13 @@ actor LocalMediaProxyServer {
                         box.connection.cancel()
                         return
                     }
-                    await self.startConnection(box, from: newListener, upstreamSession: session)
+                    await self.startConnection(
+                        box,
+                        from: newListener,
+                        upstreamSession: session,
+                        allowedDomains: allowedDomains,
+                        headerReadTimeout: timeout
+                    )
                 }
             }
 
@@ -109,11 +130,27 @@ actor LocalMediaProxyServer {
         return boundPort
     }
 
-    func publish(_ route: Route, host: String) async throws -> URL {
+    func publish(
+        _ route: Route,
+        host: String,
+        onRelease: (@Sendable () async -> Void)? = nil
+    ) async throws -> URL {
+        try validateRoute(route)
         let boundPort = try await ensureStarted()
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        // 每次新投屏只保留当前活跃路由，避免旧链接继续占用资源。
+
+        let oldReleases = Array(routeReleases.values)
+        routeReleases.removeAll()
         routes = [token: route]
+        if let onRelease {
+            routeReleases[token] = onRelease
+        }
+        disconnectConnections(excludingToken: token)
+
+        for release in oldReleases {
+            await release()
+        }
+
         let fileName: String
         switch route {
         case .localFile(let url, _):
@@ -126,20 +163,66 @@ actor LocalMediaProxyServer {
             fileName = "dash.mp4"
         }
         guard let url = URL(string: "http://\(host):\(boundPort)/cast/\(token)/\(fileName)") else {
+            await revoke(token: token)
             throw CastError.proxyStartFailed("无法生成本地代理地址")
         }
         return url
     }
 
-    func stop() {
-        routes.removeAll()
-        for task in activeConnections.values {
-            task.cancel()
+    func revoke(token: String) async {
+        routes.removeValue(forKey: token)
+        let release = routeReleases.removeValue(forKey: token)
+        for (id, entry) in activeConnections where entry.token == token {
+            entry.task.cancel()
+            entry.box.connection.cancel()
+            activeConnections.removeValue(forKey: id)
         }
-        activeConnections.removeAll()
+        await release?()
+    }
+
+    func stop() async {
+        routes.removeAll()
+        let releases = Array(routeReleases.values)
+        routeReleases.removeAll()
+        disconnectConnections(excludingToken: nil)
         listener?.cancel()
         listener = nil
         port = nil
+        for release in releases {
+            await release()
+        }
+    }
+
+    var activeConnectionCount: Int {
+        activeConnections.count
+    }
+
+    private func validateRoute(_ route: Route) throws {
+        switch route {
+        case .localFile:
+            return
+        case .remoteMedia(let url, _, _, _):
+            guard HTTPRequestParser.isAllowedUpstreamURL(url, allowedDomainSuffixes: allowedUpstreamDomains) else {
+                throw CastError.mediaUnavailable(String(localized: "投屏媒体源地址不受信任"))
+            }
+        case .remoteDualTrack(let videoURL, let audioURL, _, _):
+            guard HTTPRequestParser.isAllowedUpstreamURL(videoURL, allowedDomainSuffixes: allowedUpstreamDomains) else {
+                throw CastError.mediaUnavailable(String(localized: "投屏视频流地址不受信任"))
+            }
+            if let audioURL,
+               !HTTPRequestParser.isAllowedUpstreamURL(audioURL, allowedDomainSuffixes: allowedUpstreamDomains) {
+                throw CastError.mediaUnavailable(String(localized: "投屏音频流地址不受信任"))
+            }
+        }
+    }
+
+    private func disconnectConnections(excludingToken activeToken: String?) {
+        for (id, entry) in activeConnections {
+            if let activeToken, entry.token == activeToken { continue }
+            entry.task.cancel()
+            entry.box.connection.cancel()
+            activeConnections.removeValue(forKey: id)
+        }
     }
 
     private func invalidateListener(_ dead: NWListener) {
@@ -155,40 +238,61 @@ actor LocalMediaProxyServer {
         listener?.cancel()
     }
 
-    private func startConnection(_ box: SendableConnectionBox, from source: NWListener,
-                                 upstreamSession: URLSession) {
+    private func startConnection(
+        _ box: SendableConnectionBox,
+        from source: NWListener,
+        upstreamSession: URLSession,
+        allowedDomains: Set<String>,
+        headerReadTimeout: Duration
+    ) {
         guard listener === source else { box.connection.cancel(); return }
         let id = UUID()
-        activeConnections[id] = Task.detached(priority: .userInitiated) { [weak self] in
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
             let connection = box.connection
             await withTaskCancellationHandler {
                 guard !Task.isCancelled else { return }
                 connection.start(queue: DispatchQueue.global(qos: .userInitiated))
-                await Self.handleConnection(connection, server: self, upstreamSession: upstreamSession)
+                await Self.handleConnection(
+                    connection,
+                    connectionID: id,
+                    server: self,
+                    upstreamSession: upstreamSession,
+                    allowedDomains: allowedDomains,
+                    headerReadTimeout: headerReadTimeout
+                )
             } onCancel: {
                 box.connection.cancel()
             }
             connection.cancel()
             await self?.removeConnection(id)
         }
+        activeConnections[id] = ActiveConnection(task: task, box: box, token: nil)
     }
 
     private func removeConnection(_ id: UUID) {
         activeConnections.removeValue(forKey: id)
     }
 
-    private func route(for token: String) -> Route? {
-        routes[token]
+    private func bindAndResolveRoute(connectionID: UUID, token: String) -> Route? {
+        guard let route = routes[token] else { return nil }
+        if var entry = activeConnections[connectionID] {
+            entry.token = token
+            activeConnections[connectionID] = entry
+        }
+        return route
     }
 
     // MARK: - HTTP Request Handling
 
     private static func handleConnection(
         _ connection: NWConnection,
+        connectionID: UUID,
         server: LocalMediaProxyServer?,
-        upstreamSession: URLSession
+        upstreamSession: URLSession,
+        allowedDomains: Set<String>,
+        headerReadTimeout: Duration
     ) async {
-        guard let rawRequest = await readHTTPRequestHeader(from: connection),
+        guard let rawRequest = await readHTTPRequestHeader(from: connection, timeout: headerReadTimeout),
               let request = parseHTTPRequest(rawRequest) else {
             return
         }
@@ -212,7 +316,7 @@ actor LocalMediaProxyServer {
         let token = segments[1]
         let leaf = segments[2]
 
-        guard let route = await server?.route(for: token) else {
+        guard let route = await server?.bindAndResolveRoute(connectionID: connectionID, token: token) else {
             await sendSimpleResponse(connection, status: "404 Not Found")
             return
         }
@@ -221,19 +325,24 @@ actor LocalMediaProxyServer {
         let proxyPrefix = hostHeader.map { "http://\($0)/cast/\(token)" } ?? "/cast/\(token)"
 
         if leaf == "seg",
-           let encoded = urlComponents.queryItems?.first(where: { $0.name == "u" })?.value,
-           let targetURL = decodeBase64URL(encoded),
-           case .remoteMedia(_, let headers, _, _) = route {
+           let encoded = urlComponents.queryItems?.first(where: { $0.name == "u" })?.value {
+            guard let targetURL = decodeBase64URL(encoded),
+                  HTTPRequestParser.isAllowedUpstreamURL(targetURL, allowedDomainSuffixes: allowedDomains),
+                  case .remoteMedia(_, let headers, _, _) = route else {
+                await sendSimpleResponse(connection, status: "403 Forbidden")
+                return
+            }
             await serveRemote(
                 connection: connection,
                 url: targetURL,
                 headers: headers,
-                defaultMimeType: Self.guessMimeType(for: targetURL),
+                defaultMimeType: guessMimeType(for: targetURL),
                 isHLS: targetURL.pathExtension.lowercased() == "m3u8",
                 proxyPrefix: proxyPrefix,
                 rangeHeader: request.headers["range"],
                 isHead: isHead,
-                upstreamSession: upstreamSession
+                upstreamSession: upstreamSession,
+                allowedDomains: allowedDomains
             )
             return
         }
@@ -257,7 +366,8 @@ actor LocalMediaProxyServer {
                 proxyPrefix: proxyPrefix,
                 rangeHeader: request.headers["range"],
                 isHead: isHead,
-                upstreamSession: upstreamSession
+                upstreamSession: upstreamSession,
+                allowedDomains: allowedDomains
             )
         case .remoteDualTrack(let videoURL, let audioURL, let headers, let startPosition):
             await serveRemoteDualTrack(
@@ -291,38 +401,63 @@ actor LocalMediaProxyServer {
         guard await send(Data(header.utf8), over: connection) else { return }
         guard !isHead else { return }
 
-        let cancelled = Atomic(false)
-        let isCancelled: @Sendable () -> Bool = { cancelled.load(ordering: .sequentiallyConsistent) }
-        let box = SendableConnectionBox(connection)
+        let gate = BoundedChunkGate(maxPendingBytes: 256 * 1024, lowWatermarkBytes: 128 * 1024)
+        let (chunks, continuation) = AsyncStream<Data>.makeStream()
+        let cancelled = ProxyFlag()
+        let isCancelled: @Sendable () -> Bool = { cancelled.value.load(ordering: .sequentiallyConsistent) }
+
+        continuation.onTermination = { _ in
+            cancelled.value.store(true, ordering: .sequentiallyConsistent)
+            gate.abort()
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { continuation.finish() }
+            do {
+                try DASHCastRemuxer.stream(
+                    videoURL: videoURL,
+                    audioURL: audioURL,
+                    headers: headers,
+                    startPosition: startPosition,
+                    isCancelled: isCancelled,
+                    onChunk: { chunk in
+                        guard !isCancelled() else { return false }
+                        let frame = Self.makeHTTPChunk(chunk)
+                        guard gate.reserve(frame.count) else { return false }
+                        continuation.yield(frame)
+                        return !isCancelled()
+                    }
+                )
+            } catch {
+                // 上游断开、音轨打开失败或客户端中止时结束 chunked 流（不发终结块以让客户端识别中断）。
+                cancelled.value.store(true, ordering: .sequentiallyConsistent)
+                gate.abort()
+            }
+        }
 
         await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                DispatchQueue.global(qos: .userInitiated).async {
-                    defer { continuation.resume() }
-                    let sender = SyncChunkSender(connection: box.connection)
-                    do {
-                        try DASHCastRemuxer.stream(
-                            videoURL: videoURL,
-                            audioURL: audioURL,
-                            headers: headers,
-                            startPosition: startPosition,
-                            isCancelled: isCancelled,
-                            onChunk: { chunk in
-                                guard !isCancelled() else { return false }
-                                let frame = Self.makeHTTPChunk(chunk)
-                                return sender.send(frame)
-                            }
-                        )
-                        if !isCancelled() {
-                            _ = sender.send(Data("0\r\n\r\n".utf8))
-                        }
-                    } catch {
-                        // 上游断开或客户端中止时静默结束连接。
-                    }
+            var completedCleanly = true
+            for await frame in chunks {
+                if Task.isCancelled {
+                    completedCleanly = false
+                    break
+                }
+                let ok = await send(frame, over: connection)
+                gate.release(frame.count)
+                if !ok {
+                    completedCleanly = false
+                    break
                 }
             }
+            if completedCleanly, !isCancelled(), !Task.isCancelled {
+                _ = await send(Data("0\r\n\r\n".utf8), over: connection)
+            } else {
+                cancelled.value.store(true, ordering: .sequentiallyConsistent)
+                gate.abort()
+            }
         } onCancel: {
-            cancelled.store(true, ordering: .sequentiallyConsistent)
+            cancelled.value.store(true, ordering: .sequentiallyConsistent)
+            gate.abort()
         }
     }
 
@@ -336,24 +471,6 @@ actor LocalMediaProxyServer {
         framed.append(payload)
         framed.append(crlfBytes)
         return framed
-    }
-
-    private final class SyncChunkSender: @unchecked Sendable {
-        private let connection: NWConnection
-        private let semaphore = DispatchSemaphore(value: 0)
-        private var ok = false
-
-        init(connection: NWConnection) { self.connection = connection }
-
-        func send(_ data: Data) -> Bool {
-            ok = false
-            connection.send(content: data, completion: .contentProcessed { [self] error in
-                self.ok = (error == nil)
-                self.semaphore.signal()
-            })
-            semaphore.wait()
-            return ok
-        }
     }
 
     private static func serveLocalFile(
@@ -433,8 +550,13 @@ actor LocalMediaProxyServer {
         proxyPrefix: String,
         rangeHeader: String?,
         isHead: Bool,
-        upstreamSession: URLSession
+        upstreamSession: URLSession,
+        allowedDomains: Set<String>
     ) async {
+        guard HTTPRequestParser.isAllowedUpstreamURL(url, allowedDomainSuffixes: allowedDomains) else {
+            await sendSimpleResponse(connection, status: "403 Forbidden")
+            return
+        }
         var upstreamRequest = URLRequest(url: url)
         upstreamRequest.httpMethod = isHead && !isHLS ? "HEAD" : "GET"
         for (key, value) in headers {
@@ -444,16 +566,44 @@ actor LocalMediaProxyServer {
             upstreamRequest.setValue(rangeHeader, forHTTPHeaderField: "Range")
         }
 
+        let (events, continuation) = AsyncThrowingStream<UpstreamEvent, any Error>.makeStream()
+        let delegate = UpstreamDelegate(continuation: continuation, allowedDomains: allowedDomains)
+        let task = upstreamSession.dataTask(with: upstreamRequest)
+        task.delegate = delegate
+        continuation.onTermination = { _ in
+            task.cancel()
+        }
+        defer { task.cancel() }
+
         if isHLS {
             do {
-                let (data, response) = try await upstreamSession.data(for: upstreamRequest)
-                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                try Task.checkCancellation()
+                task.resume()
+                var stream = events.makeAsyncIterator()
+                guard case .response(let http)? = try await stream.next(),
+                      (200..<300).contains(http.statusCode) else {
                     await sendSimpleResponse(connection, status: "502 Bad Gateway")
                     return
                 }
+                var data = Data()
+                let maxPlaylistBytes = 4 * 1024 * 1024
+                while case .chunk(let chunk)? = try await stream.next() {
+                    try Task.checkCancellation()
+                    data.append(chunk)
+                    delegate.didForward(chunk.count, from: task)
+                    guard data.count <= maxPlaylistBytes else {
+                        await sendSimpleResponse(connection, status: "502 Bad Gateway")
+                        return
+                    }
+                }
                 let playlist = String(decoding: data, as: UTF8.self)
                 let finalBase = http.url ?? url
-                let rewritten = rewriteHLSPlaylist(playlist, baseURL: finalBase, proxyPrefix: proxyPrefix)
+                let rewritten = HLSPlaylistRewriter.rewrite(
+                    playlist,
+                    baseURL: finalBase,
+                    proxyPrefix: proxyPrefix,
+                    isAllowedURL: { HTTPRequestParser.isAllowedUpstreamURL($0, allowedDomainSuffixes: allowedDomains) }
+                )
                 let payload = Data(rewritten.utf8)
                 let header = [
                     "HTTP/1.1 200 OK",
@@ -469,16 +619,13 @@ actor LocalMediaProxyServer {
                     _ = await send(payload, over: connection)
                 }
             } catch {
-                await sendSimpleResponse(connection, status: "502 Bad Gateway")
+                if !Task.isCancelled {
+                    await sendSimpleResponse(connection, status: "502 Bad Gateway")
+                }
             }
             return
         }
 
-        let (events, continuation) = AsyncThrowingStream<UpstreamEvent, any Error>.makeStream()
-        let delegate = UpstreamDelegate(continuation: continuation)
-        let task = upstreamSession.dataTask(with: upstreamRequest)
-        task.delegate = delegate
-        defer { task.cancel() }
         var sentHeaders = false
         do {
             try Task.checkCancellation()
@@ -525,169 +672,26 @@ actor LocalMediaProxyServer {
         }
     }
 
-    private enum UpstreamEvent: Sendable {
-        case response(HTTPURLResponse)
-        case chunk(Data)
-    }
-
-    private final class UpstreamDelegate: NSObject, URLSessionDataDelegate {
-        private struct Flow {
-            var pendingBytes = 0
-            var suspended = false
-            var finished = false
-        }
-
-        private let flow = Mutex(Flow())
-        private let continuation: AsyncThrowingStream<UpstreamEvent, any Error>.Continuation
-
-        init(continuation: AsyncThrowingStream<UpstreamEvent, any Error>.Continuation) {
-            self.continuation = continuation
-        }
-
-        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
-                        didReceive response: URLResponse,
-                        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
-            guard let response = response as? HTTPURLResponse else {
-                continuation.finish(throwing: URLError(.badServerResponse))
-                completionHandler(.cancel)
-                return
-            }
-            continuation.yield(.response(response))
-            completionHandler(.allow)
-        }
-
-        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-            flow.withLock { flow in
-                flow.pendingBytes += data.count
-                // URLSession may already have queued more callbacks. Keep those chunks
-                // and pause new reads until the downstream sends catch up.
-                if !flow.suspended, flow.pendingBytes >= 256 * 1024 {
-                    flow.suspended = true
-                    dataTask.suspend()
-                }
-            }
-            continuation.yield(.chunk(data))
-        }
-
-        func didForward(_ count: Int, from task: URLSessionDataTask) {
-            flow.withLock { flow in
-                flow.pendingBytes -= count
-                if !flow.finished, flow.suspended, flow.pendingBytes <= 128 * 1024 {
-                    flow.suspended = false
-                    task.resume()
-                }
-            }
-        }
-
-        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-            flow.withLock { $0.finished = true }
-            continuation.finish(throwing: error)
-        }
-    }
-
-    // MARK: - Pure Helpers (Testable)
-
-    struct ParsedHTTPRequest: Sendable {
-        let method: String
-        let path: String
-        let headers: [String: String]
-    }
+    // MARK: - Delegated Pure Helpers
 
     static func parseHTTPRequest(_ raw: String) -> ParsedHTTPRequest? {
-        let lines = raw.components(separatedBy: "\r\n")
-        guard let requestLine = lines.first else { return nil }
-        let parts = requestLine.split(separator: " ", omittingEmptySubsequences: true)
-        guard parts.count >= 2 else { return nil }
-        let method = String(parts[0])
-        let path = String(parts[1])
-        var headers: [String: String] = [:]
-        for line in lines.dropFirst() {
-            guard !line.isEmpty, let colon = line.firstIndex(of: ":") else { continue }
-            let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            headers[key] = value
-        }
-        return ParsedHTTPRequest(method: method, path: path, headers: headers)
+        HTTPRequestParser.parse(raw)
     }
 
     static func parseByteRange(_ header: String, totalLength: Int64) -> ByteRange? {
-        guard totalLength > 0 else { return nil }
-        let trimmed = header.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.lowercased().hasPrefix("bytes=") else { return nil }
-        let spec = String(trimmed.dropFirst("bytes=".count))
-            .split(separator: ",").first
-            .map(String.init)?
-            .trimmingCharacters(in: .whitespaces) ?? ""
-        guard let dash = spec.firstIndex(of: "-") else { return nil }
-        let startPart = String(spec[..<dash])
-        let endPart = String(spec[spec.index(after: dash)...])
-
-        if startPart.isEmpty {
-            // suffix range: bytes=-500
-            guard let suffix = Int64(endPart), suffix > 0 else { return nil }
-            let start = max(0, totalLength - suffix)
-            return ByteRange(start: start, end: totalLength - 1)
-        }
-        guard let start = Int64(startPart), start >= 0, start < totalLength else { return nil }
-        if endPart.isEmpty {
-            return ByteRange(start: start, end: totalLength - 1)
-        }
-        guard let rawEnd = Int64(endPart), rawEnd >= start else { return nil }
-        return ByteRange(start: start, end: min(rawEnd, totalLength - 1))
+        HTTPRequestParser.parseByteRange(header, totalLength: totalLength)
     }
 
     static func rewriteHLSPlaylist(_ playlist: String, baseURL: URL, proxyPrefix: String) -> String {
-        let lines = playlist.components(separatedBy: .newlines)
-        let rewritten = lines.map { line -> String in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { return line }
-            if trimmed.hasPrefix("#") {
-                return rewriteTagURI(in: line, baseURL: baseURL, proxyPrefix: proxyPrefix)
-            }
-            guard let resolved = URL(string: trimmed, relativeTo: baseURL)?.absoluteURL else {
-                return line
-            }
-            return "\(proxyPrefix)/seg?u=\(encodeBase64URL(resolved))"
-        }
-        return rewritten.joined(separator: "\n")
-    }
-
-    private static func rewriteTagURI(in line: String, baseURL: URL, proxyPrefix: String) -> String {
-        guard let uriRange = line.range(of: "URI=\"") else { return line }
-        let afterOpen = uriRange.upperBound
-        guard let closeQuote = line[afterOpen...].firstIndex(of: "\"") else { return line }
-        let rawURI = String(line[afterOpen..<closeQuote])
-        guard let resolved = URL(string: rawURI, relativeTo: baseURL)?.absoluteURL else { return line }
-        let replacement = "\(proxyPrefix)/seg?u=\(encodeBase64URL(resolved))"
-        var result = line
-        result.replaceSubrange(afterOpen..<closeQuote, with: replacement)
-        return result
+        HLSPlaylistRewriter.rewrite(playlist, baseURL: baseURL, proxyPrefix: proxyPrefix)
     }
 
     static func encodeBase64URL(_ url: URL) -> String {
-        Data(url.absoluteString.utf8)
-            .base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
+        HLSPlaylistRewriter.encodeBase64URL(url)
     }
 
     static func decodeBase64URL(_ encoded: String) -> URL? {
-        var base64 = encoded
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        let remainder = base64.count % 4
-        if remainder != 0 {
-            base64 += String(repeating: "=", count: 4 - remainder)
-        }
-        guard let data = Data(base64Encoded: base64),
-              let text = String(data: data, encoding: .utf8),
-              let url = URL(string: text),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            return nil
-        }
-        return url
+        HLSPlaylistRewriter.decodeBase64URL(encoded)
     }
 
     private static func guessMimeType(for url: URL) -> String {
@@ -702,12 +706,23 @@ actor LocalMediaProxyServer {
 
     // MARK: - Low-Level NWConnection I/O
 
-    private static func readHTTPRequestHeader(from connection: NWConnection) async -> String? {
+    private static func readHTTPRequestHeader(from connection: NWConnection, timeout: Duration) async -> String? {
+        let box = SendableConnectionBox(connection)
+        let timedOut = ProxyFlag()
+        let watchdog = Task.detached(priority: .utility) {
+            do {
+                try await Task.sleep(for: timeout)
+                timedOut.value.store(true, ordering: .sequentiallyConsistent)
+                box.connection.cancel()
+            } catch {}
+        }
+        defer { watchdog.cancel() }
+
         var accumulated = Data()
         let delimiter = Data("\r\n\r\n".utf8)
         let maxHeaderBytes = 32_768
 
-        while accumulated.count < maxHeaderBytes, !Task.isCancelled {
+        while accumulated.count < maxHeaderBytes, !Task.isCancelled, !timedOut.value.load(ordering: .sequentiallyConsistent) {
             let chunk: Data? = await withCheckedContinuation { continuation in
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, isComplete, error in
                     if let data, !data.isEmpty {
@@ -719,7 +734,7 @@ actor LocalMediaProxyServer {
                     }
                 }
             }
-            guard let chunk else { return nil }
+            guard !timedOut.value.load(ordering: .sequentiallyConsistent), let chunk else { return nil }
             if chunk.isEmpty { continue }
             accumulated.append(chunk)
             if let range = accumulated.range(of: delimiter) {
@@ -748,4 +763,8 @@ private final class SendableConnectionBox: @unchecked Sendable {
     init(_ connection: NWConnection) {
         self.connection = connection
     }
+}
+
+private final class ProxyFlag: Sendable {
+    let value = Atomic(false)
 }

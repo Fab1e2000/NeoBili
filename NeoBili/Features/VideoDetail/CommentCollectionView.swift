@@ -62,6 +62,16 @@ struct CommentCollectionView: UIViewRepresentable {
         }
     }
 
+    static func deduplicatedRows(_ rows: [CommentRowModel]) -> [CommentRowModel] {
+        var seen = Set<Int>()
+        return rows.filter { seen.insert($0.comment.id).inserted }
+    }
+
+    static func deduplicatedItems(_ items: [ItemID]) -> [ItemID] {
+        var seen = Set<ItemID>()
+        return items.filter { seen.insert($0).inserted }
+    }
+
     @MainActor
     final class Coordinator: NSObject, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
         private struct ChromeState: Equatable {
@@ -290,12 +300,13 @@ struct CommentCollectionView: UIViewRepresentable {
             requestedRevision = worker.rowsRevision
             requestedEnvironment = spec
 
-            let next = worker.rows
+            let next = CommentCollectionView.deduplicatedRows(worker.rows)
             let revision = worker.rowsRevision
             let refresh = needsRebind || appliedEnvironment != spec
             let delta = refresh ? nil : (worker.thread == nil ? worker.viewModel.rootRowChange : worker.threadChange)
             let incremental = delta?.baseRevision == appliedRowsRevision && delta != nil
                 && rows.count + (delta?.appendedCount ?? 0) == next.count
+                && next.dropFirst(rows.count).allSatisfy { indices[$0.comment.id] == nil }
             var changedIndices: [Int] = []
             if incremental, let delta {
                 changedIndices = delta.changedIDs.compactMap { indices[$0] }
@@ -395,7 +406,10 @@ struct CommentCollectionView: UIViewRepresentable {
             if let ids = replacementIDs {
                 rowGeometries = next.indices.map { index in
                     if let geometry = prepared[index] { return geometry }
-                    return rowGeometries[indices[next[index].comment.id]!]
+                    if let oldIndex = indices[next[index].comment.id], rowGeometries.indices.contains(oldIndex) {
+                        return rowGeometries[oldIndex]
+                    }
+                    return CommentRowGeometry.prepared(next[index], environment: spec)
                 }
                 indices.removeAll(keepingCapacity: true)
                 for (index, id) in ids.enumerated() { indices[id] = index }
@@ -406,7 +420,8 @@ struct CommentCollectionView: UIViewRepresentable {
                 }
                 for index in previousCount..<next.count {
                     indices[next[index].comment.id] = index
-                    rowGeometries.append(prepared[index]!)
+                    let geometry = prepared[index] ?? CommentRowGeometry.prepared(next[index], environment: spec)
+                    rowGeometries.append(geometry)
                 }
             }
             rows = next
@@ -426,16 +441,27 @@ struct CommentCollectionView: UIViewRepresentable {
                     var items = ids.map(ItemID.comment)
                     items.insert(.header, at: worker.thread == nil || items.isEmpty ? 0 : 1)
                     items.append(.footer)
-                    snapshot.appendItems(items)
+                    snapshot.appendItems(CommentCollectionView.deduplicatedItems(items))
                 } else if structurallyChanged {
-                    snapshot.insertItems(next[previousCount...].map { .comment($0.comment.id) }, beforeItem: .footer)
+                    let existing = Set(snapshot.itemIdentifiers)
+                    let additions = CommentCollectionView.deduplicatedItems(
+                        next[previousCount...].map { .comment($0.comment.id) }
+                    ).filter { !existing.contains($0) }
+                    if !additions.isEmpty {
+                        snapshot.insertItems(additions, beforeItem: .footer)
+                    }
                 }
                 if structurallyChanged {
                     let items = snapshot.itemIdentifiers(inSection: 0)
                     prefetch.reconcile { items.indices.contains($0.item) ? items[$0.item].commentID : nil }
                 }
-                if !changed.isEmpty { snapshot.reconfigureItems(changed) }
-                if rebind, !initial { snapshot.reconfigureItems([.header, .footer]) }
+                let validItems = Set(snapshot.itemIdentifiers)
+                let changedToReconfigure = CommentCollectionView.deduplicatedItems(changed).filter(validItems.contains)
+                if !changedToReconfigure.isEmpty { snapshot.reconfigureItems(changedToReconfigure) }
+                if rebind, !initial {
+                    let chromeToReconfigure = [ItemID.header, .footer].filter(validItems.contains)
+                    if !chromeToReconfigure.isEmpty { snapshot.reconfigureItems(chromeToReconfigure) }
+                }
                 let changes = { [self] in
                     self.updateLayoutMetrics(invalidate: false)
                     if structurallyChanged || rebind || !changed.isEmpty {
@@ -734,13 +760,14 @@ struct CommentCollectionView: UIViewRepresentable {
         func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
             guard pageSelected else { return }
             let spec = appliedEnvironment ?? geometryEnvironment()
+            let fallbackRows = CommentCollectionView.deduplicatedRows(worker.rows)
             for path in indexPaths {
                 let id = dataSource?.itemIdentifier(for: path)?.commentID
                 let index = id.flatMap { indices[$0] }
                 let row: CommentRowModel
                 if let index { row = rows[index]; schedulePagination(entering: row.comment.id) }
-                else if !(collectionView is CommentCollectionScrollView), worker.rows.indices.contains(path.item - 1) {
-                    row = worker.rows[path.item - 1]
+                else if !(collectionView is CommentCollectionScrollView), fallbackRows.indices.contains(path.item - 1) {
+                    row = fallbackRows[path.item - 1]
                 } else { continue }
                 prefetch.prefetch(at: path, row: row, environment: spec, store: environment.commentEmoteStore,
                                   pipeline: environment.imagePipeline, geometry: index.map { rowGeometries[$0] })

@@ -229,12 +229,21 @@ final class PlayerNativeMenuButton: UIButton {
         onMenuOpen?()
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil, isMenuPresented {
+            isMenuPresented = false
+            onMenuClose?()
+        }
+    }
+
     override func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction,
         willEndFor configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+        guard isMenuPresented else { return }
         isMenuPresented = false
         onMenuClose?()
     }

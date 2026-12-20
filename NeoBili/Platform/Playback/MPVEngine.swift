@@ -20,7 +20,26 @@ final class MPVEngine: @unchecked Sendable {
         let layer: MPVMetalLayer
         var address: UnsafeMutableRawPointer { Unmanaged.passUnretained(layer).toOpaque() }
     }
+    /// C wakeup 回调仅持有此弱引用令牌盒，避免 `MPVEngine` 销毁竞态导致悬垂指针解引用。
+    private final class WakeupToken: @unchecked Sendable {
+        private struct WeakBox { weak var engine: MPVEngine? }
+        private let storage: Mutex<WeakBox>
+
+        init(_ engine: MPVEngine) {
+            storage = Mutex(WeakBox(engine: engine))
+        }
+
+        func wake() {
+            let engine = storage.withLock { $0.engine }
+            engine?.scheduleEventDrain()
+        }
+
+        func clear() {
+            storage.withLock { $0.engine = nil }
+        }
+    }
     private var renderTarget: RenderTarget?
+    private var wakeupTokenPointer: UnsafeMutableRawPointer?
     private var eventRevision = 0
     private var latestEventPosition: TimeInterval = 0
     private var lastPositionDispatch: UInt64 = 0
@@ -91,18 +110,19 @@ final class MPVEngine: @unchecked Sendable {
 
         mpv_observe_property(mpv, 0, "time-pos", MPV_FORMAT_DOUBLE)
         mpv_observe_property(mpv, 0, "duration", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(mpv, 0, "demuxer-cache-time", MPV_FORMAT_DOUBLE)
         mpv_observe_property(mpv, 0, "pause", MPV_FORMAT_FLAG)
         mpv_observe_property(mpv, 0, "paused-for-cache", MPV_FORMAT_FLAG)
         mpv_observe_property(mpv, 0, "video-out-params/aspect", MPV_FORMAT_DOUBLE)
         mpv_observe_property(mpv, 0, "video-out-params/rotate", MPV_FORMAT_INT64)
 
-        // 这个闭包会被当作 C 函数指针调用，不能捕获任何 Swift 上下文——
-        // 唯一的信息通道是 `context`，对应下面传入的 `self` 指针。
-        // 指向的是这个普通类自己，不是任何 UIKit 对象，见类型上面的说明。
+        let token = WakeupToken(self)
+        let opaqueToken = Unmanaged.passRetained(token).toOpaque()
+        wakeupTokenPointer = opaqueToken
         mpv_set_wakeup_callback(mpv, { context in
             guard let context else { return }
-            Unmanaged<MPVEngine>.fromOpaque(context).takeUnretainedValue().scheduleEventDrain()
-        }, Unmanaged.passUnretained(self).toOpaque())
+            Unmanaged<WakeupToken>.fromOpaque(context).takeUnretainedValue().wake()
+        }, opaqueToken)
     }
 
     @MainActor func open(source: PlaybackSource, startTime: TimeInterval = 0) {
@@ -163,6 +183,11 @@ final class MPVEngine: @unchecked Sendable {
                     mpv_terminate_destroy(mpv)
                     self.mpv = nil
                 }
+                if let rawToken = wakeupTokenPointer {
+                    wakeupTokenPointer = nil
+                    let token = Unmanaged<WakeupToken>.fromOpaque(rawToken).takeRetainedValue()
+                    token.clear()
+                }
                 renderTarget = nil
             }
         }
@@ -172,8 +197,33 @@ final class MPVEngine: @unchecked Sendable {
     }
 
     /// Audio-only playback disables decoding as well as the hidden Metal output.
-    @MainActor func setVideoEnabled(_ enabled: Bool) {
-        enqueue { _, mpv in mpv_set_property_string(mpv, "vid", enabled ? "auto" : "no") }
+    /// 退后台关闭 `vid=no` 时申请短暂后台任务护航，确保在进程挂起前排空 Metal/Vulkan 命令，规避 0xdead10cc / GPU 强杀。
+    @MainActor func setVideoEnabled(_ enabled: Bool, completion: (@MainActor @Sendable () -> Void)? = nil) {
+        guard !isStopped else {
+            completion?()
+            return
+        }
+        var bgTask: UIBackgroundTaskIdentifier = .invalid
+        if !enabled {
+            bgTask = UIApplication.shared.beginBackgroundTask(withName: "NeoBili.mpv.disableVideo") {
+                if bgTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTask)
+                    bgTask = .invalid
+                }
+            }
+        }
+        let capturedTask = bgTask
+        eventQueue.async { [weak self] in
+            if let self, !self.isStopped, let mpv = self.mpv {
+                mpv_set_property_string(mpv, "vid", enabled ? "auto" : "no")
+            }
+            DispatchQueue.main.async {
+                if capturedTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(capturedTask)
+                }
+                completion?()
+            }
+        }
     }
 
     @MainActor private func enqueue(_ command: @escaping @Sendable (MPVEngine, OpaquePointer) -> Void) {

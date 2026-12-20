@@ -10,23 +10,18 @@ final class FollowedLiveDirectory {
     private(set) var rooms: [LiveRoom] = []
     private var generation = UUID()
     private var activeRefresh: UUID?
-    private var lastSuccess: Date?
+    private var cooldown: CooldownGate
     private let loader: Loader
-    private let now: () -> Date
 
     init(loader: @escaping Loader = { _ in try await ApplicationServices.live.streaming.followedUsers() }, now: @escaping () -> Date = Date.init) {
         self.loader = loader
-        self.now = now
+        self.cooldown = CooldownGate(interval: 60, now: now)
     }
 
     func refresh(force: Bool = false) async {
         guard !Task.isCancelled else { return }
         if !force {
-            guard activeRefresh == nil else { return }
-            if let lastSuccess {
-                let age = now().timeIntervalSince(lastSuccess)
-                if age >= 0, age < 60 { return }
-            }
+            guard activeRefresh == nil, cooldown.canProceed() else { return }
         }
         let request = UUID()
         generation = request
@@ -60,7 +55,7 @@ final class FollowedLiveDirectory {
                 }
                 if !result.hasMore {
                     rooms = incoming
-                    lastSuccess = now()
+                    cooldown.recordNow()
                     return
                 }
             }
@@ -75,6 +70,6 @@ final class FollowedLiveDirectory {
         generation = UUID()
         activeRefresh = nil
         rooms = []
-        lastSuccess = nil
+        cooldown.reset()
     }
 }

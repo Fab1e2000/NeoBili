@@ -52,6 +52,7 @@ final class CastSessionModel {
 
     var isScrubbing = false
     @ObservationIgnored var onPlaybackEnded: (@MainActor (String) -> Void)?
+    @ObservationIgnored var onCastStateChanged: (@MainActor () -> Void)?
     private var baseTimeOffset: TimeInterval = 0
     @ObservationIgnored private var discoverTask: Task<Void, Never>?
     @ObservationIgnored private var discoveryRequestID: UUID?
@@ -168,25 +169,48 @@ final class CastSessionModel {
         pollTask?.cancel()
         let token = UUID()
         sessionToken = token
+
+        let previousMedia = activeMedia
+        let previousBaseOffset = baseTimeOffset
+        let previousTime = currentTime
+        let previousDuration = duration
+        let isInSessionMediaSwitch = phase == .casting
+            && activeDevice?.id == device.id
+            && previousMedia != nil
+            && previousMedia?.id != media.id
+
         activeDevice = device
-        activeMedia = media
-        phase = .connecting
-        transportState = .transitioning
-        baseTimeOffset = media.source.usesServerSideTimeSeek ? media.startPosition : 0
-        currentTime = media.startPosition
-        duration = media.duration
-        volume = nil
         controlError = nil
-        isSwitchingStream = false
         isScrubbing = false
+
+        if isInSessionMediaSwitch {
+            // 投屏中切换分P/剧集/新视频时，等新流真正成功下发到电视后再替换 activeMedia，
+            // 避免切换失败时悬浮小窗标题已被改成未成功投送的新视频而与电视实际播放内容脱节。
+            isSwitchingStream = true
+        } else {
+            activeMedia = media
+            phase = .connecting
+            transportState = .transitioning
+            baseTimeOffset = media.source.usesServerSideTimeSeek ? media.startPosition : 0
+            currentTime = media.startPosition
+            duration = media.duration
+            volume = nil
+            isSwitchingStream = false
+        }
+        onCastStateChanged?()
 
         do {
             try await startMedia(media, on: device, token: token)
             guard sessionToken == token else { return false }
             rememberRecentDevice(device)
+            activeMedia = media
+            baseTimeOffset = media.source.usesServerSideTimeSeek ? media.startPosition : 0
+            currentTime = media.startPosition
+            duration = media.duration
             phase = .casting
             transportState = .playing
             isSwitchingStream = false
+            onCastStateChanged?()
             startPolling(token: token, device: device, media: media)
             if device.renderingControlURL != nil {
                 let initialVolume = try? await service.volume(device: device)
@@ -197,10 +221,21 @@ final class CastSessionModel {
         } catch {
             guard sessionToken == token else { return false }
             let message = error.localizedDescription
-            phase = .error(message)
             controlError = message
-            transportState = .stopped
             isSwitchingStream = false
+            if isInSessionMediaSwitch, let previousMedia {
+                activeMedia = previousMedia
+                baseTimeOffset = previousBaseOffset
+                currentTime = previousTime
+                duration = previousDuration
+                phase = .casting
+                onCastStateChanged?()
+                startPolling(token: token, device: device, media: previousMedia)
+            } else {
+                phase = .error(message)
+                transportState = .stopped
+                onCastStateChanged?()
+            }
             return false
         }
     }
@@ -332,6 +367,7 @@ final class CastSessionModel {
         controlError = nil
         isSwitchingStream = false
         isScrubbing = false
+        onCastStateChanged?()
 
         try? await changeTransport {
             if let device = self.transportDevice {
@@ -502,6 +538,7 @@ final class CastSessionModel {
         controlError = message
         transportState = .stopped
         isScrubbing = false
+        onCastStateChanged?()
     }
 }
 
@@ -510,6 +547,7 @@ extension PlayerViewModel {
 
     func resumeAfterCasting(in castSession: CastSessionModel) async {
         guard case .onDemand(let position)? = await castSession.exitCasting(for: castMediaID) else { return }
+        suppressesLocalPlaybackForCasting = castSession.isCastModeActive
         if let position { await seek(to: position) }
         if !castSession.isCastModeActive { play() }
     }
@@ -520,6 +558,7 @@ extension LivePlayerModel {
 
     func resumeAfterCasting(in castSession: CastSessionModel) async {
         guard await castSession.exitCasting(for: castMediaID) == .live else { return }
-        play()
+        suppressesLocalPlaybackForCasting = castSession.isCastModeActive
+        if !castSession.isCastModeActive { play() }
     }
 }

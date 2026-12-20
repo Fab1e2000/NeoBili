@@ -175,7 +175,13 @@ final class CommentEndpointTests: XCTestCase {
     }
 
     private func parameters(_ request: URLRequest) -> [String: String] {
-        let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        var components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
+        if request.httpMethod == "POST" {
+            XCTAssertNil(components?.query, "评论正文和 CSRF 只能出现在请求体里")
+            XCTAssertTrue(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("application/x-www-form-urlencoded") == true)
+            components?.percentEncodedQuery = request.httpBody.flatMap { String(data: $0, encoding: .utf8) }
+        }
+        let items = components?.queryItems ?? []
         return Dictionary(uniqueKeysWithValues: items.compactMap { item in item.value.map { (item.name, $0) } })
     }
     private struct Context {
@@ -209,7 +215,20 @@ private final class CommentEndpointProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        Self.requests.withLock { $0.append(request) }
+        var captured = request
+        if captured.httpBody == nil, let stream = captured.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var bytes = Data()
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                guard count > 0 else { break }
+                bytes.append(contentsOf: buffer.prefix(count))
+            }
+            captured.httpBody = bytes
+        }
+        Self.requests.withLock { $0.append(captured) }
         let body: String
         if Self.failure.withLock({ $0 }) { body = #"{"code":12002,"message":"fixture rejection"}"# }
         else if request.url?.path == "/x/v2/reply/add", let custom = Self.submissionBody.withLock({ $0 }) {

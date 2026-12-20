@@ -40,10 +40,9 @@ extension BiliAPI {
 
     /// 把稿件从**所有**收藏夹里移除。收藏按钮在已收藏状态下再点一次走这里。
     func unfavoriteEverywhere(aid: Int) async throws {
-        let csrf = await identity.csrfToken ?? ""
-        try await client.post(
+        try await client.postAuthenticated(
             path: "x/v3/fav/resource/unfav-all",
-            form: ["rid": String(aid), "type": "2", "csrf": csrf]
+            form: ["rid": String(aid), "type": "2"]
         )
     }
 
@@ -51,15 +50,13 @@ extension BiliAPI {
     func addFavoriteFolder(title: String, intro: String, isPublic: Bool,
                            expectedSessionID: UUID? = nil) async throws -> FavFolder {
         let sessionID = expectedSessionID ?? identity.loginSessionID
-        let csrf = await identity.csrfToken ?? ""
-        return try await client.post(
+        return try await client.postAuthenticated(
             path: "x/v3/fav/folder/add",
             form: [
                 "title": title,
                 "intro": intro,
                 "privacy": isPublic ? "0" : "1",
-                "cover": "",
-                "csrf": csrf
+                "cover": ""
             ],
             expectedSessionID: sessionID
         )
@@ -69,16 +66,14 @@ extension BiliAPI {
     func editFavoriteFolder(folderID: Int, title: String, intro: String, isPublic: Bool, cover: String,
                             expectedSessionID: UUID? = nil) async throws -> FavFolder {
         let sessionID = expectedSessionID ?? identity.loginSessionID
-        let csrf = await identity.csrfToken ?? ""
-        return try await client.post(
+        return try await client.postAuthenticated(
             path: "x/v3/fav/folder/edit",
             form: [
                 "media_id": String(folderID),
                 "title": title,
                 "intro": intro,
                 "privacy": isPublic ? "0" : "1",
-                "cover": cover,
-                "csrf": csrf
+                "cover": cover
             ],
             expectedSessionID: sessionID
         )
@@ -87,13 +82,11 @@ extension BiliAPI {
     /// 删除整个收藏夹。可以一次删多个，服务端要求逗号分隔。
     func deleteFavoriteFolders(folderIDs: [Int], expectedSessionID: UUID? = nil) async throws {
         let sessionID = expectedSessionID ?? identity.loginSessionID
-        let csrf = await identity.csrfToken ?? ""
-        try await client.post(
+        try await client.postAuthenticated(
             path: "x/v3/fav/folder/del",
             form: [
                 "media_ids": folderIDs.map(String.init).joined(separator: ","),
-                "platform": "web",
-                "csrf": csrf
+                "platform": "web"
             ],
             expectedSessionID: sessionID
         )

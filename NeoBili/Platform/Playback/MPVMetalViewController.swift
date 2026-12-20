@@ -38,6 +38,9 @@ final class MPVMetalViewController: UIViewController {
     private var didRetryLocalProxy = false
     private var openGeneration = 0
     private var seekGeneration = 0
+    private var deferredTransitionPosition: TimeInterval?
+    private var isAwaitingTransitionCompletion = false
+    private(set) var bufferedAheadSeconds: TimeInterval = 0
 
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
@@ -131,6 +134,8 @@ final class MPVMetalViewController: UIViewController {
         didApplyPendingStartTime = pendingStartTime <= 0.05
         isApplyingPendingStartTime = false
         pendingInitialSeekConfirmation = nil
+        deferredTransitionPosition = nil
+        bufferedAheadSeconds = 0
 
         if source.duration > 0 {
             onEvent?(.duration(source.duration))
@@ -216,6 +221,7 @@ final class MPVMetalViewController: UIViewController {
         guard !isStopped else { return }
         let clamped = max(seconds, 0)
         pendingStartTime = clamped
+        deferredTransitionPosition = nil
         let generation = openGeneration
         guard player.currentItem?.status == .readyToPlay else {
             didApplyPendingStartTime = clamped <= 0.05
@@ -296,6 +302,8 @@ final class MPVMetalViewController: UIViewController {
             openGeneration += 1
             seekGeneration += 1
             isApplyingPendingStartTime = false
+            deferredTransitionPosition = nil
+            bufferedAheadSeconds = 0
             player.pause()
             cleanupObservers()
             player.replaceCurrentItem(with: nil)
@@ -389,8 +397,9 @@ final class MPVMetalViewController: UIViewController {
                 guard let self, !self.isStopped, time.isValid, !time.isIndefinite else { return }
                 let seconds = time.seconds
                 guard seconds.isFinite else { return }
-                self.onEvent?(.position(max(seconds, 0)))
-                self.reportBufferedAhead(from: max(seconds, 0))
+                let current = max(seconds, 0)
+                self.emitOrDeferPositionDuringTransition(current)
+                self.reportBufferedAhead(from: current)
             }
         }
     }
@@ -527,17 +536,50 @@ final class MPVMetalViewController: UIViewController {
         }
     }
 
+    private func emitOrDeferPositionDuringTransition(_ position: TimeInterval) {
+        if let coordinator = transitionCoordinator {
+            deferredTransitionPosition = position
+            guard !isAwaitingTransitionCompletion else { return }
+            isAwaitingTransitionCompletion = true
+            let generation = openGeneration
+            let registered = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isAwaitingTransitionCompletion = false
+                    guard !self.isStopped, self.openGeneration == generation,
+                          let latest = self.deferredTransitionPosition else {
+                        self.deferredTransitionPosition = nil
+                        return
+                    }
+                    self.deferredTransitionPosition = nil
+                    self.onEvent?(.position(latest))
+                }
+            }
+            if !registered {
+                isAwaitingTransitionCompletion = false
+                deferredTransitionPosition = nil
+                onEvent?(.position(position))
+            }
+            return
+        }
+        deferredTransitionPosition = nil
+        onEvent?(.position(position))
+    }
+
     private func reportBufferedAhead(from currentSeconds: TimeInterval) {
         guard let ranges = player.currentItem?.loadedTimeRanges, !ranges.isEmpty else { return }
         var maxEnd = currentSeconds
         for value in ranges {
             let range = value.timeRangeValue
+            let start = range.start.seconds
             let end = CMTimeAdd(range.start, range.duration).seconds
-            if end.isFinite, end > maxEnd {
+            if start.isFinite, end.isFinite, start <= currentSeconds + 1.5, end > maxEnd {
                 maxEnd = end
             }
         }
-        onEvent?(.buffered(max(maxEnd - currentSeconds, 0)))
+        let ahead = max(maxEnd - currentSeconds, 0)
+        bufferedAheadSeconds = ahead
+        onEvent?(.buffered(ahead))
     }
 
     private func makeMultiSegmentItem(urls: [URL]) async throws -> AVPlayerItem {

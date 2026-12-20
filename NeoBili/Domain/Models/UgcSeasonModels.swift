@@ -44,8 +44,7 @@ public struct UgcSeasonEpisode: Decodable, Identifiable, Hashable, Sendable {
     public var secureCoverURL: URL? { arc?.pic.flatMap { URL.biliSecure($0) } }
 
     public var formattedDuration: String {
-        guard let duration = arc?.duration, duration > 0 else { return "" }
-        return String(format: "%d:%02d", duration / 60, duration % 60)
+        VideoDuration.formatted(seconds: arc?.duration ?? 0, emptyWhenNonPositive: true)
     }
 
     /// 分集本身没有独立 id 时用 bvid 兜底，避免多条记录共用同一个列表 ID。

@@ -15,6 +15,7 @@ final class SystemNowPlayingCenter: SystemMediaControlling {
     private let clock: () -> TimeInterval
     private var removeCommandHandlers: (() -> Void)?
     private var interruptionObserver: NSObjectProtocol?
+    private var routeChangeObserver: NSObjectProtocol?
     private var applicationObservers: [NSObjectProtocol] = []
     private let idleTimer: PlaybackIdleTimer
     private var activeSessionID: UUID?
@@ -62,6 +63,16 @@ final class SystemNowPlayingCenter: SystemMediaControlling {
             // Keep playback paused after the interruption; only an explicit play resumes it.
             MainActor.assumeIsolated { self?.pauseHandler?() }
         }
+        routeChangeObserver = notifications.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: interruptionObject,
+            queue: .main
+        ) { [weak self] notification in
+            guard let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  AVAudioSession.RouteChangeReason(rawValue: rawReason) == .oldDeviceUnavailable else { return }
+            // 拔出有线耳机或断开蓝牙耳机时立即暂停，避免声音突然从手机扬声器外放。
+            MainActor.assumeIsolated { self?.pauseHandler?() }
+        }
 
         removeCommandHandlers = output.installHandlers(
             { [weak self] in self?.playHandler?() },
@@ -75,6 +86,7 @@ final class SystemNowPlayingCenter: SystemMediaControlling {
             artworkTask?.cancel()
             removeCommandHandlers?()
             if let interruptionObserver { notifications.removeObserver(interruptionObserver) }
+            if let routeChangeObserver { notifications.removeObserver(routeChangeObserver) }
             applicationObservers.forEach(notifications.removeObserver)
         }
     }

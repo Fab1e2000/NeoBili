@@ -10,8 +10,7 @@ struct FavoritesView: View {
         let isWaitingForAccount: Bool
     }
 
-    /// 作为底部标签页的根页面挂载（不显示刷新按钮）。
-    var isTabRoot = false
+    /// 作为底部标签页的根页面挂载时复用同一套收藏夹列表。
     @Environment(\.applicationServices) private var services
     @Environment(AccountStore.self) private var account
     @Environment(ActionFeedback.self) private var feedback
@@ -421,7 +420,6 @@ struct FavoriteFolderView: View {
     @State private var refresh = ListRefreshController()
     @State private var filterMemo = FilteredVideosMemo<FavMedia>()
     @State private var menuRegistry = ResolvedMenuRegistry<Int>()
-    @State private var confirmsBatchRemoval = false
 
     private var visibleVideos: [FavMedia] {
         filterMemo.videos(model.items, revision: model.contentRevision,
@@ -430,128 +428,59 @@ struct FavoriteFolderView: View {
 
     var body: some View {
         let visibleVideos = visibleVideos
-        let paginationIDs = Set(visibleVideos.suffix(5).map(\.id))
-        Group {
-            if visibleVideos.isEmpty, model.items.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering) {
-                LoadingTaskAnchor()
-            } else if let errorMessage = model.errorMessage, model.items.isEmpty {
-                ContentUnavailableView {
-                    Label("内容加载失败", systemImage: AppSymbol.loadFailure)
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("重试") { Task { await model.reload(services: services, folder: folder) } }
-                        .secondaryActionGlassStyle()
+        let busy = model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing
+        SelectableVideoList(
+            allItemIDs: model.items.map(\.id),
+            visibleItems: visibleVideos,
+            hasPendingDimensions: model.items.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering),
+            isInitialLoading: model.isLoading,
+            errorMessage: model.errorMessage,
+            hasMore: model.hasMore,
+            isLoadingMore: model.isLoadingMore,
+            contentRevision: model.contentRevision,
+            entranceGeneration: model.entranceGeneration,
+            entrancePrefix: "favorite",
+            animationSource: .favorites,
+            refresh: refresh,
+            canRefresh: canRefresh,
+            refreshAccessibilityTitle: "刷新收藏夹内容",
+            emptyTitle: "收藏夹是空的",
+            emptySymbol: "star",
+            filteredEmptySymbol: "rectangle.slash",
+            initialFailureTitle: "内容加载失败",
+            paginationFailureTitle: "无法加载更多收藏视频",
+            menuRegistry: menuRegistry,
+            rowMenu: rowMenu,
+            isSelecting: $model.isSelecting,
+            selectedIDs: $model.selectedIDs,
+            isSelectionDisabled: busy,
+            isSelectionBusy: busy,
+            selectButtonIdentifier: "favorites.select",
+            confirmAlertTitle: "移出所选收藏？",
+            confirmActionTitle: { "移出 \($0) 项" },
+            confirmAlertMessage: { Text("将从「\(folder.title)」移出已选的 \($0) 个视频。") },
+            onRetryInitial: { Task { await model.reload(services: services, folder: folder) } },
+            onRetryPagination: { Task { await model.loadNextPage(services: services, folder: folder, refreshing: refresh.isRefreshing) } },
+            onAutoPaginate: { await model.loadMoreIfNeeded(services: services, folder: folder, refreshing: refresh.isRefreshing) },
+            onStartRefresh: startRefresh,
+            onConfirmBatchRemoval: { _ in
+                Task {
+                    let removed = await model.removeSelected(services: services, account: account, feedback: feedback, folder: folder, refreshing: refresh.isRefreshing)
+                    if removed > 0 { onMediaRemoved(removed) }
                 }
-            } else if !model.isLoading, !model.hasMore, visibleVideos.isEmpty {
-                ContentUnavailableView(
-                    model.items.isEmpty ? "收藏夹是空的" : "没有可显示的视频",
-                    systemImage: model.items.isEmpty ? "star" : "rectangle.slash"
-                )
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(visibleVideos) { media in
-                            row(media, loadsNextPage: paginationIDs.contains(media.id))
-                                .removalFillTransition()
-                        }
-                        if model.isLoadingMore || (model.hasMore && model.errorMessage == nil && !model.isSelecting) {
-                            LoadingTaskAnchor()
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .task(id: model.contentRevision) {
-                                    await model.loadMoreIfNeeded(services: services, folder: folder, refreshing: refresh.isRefreshing)
-                                }
-                        }
-                        if let errorMessage = model.errorMessage, !model.items.isEmpty {
-                            InlineLoadFailure(title: "无法加载更多收藏视频", message: errorMessage,
-                                              isRetryDisabled: model.isLoading || model.isLoadingMore) {
-                                Task { await model.loadNextPage(services: services, folder: folder, refreshing: refresh.isRefreshing) }
-                            }
-                        }
-                    }
-                    .background {
-                        ResolvedMenuInstaller(registry: menuRegistry, menu: rowMenu)
-                    }
-                    // 删除看源列表的身份：过滤只改可见行，不触发补位。翻页是末尾追加，同样不动画。
-                    .removalFill(ids: model.items.map(\.id), enabled: animatesExit, scope: .removalAndInlineRestore)
-                    // 与推荐页一致：松手后旧卡片淡出，新内容到了再换入。
-                    .opacity(animatesExit ? refresh.contentOpacity : 1)
-                    .allowsHitTesting(refresh.contentOpacity == 1)
-                    .background {
-                        ListPullRefresh(enabled: canRefresh, onRefresh: startRefresh)
-                    }
-                }
-                .scrollEdgeEffectHidden(!model.isSelecting, for: .bottom)
-                .scrollBounceBehavior(.always, axes: .vertical)
-                .accessibilityAction(named: "刷新收藏夹内容", startRefresh)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemGroupedBackground))
-        // 左缘一小条是触控死区：点击不生效，避免滑动返回时误触卡片。
-        .leftEdgeTapDeadZone()
+            },
+            rowContent: row
+        )
         .navigationTitle(folder.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if !visibleVideos.isEmpty || model.isSelecting {
-                ToolbarItem(placement: .topBarTrailing) {
-                    LibrarySelectionToolbarButton(
-                        isSelecting: model.isSelecting,
-                        isDisabled: model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
-                        identifier: "favorites.select"
-                    ) {
-                        model.isSelecting.toggle()
-                        model.selectedIDs = []
-                    }
-                }
-            }
-        }
-        .overlay {
-            if model.isLoading, model.items.isEmpty { LoadingTaskAnchor() }
-        }
         .task {
             if account.isLoggedIn { await model.loadIfNeeded(services: services, folder: folder) }
         }
-        .listEntrance(ids: visibleVideos.map { "favorite:\($0.id)" }, generation: model.entranceGeneration, source: .favorites)
         .onDisappear { refresh.reset(discard: model.discardStagedPage) }
         .resolvePortraitVideos(model.items, batchID: model.entranceGeneration, providesEntrance: false) {
             guard model.hasMore, model.errorMessage == nil else { return model.items }
             await model.loadNextPage(services: services, folder: folder, refreshing: refresh.isRefreshing)
             return model.items
-        }
-        .videoCardAnimationSource(.favorites)
-        .safeAreaBar(edge: .bottom) {
-            if model.isSelecting {
-                let selectableIDs = Set(visibleVideos.map(\.id))
-                LibrarySelectionBar(
-                    count: model.selectedIDs.count,
-                    totalCount: selectableIDs.count,
-                    isBusy: model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
-                    toggleAll: {
-                        AppHaptics.selection()
-                        if selectableIDs.isSubset(of: model.selectedIDs), !selectableIDs.isEmpty {
-                            model.selectedIDs.subtract(selectableIDs)
-                        } else {
-                            model.selectedIDs.formUnion(selectableIDs)
-                        }
-                    },
-                    done: { model.isSelecting = false; model.selectedIDs = [] }
-                ) {
-                    confirmsBatchRemoval = true
-                }
-            }
-        }
-        .alert("移出所选收藏？", isPresented: $confirmsBatchRemoval) {
-            Button("取消", role: .cancel) {}
-            Button("移出 \(model.selectedIDs.count) 项", role: .destructive) {
-                Task {
-                    let removed = await model.removeSelected(services: services, account: account, feedback: feedback, folder: folder, refreshing: refresh.isRefreshing)
-                    if removed > 0 { onMediaRemoved(removed) }
-                }
-            }
-        } message: {
-            Text("将从「\(folder.title)」移出已选的 \(model.selectedIDs.count) 个视频。")
         }
         .onChange(of: account.sessionID) { _, _ in
             model.reset()

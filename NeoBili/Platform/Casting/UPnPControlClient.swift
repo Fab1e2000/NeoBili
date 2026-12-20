@@ -29,8 +29,8 @@ final class UPnPControlClient: Sendable {
     func setAVTransportURI(device: CastDevice, mediaURL: URL, title: String, mimeType: String, isLive: Bool) async throws {
         let metadata = DLNAXMLCodec.buildDIDLMetadata(title: title, mediaURL: mediaURL, mimeType: mimeType, isLive: isLive)
         try await transport("SetAVTransportURI", device: device, arguments: [
-            ("CurrentURI", DLNAXMLCodec.escapeXML(mediaURL.absoluteString)),
-            ("CurrentURIMetaData", DLNAXMLCodec.escapeXML(metadata))
+            ("CurrentURI", mediaURL.absoluteString),
+            ("CurrentURIMetaData", metadata)
         ])
     }
 

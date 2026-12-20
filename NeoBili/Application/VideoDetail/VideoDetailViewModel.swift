@@ -368,11 +368,14 @@ final class VideoDetailViewModel {
         guard let detail, await checkReady(.like, isLoggedIn: isLoggedIn) else { return }
         defer { busyActions.remove(.like) }
 
+        let previousRelationLike = relation?.like
+        let previousRelationDislike = relation?.dislike
+        let previousLikeOverride = likeStore.overrideValue(for: .video(detail.aid))
+        let previousLikeCount = likeCount
         let wasLiked = displayedIsLiked
         let wasDisliked = relation?.isDisliked ?? false
         // 点赞和点踩互斥，界面上先按最终状态显示。
         apply(like: !wasLiked, dislike: wasLiked ? wasDisliked : false)
-        let previousLikeCount = likeCount
         likeCount = max(0, likeCount + (wasLiked ? -1 : 1))
         likeStore.setOverride(aid: detail.aid, liked: !wasLiked, sessionID: sessionID)
 
@@ -380,9 +383,9 @@ final class VideoDetailViewModel {
             try await sendLike(detail.aid, !wasLiked)
         } catch {
             guard likeStore.sessionID == sessionID, session.currentID() == appAccountSessionID else { return }
-            apply(like: wasLiked, dislike: wasDisliked)
+            restoreRelationFields(like: .some(previousRelationLike), dislike: .some(previousRelationDislike))
             likeCount = previousLikeCount
-            likeStore.setOverride(aid: detail.aid, liked: wasLiked, sessionID: sessionID)
+            likeStore.setOverride(.video(detail.aid), liked: previousLikeOverride, sessionID: sessionID)
             actionMessage = error.localizedDescription
         }
     }
@@ -391,10 +394,13 @@ final class VideoDetailViewModel {
         guard let detail, await checkReady(.dislike, isLoggedIn: isLoggedIn) else { return }
         defer { busyActions.remove(.dislike) }
 
+        let previousRelationLike = relation?.like
+        let previousRelationDislike = relation?.dislike
+        let previousLikeOverride = likeStore.overrideValue(for: .video(detail.aid))
+        let previousLikeCount = likeCount
         let wasDisliked = relation?.isDisliked ?? false
         let wasLiked = displayedIsLiked
         apply(like: wasDisliked ? wasLiked : false, dislike: !wasDisliked)
-        let previousLikeCount = likeCount
         // 点踩会顺带取消点赞，点赞数要跟着减。
         if !wasDisliked, wasLiked {
             likeCount = max(0, likeCount - 1)
@@ -406,11 +412,9 @@ final class VideoDetailViewModel {
                 expectedSessionID: appAccountSessionID)
         } catch {
             guard likeStore.sessionID == sessionID, session.currentID() == appAccountSessionID else { return }
-            apply(like: wasLiked, dislike: wasDisliked)
-            if !wasDisliked, wasLiked {
-                likeCount = previousLikeCount
-                likeStore.setOverride(aid: detail.aid, liked: wasLiked, sessionID: sessionID)
-            }
+            restoreRelationFields(like: .some(previousRelationLike), dislike: .some(previousRelationDislike))
+            likeCount = previousLikeCount
+            likeStore.setOverride(.video(detail.aid), liked: previousLikeOverride, sessionID: sessionID)
             actionMessage = error.localizedDescription
         }
     }
@@ -425,7 +429,8 @@ final class VideoDetailViewModel {
             return
         }
 
-        let previousCoin = relation?.coin ?? 0
+        let previousCoin = relation?.coin
+        let previousCoinCount = coinCount
         apply(coin: 1)
         coinCount += 1
 
@@ -436,8 +441,8 @@ final class VideoDetailViewModel {
             guard likeStore.sessionID == sessionID, session.currentID() == appAccountSessionID else { return }
             // 只还原投币这一项。整个 relation 覆盖回去的话，会把这期间
             // 其它按钮刚改好的状态一起抹掉。
-            apply(coin: previousCoin)
-            coinCount -= 1
+            restoreRelationFields(coin: .some(previousCoin))
+            coinCount = previousCoinCount
             actionMessage = error.localizedDescription
         }
     }
@@ -500,9 +505,13 @@ final class VideoDetailViewModel {
         guard let detail, await checkReady(.favorite, isLoggedIn: isLoggedIn) else { return }
         defer { busyActions.remove(.favorite) }
 
+        let previousFavorite = relation?.favorite
+        let previousFavoriteCount = favoriteCount
         let wasFavorited = relation?.isFavorited ?? false
         apply(favorite: false)
-        favoriteCount = max(0, favoriteCount - 1)
+        if wasFavorited {
+            favoriteCount = max(0, previousFavoriteCount - 1)
+        }
 
         do {
             try await services.library.unfavoriteEverywhere(aid: detail.aid)
@@ -511,8 +520,8 @@ final class VideoDetailViewModel {
             actionMessage = String(localized: "已取消收藏")
         } catch {
             guard likeStore.sessionID == sessionID, session.currentID() == appAccountSessionID else { return }
-            apply(favorite: wasFavorited)
-            favoriteCount += 1
+            restoreRelationFields(favorite: .some(previousFavorite))
+            favoriteCount = previousFavoriteCount
             actionMessage = error.localizedDescription
         }
     }
@@ -524,14 +533,15 @@ final class VideoDetailViewModel {
 
         guard !add.isEmpty || !remove.isEmpty else { return }
 
+        let previousFavorite = relation?.favorite
         let wasFavorited = relation?.isFavorited ?? false
         let previousCount = favoriteCount
         apply(favorite: willBeFavorited)
         // 收藏进多个收藏夹在计数上仍然只算一次收藏。
         if willBeFavorited, !wasFavorited {
-            favoriteCount += 1
+            favoriteCount = previousCount + 1
         } else if !willBeFavorited, wasFavorited {
-            favoriteCount -= 1
+            favoriteCount = max(0, previousCount - 1)
         }
 
         do {
@@ -545,7 +555,7 @@ final class VideoDetailViewModel {
             actionMessage = willBeFavorited ? String(localized: "已收藏") : String(localized: "已取消收藏")
         } catch {
             guard likeStore.sessionID == sessionID, session.currentID() == appAccountSessionID else { return }
-            apply(favorite: wasFavorited)
+            restoreRelationFields(favorite: .some(previousFavorite))
             favoriteCount = previousCount
             actionMessage = error.localizedDescription
         }
@@ -648,6 +658,24 @@ final class VideoDetailViewModel {
             like: like ?? current?.like,
             dislike: dislike ?? current?.dislike,
             coin: coin ?? current?.coin
+        )
+    }
+
+    /// 精确还原回滚前单字段的原始值（包括原本为 `nil` 的字段），不覆盖并发完成的非冲突字段。
+    private func restoreRelationFields(
+        like: Bool?? = nil,
+        dislike: Bool?? = nil,
+        favorite: Bool?? = nil,
+        coin: Int?? = nil,
+        attention: Bool?? = nil
+    ) {
+        guard let current = relation else { return }
+        relation = VideoRelation(
+            attention: { if let attention { return attention } else { return current.attention } }(),
+            favorite: { if let favorite { return favorite } else { return current.favorite } }(),
+            like: { if let like { return like } else { return current.like } }(),
+            dislike: { if let dislike { return dislike } else { return current.dislike } }(),
+            coin: { if let coin { return coin } else { return current.coin } }()
         )
     }
 }

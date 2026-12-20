@@ -29,6 +29,7 @@ public struct APIClient: Sendable {
     private let authentication: @Sendable () async -> DeviceIdentity.AuthenticatedRequestSnapshot
     private let appAuthentication: @Sendable () async -> DeviceIdentity.AppRequestAccount
     private let appHeaders: @Sendable (UUID) async throws -> [String: String]
+    private let onAuthFailure: (@Sendable () -> Void)?
 
     public init(transport: HTTPTransport,
          appEncoder: any AppRequestEncoding = AppRequestEncoder(),
@@ -36,7 +37,8 @@ public struct APIClient: Sendable {
          appAuthentication: @escaping @Sendable () async -> DeviceIdentity.AppRequestAccount,
          appHeaders: @escaping @Sendable (UUID) async throws -> [String: String],
          signWebParameters: @escaping @Sendable ([String: String]) async throws -> [String: String],
-         invalidateWebSigner: @escaping @Sendable () async -> Void = {}) {
+         invalidateWebSigner: @escaping @Sendable () async -> Void = {},
+         onAuthFailure: (@Sendable () -> Void)? = nil) {
         self.transport = transport
         self.signWebParameters = signWebParameters
         self.invalidateWebSigner = invalidateWebSigner
@@ -44,6 +46,7 @@ public struct APIClient: Sendable {
         self.authentication = authentication
         self.appAuthentication = appAuthentication
         self.appHeaders = appHeaders
+        self.onAuthFailure = onAuthFailure
     }
 
     /// 在实际读取 App 凭据时校验调用方绑定的会话；不能在异步调度之后
@@ -164,25 +167,68 @@ public struct APIClient: Sendable {
     /// into an empty placeholder and only the business code is checked.
     func post(
         path: String,
+        query: [String: String] = [:],
         form: [String: String] = [:],
         additionalHeaders: [String: String] = [:],
         expectedSessionID: UUID? = nil
     ) async throws {
-        let _: BiliEmptyData = try await post(path: path, form: form, additionalHeaders: additionalHeaders,
-                                            expectedSessionID: expectedSessionID)
+        let _: BiliEmptyData = try await post(
+            path: path,
+            query: query,
+            form: form,
+            additionalHeaders: additionalHeaders,
+            expectedSessionID: expectedSessionID
+        )
     }
 
     /// 同上，但把响应的 `data` 解出来。点赞这类接口会在 data 里回一段提示文案。
     func post<T: Decodable>(
         path: String,
+        query: [String: String] = [:],
         form: [String: String] = [:],
         additionalHeaders: [String: String] = [:],
         expectedSessionID: UUID? = nil
     ) async throws -> T {
-        try await postJSONBody(
+        try await performPost(
             path: path,
-            query: form,
+            query: query,
+            form: form,
             jsonBody: nil,
+            additionalHeaders: additionalHeaders,
+            expectedSessionID: expectedSessionID
+        )
+    }
+
+    /// 自动读取并校验同一份登录快照中的 CSRF（`bili_jct`）后发送表单 POST，消除各端点的空字符串 CSRF 模板代码。
+    func postAuthenticated(
+        path: String,
+        query: [String: String] = [:],
+        form: [String: String] = [:],
+        additionalHeaders: [String: String] = [:],
+        expectedSessionID: UUID? = nil
+    ) async throws {
+        let _: BiliEmptyData = try await postAuthenticated(
+            path: path,
+            query: query,
+            form: form,
+            additionalHeaders: additionalHeaders,
+            expectedSessionID: expectedSessionID
+        )
+    }
+
+    func postAuthenticated<T: Decodable>(
+        path: String,
+        query: [String: String] = [:],
+        form: [String: String] = [:],
+        additionalHeaders: [String: String] = [:],
+        expectedSessionID: UUID? = nil
+    ) async throws -> T {
+        try await performPost(
+            path: path,
+            query: query,
+            form: form,
+            jsonBody: nil,
+            requiresCSRF: true,
             additionalHeaders: additionalHeaders,
             expectedSessionID: expectedSessionID
         )
@@ -195,30 +241,107 @@ public struct APIClient: Sendable {
         path: String,
         query: [String: String] = [:],
         json: [String: Any],
-        additionalHeaders: [String: String] = [:]
+        additionalHeaders: [String: String] = [:],
+        expectedSessionID: UUID? = nil
     ) async throws {
-        let _: BiliEmptyData = try await postJSONBody(
+        let _: BiliEmptyData = try await postJSON(
             path: path,
             query: query,
-            jsonBody: json,
-            additionalHeaders: additionalHeaders
+            json: json,
+            additionalHeaders: additionalHeaders,
+            expectedSessionID: expectedSessionID
         )
     }
 
-    private func postJSONBody<T: Decodable>(
+    func postJSON<T: Decodable>(
+        path: String,
+        query: [String: String] = [:],
+        json: [String: Any],
+        additionalHeaders: [String: String] = [:],
+        expectedSessionID: UUID? = nil
+    ) async throws -> T {
+        try await performPost(
+            path: path,
+            query: query,
+            form: nil,
+            jsonBody: json,
+            additionalHeaders: additionalHeaders,
+            expectedSessionID: expectedSessionID
+        )
+    }
+
+    func postAuthenticatedJSON(
+        path: String,
+        query: [String: String] = [:],
+        includeCSRFInBody: Bool = false,
+        json: [String: Any],
+        additionalHeaders: [String: String] = [:],
+        expectedSessionID: UUID? = nil
+    ) async throws {
+        let _: BiliEmptyData = try await performPost(
+            path: path,
+            query: query,
+            form: nil,
+            jsonBody: json,
+            requiresCSRF: true,
+            injectCSRFIntoQuery: true,
+            injectCSRFIntoJSONBody: includeCSRFInBody,
+            additionalHeaders: additionalHeaders,
+            expectedSessionID: expectedSessionID
+        )
+    }
+
+    private func performPost<T: Decodable>(
         path: String,
         query: [String: String],
+        form: [String: String]?,
         jsonBody: [String: Any]?,
+        requiresCSRF: Bool = false,
+        injectCSRFIntoQuery: Bool = false,
+        injectCSRFIntoJSONBody: Bool = false,
         additionalHeaders: [String: String],
         expectedSessionID: UUID? = nil
     ) async throws -> T {
+        let identity = await authentication()
+        try Task.checkCancellation()
+        if let expectedSessionID,
+           (!identity.isLoggedIn || identity.sessionID != expectedSessionID) {
+            throw CancellationError()
+        }
+
+        var resolvedQuery = query
+        var resolvedForm = form
+        var resolvedJSON = jsonBody
+
+        if requiresCSRF {
+            guard identity.isLoggedIn, let csrf = identity.csrfToken, !csrf.isEmpty else {
+                if identity.isLoggedIn { notifyAuthFailureIfNeeded(for: nil) }
+                throw BiliAPIError.apiError(code: -101, message: String(localized: "账号未登录"))
+            }
+            if injectCSRFIntoQuery, resolvedQuery["csrf"] == nil {
+                resolvedQuery["csrf"] = csrf
+            }
+            if var bodyForm = resolvedForm, bodyForm["csrf"] == nil {
+                bodyForm["csrf"] = csrf
+                resolvedForm = bodyForm
+            }
+            if injectCSRFIntoJSONBody, var bodyJSON = resolvedJSON {
+                if bodyJSON["csrf"] == nil { bodyJSON["csrf"] = csrf }
+                if bodyJSON["csrf_token"] == nil { bodyJSON["csrf_token"] = csrf }
+                resolvedJSON = bodyJSON
+            }
+        }
+
         guard var components = URLComponents(
-            string: Self.baseURL.appendingPathComponent(path).absoluteString
+            url: Self.baseURL.appendingPathComponent(path),
+            resolvingAgainstBaseURL: false
         ) else {
             throw BiliAPIError.invalidURL
         }
-        if !query.isEmpty {
-            components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        if !resolvedQuery.isEmpty {
+            components.queryItems = resolvedQuery
+                .sorted { $0.key < $1.key }
+                .map { URLQueryItem(name: $0.key, value: $0.value) }
         }
         guard let url = components.url else {
             throw BiliAPIError.invalidURL
@@ -226,12 +349,6 @@ public struct APIClient: Sendable {
         var request = URLRequest(url: url)
         request.timeoutInterval = 10
         request.httpMethod = "POST"
-        let identity = await authentication()
-        try Task.checkCancellation()
-        if let expectedSessionID,
-           (!identity.isLoggedIn || identity.sessionID != expectedSessionID) {
-            throw CancellationError()
-        }
         request.httpShouldHandleCookies = false
         request.setValue(BiliHeaders.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(BiliHeaders.referer, forHTTPHeaderField: "Referer")
@@ -243,19 +360,32 @@ public struct APIClient: Sendable {
             request.setValue(value, forHTTPHeaderField: name)
         }
 
-        if let jsonBody,
-           JSONSerialization.isValidJSONObject(jsonBody),
-           let data = try? JSONSerialization.data(withJSONObject: jsonBody) {
+        if let resolvedJSON {
+            guard JSONSerialization.isValidJSONObject(resolvedJSON),
+                  let data = try? JSONSerialization.data(withJSONObject: resolvedJSON) else {
+                throw BiliAPIError.invalidURL
+            }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = data
         } else {
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            let bodyItems = (resolvedForm ?? [:])
+                .sorted { $0.key < $1.key }
+                .map { URLQueryItem(name: $0.key, value: $0.value) }
             var formComponents = URLComponents()
-            formComponents.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+            formComponents.queryItems = bodyItems
             request.httpBody = formComponents.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
         }
 
-        return try await perform(request)
+        let result: T = try await perform(request)
+        if let expectedSessionID {
+            let after = await authentication()
+            try Task.checkCancellation()
+            if !after.isLoggedIn || after.sessionID != expectedSessionID {
+                throw CancellationError()
+            }
+        }
+        return result
     }
 
     /// App GET 接口，照 PiliPlus 的账号拦截器：有 access_key 就带上，没有就按访客请求；
@@ -302,6 +432,7 @@ public struct APIClient: Sendable {
         }
         if let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
            let code = json["code"] as? Int, code != 0 {
+            if code == -101 { notifyAuthFailureIfNeeded(for: request.url) }
             throw BiliAPIError.apiError(code: code, message: "点击上报失败")
         }
     }
@@ -382,6 +513,9 @@ public struct APIClient: Sendable {
         do {
             let decoded = try JSONDecoder().decode(BiliResponse<T>.self, from: data)
             guard decoded.code == 0 else {
+                if decoded.code == -101 {
+                    notifyAuthFailureIfNeeded(for: request.url)
+                }
                 throw BiliAPIError.apiError(code: decoded.code, message: decoded.message)
             }
             guard let payload = decoded.data else {
@@ -401,6 +535,16 @@ public struct APIClient: Sendable {
             throw error
         } catch {
             throw BiliAPIError.decoding(error)
+        }
+    }
+
+    private func notifyAuthFailureIfNeeded(for url: URL?) {
+        // /nav 是 AccountStore 用来主动核验登录态的接口，跳过回调防止递归重入。
+        if url?.path.hasSuffix("/x/web-interface/nav") == true { return }
+        if let onAuthFailure {
+            onAuthFailure()
+        } else {
+            NotificationCenter.default.post(name: .runtimeAuthFailureDetected, object: nil)
         }
     }
 }

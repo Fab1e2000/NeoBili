@@ -110,8 +110,8 @@ final class NestedVideoZoomNavigationTests: XCTestCase {
         // 2. 进入视频 A 内的 UP 主主页，并登记 UP 主主页内的视频 B 卡片容器。
         store.setLayerHasSubpage(layer1ID, hasSubpage: true)
         let spaceCardView = VideoZoomSourceContainerView(frame: CGRect(x: 12, y: 220, width: 369, height: 104))
-        spaceCardView.homeSuperview = vc1.view
-        vc1.view.addSubview(spaceCardView)
+        spaceCardView.homeSuperview = window
+        window.addSubview(spaceCardView)
         vc1.childZoomSources.register(spaceCardView, for: "space-video-BV1VIDEOB")
 
         // 3. 点击 UP 主主页里的视频 B：挂起视频 A，压入第 2 层并以 UP 主卡片作为 zoom 来源。
@@ -220,5 +220,16 @@ final class NestedVideoZoomNavigationTests: XCTestCase {
         await waitUntil { nav.viewControllers.count == 1 }
         XCTAssertEqual(nav.viewControllers.count, 1)
         XCTAssertTrue(store.suspendedLayers.isEmpty)
+    }
+}
+
+
+/// Read the namespace from a mounted view so SwiftUI supplies a stable identity.
+struct ZoomNamespaceFixture: View {
+    @Namespace private var namespace
+    let capture: (Namespace.ID) -> Void
+    var body: some View {
+        let _ = capture(namespace)
+        Color.clear
     }
 }

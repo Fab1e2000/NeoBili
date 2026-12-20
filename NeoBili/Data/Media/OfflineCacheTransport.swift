@@ -32,6 +32,7 @@ final class BackgroundCacheTransport: NSObject, OfflineCacheTransport, URLSessio
         spool = directory.appendingPathComponent("Transfers", isDirectory: true)
         monitor = enabled ? NWPathMonitor() : nil
         super.init()
+        OfflineCacheRepository.cleanTransfersDirectory(in: directory)
         guard enabled else { return }
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1

@@ -4,11 +4,10 @@ import Foundation
 extension BiliAPI {
     /// 加入稍后再看。avid 和 bvid 给一个就行——搜索结果只有 bvid。
     func addWatchLater(aid: Int?, bvid: String?) async throws {
-        let csrf = await identity.csrfToken ?? ""
-        var form = ["csrf": csrf]
+        var form: [String: String] = [:]
         if let aid { form["aid"] = String(aid) }
         if let bvid { form["bvid"] = bvid }
-        try await client.post(path: "x/v2/history/toview/add", form: form)
+        try await client.postAuthenticated(path: "x/v2/history/toview/add", form: form)
     }
 
     func watchLaterPage(startKey: String, splitKey: String, expectedSessionID: UUID) async throws -> WatchLaterListPage {
@@ -21,10 +20,9 @@ extension BiliAPI {
 
     /// 移出稍后再看。
     func removeWatchLater(aid: Int, expectedSessionID: UUID? = nil) async throws {
-        let csrf = await identity.csrfToken ?? ""
-        try await client.post(
+        try await client.postAuthenticated(
             path: "x/v2/history/toview/del",
-            form: ["aid": String(aid), "csrf": csrf],
+            form: ["aid": String(aid)],
             expectedSessionID: expectedSessionID
         )
     }

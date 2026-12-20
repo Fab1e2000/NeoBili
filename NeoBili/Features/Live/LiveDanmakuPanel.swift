@@ -92,11 +92,29 @@ struct LiveDanmakuPanel: View {
     }
 }
 
+enum LiveDanmakuScrollPolicy {
+    static let nearBottomThreshold: CGFloat = 72
+
+    static func isNearBottom(
+        contentOffsetY: CGFloat,
+        contentHeight: CGFloat,
+        containerHeight: CGFloat,
+        bottomInset: CGFloat = 0,
+        threshold: CGFloat = nearBottomThreshold
+    ) -> Bool {
+        guard containerHeight > 0, contentHeight > containerHeight else { return true }
+        let maxOffset = contentHeight + bottomInset - containerHeight
+        return (maxOffset - contentOffsetY) <= threshold
+    }
+}
+
 /// Message arrival invalidates only the scrolling list, not its header and SC cards.
 private struct LiveDanmakuMessageList: View {
     let model: LiveDanmakuModel
     @AppStorage(DanmakuSettings.coloredEnabledKey) private var coloredEnabled = true
     @State private var position = ScrollPosition(edge: .bottom)
+    @State private var isPinnedToBottom = true
+    @State private var isUserScrolling = false
     @State private var lastScrollAt = Date.distantPast
     @State private var scrollTask: Task<Void, Never>?
 
@@ -111,14 +129,34 @@ private struct LiveDanmakuMessageList: View {
             }
             .padding(.bottom, 6)
         }
+        .onScrollPhaseChange { _, phase in
+            isUserScrolling = (phase == .interacting || phase == .decelerating)
+        }
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            LiveDanmakuScrollPolicy.isNearBottom(
+                contentOffsetY: geometry.contentOffset.y,
+                contentHeight: geometry.contentSize.height,
+                containerHeight: geometry.containerSize.height,
+                bottomInset: geometry.contentInsets.bottom
+            )
+        } action: { _, nearBottom in
+            if nearBottom {
+                isPinnedToBottom = true
+            } else if isUserScrolling {
+                isPinnedToBottom = false
+            }
+        }
         .onChange(of: model.messages.last?.id) { _, _ in
             scrollToLatest()
         }
-        .onAppear { scrollToLatest() }
+        .onAppear {
+            isPinnedToBottom = true
+            scrollToLatest(force: true)
+        }
         .onDisappear { scrollTask?.cancel(); scrollTask = nil }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        .defaultScrollAnchor(isPinnedToBottom ? .bottom : .top, for: .sizeChanges)
         .overlay {
             if model.messages.isEmpty {
                 VStack(spacing: 8) {
@@ -133,18 +171,20 @@ private struct LiveDanmakuMessageList: View {
         }
     }
 
-    /// 新消息始终跟随到底部；布局完成后执行，不因内容增长误判为用户离底。
-    private func scrollToLatest() {
+    /// 仅在用户本就停留在底部附近时自动跟随新弹幕；上滑回看历史弹幕时不强拉回底部。
+    private func scrollToLatest(force: Bool = false) {
+        guard force || isPinnedToBottom else { return }
         guard scrollTask == nil else { return }
         let delay = max(0, 0.15 - Date().timeIntervalSince(lastScrollAt))
         scrollTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(delay))
             await Task.yield()
             guard !Task.isCancelled else { return }
+            defer { scrollTask = nil }
+            guard force || isPinnedToBottom else { return }
             lastScrollAt = Date()
             // No trailing animation to compete with a continuous message burst.
             position.scrollTo(edge: .bottom)
-            scrollTask = nil
         }
     }
 

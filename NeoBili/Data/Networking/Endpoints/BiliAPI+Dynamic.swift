@@ -11,13 +11,11 @@ extension BiliAPI {
     }
 
     func submitDynamicVote(id: Int, options: [Int], voterMID: Int, dynamicID: String) async throws {
-        let csrf = await identity.csrfToken ?? ""
-        try await client.postJSON(
+        try await client.postAuthenticatedJSON(
             path: "x/vote/do_vote",
-            query: ["csrf": csrf],
+            includeCSRFInBody: true,
             json: ["vote_id": id, "votes": options, "voter_uid": voterMID,
-                   "status": 0, "op_bit": 0, "dynamic_id": Int(dynamicID) ?? 0,
-                   "csrf": csrf, "csrf_token": csrf]
+                   "status": 0, "op_bit": 0, "dynamic_id": Int(dynamicID) ?? 0]
         )
     }
 
@@ -106,10 +104,8 @@ extension BiliAPI {
     /// 该接口只认 JSON body：表单编码会报 4100001 参数错误。csrf 按惯例
     /// 放 query，body 里带 spmid（对齐 PiliPlus 的请求格式）。
     func likeDynamic(id: String, like: Bool) async throws {
-        let csrf = await identity.csrfToken ?? ""
-        try await client.postJSON(
+        try await client.postAuthenticatedJSON(
             path: "x/dynamic/feed/dyn/thumb",
-            query: ["csrf": csrf],
             json: [
                 "dyn_id_str": id,
                 "up": like ? 1 : 2,

@@ -38,10 +38,10 @@ extension BiliAPI {
 
     /// 删除单条观看历史，kid 使用「业务名_条目号」。
     func deleteHistory(kid: String, expectedSessionID: UUID? = nil) async throws {
-        let csrf = await identity.csrfToken ?? ""
-        try await client.post(
+        try await client.postAuthenticated(
             path: "x/v2/history/delete",
-            form: ["kid": kid, "jsonp": "jsonp", "csrf": csrf], expectedSessionID: expectedSessionID
+            form: ["kid": kid, "jsonp": "jsonp"],
+            expectedSessionID: expectedSessionID
         )
     }
 }

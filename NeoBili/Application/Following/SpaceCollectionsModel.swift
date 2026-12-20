@@ -52,175 +52,86 @@ final class SpacePagination<Item: Identifiable & Sendable> {
 
     typealias FetchPage = @MainActor (Int, Int) async throws -> Page
 
-    private(set) var items: [Item] = []
-    private(set) var generation = 0
-    var hasLoadedCurrentOrder: Bool { page > 0 }
-    private(set) var isLoading = false
-    private(set) var isLoadingMore = false
-    private(set) var hasMore = false
-    private(set) var errorMessage: String?
-    private(set) var paginationError: String?
-    var canLoadMore: Bool { hasMore && !isLoading && !isLoadingMore && stagedPage == nil }
+    private let state: PagedFeedState<Item, Int>
 
-    private var page = 0
-    @ObservationIgnored private var loadedCount = 0
-    @ObservationIgnored private var requestID = UUID()
-    private var stagedPage: Page?
-    @ObservationIgnored private var activeFetch: Task<Page, Error>?
-    @ObservationIgnored private var loadMoreTask: Task<Void, Never>?
-    @ObservationIgnored private var order: ((Item, Item) -> Bool)?
+    var items: [Item] { state.items }
+    var generation: Int { state.generation }
+    var hasLoadedCurrentOrder: Bool { state.cursor > 0 }
+    var isLoading: Bool { state.isLoading }
+    var isLoadingMore: Bool { state.isLoadingMore }
+    var hasMore: Bool { state.hasMore }
+    var errorMessage: String? { state.errorMessage }
+    var paginationError: String? { state.paginationError }
+    var canLoadMore: Bool { state.canLoadMore }
 
-    @ObservationIgnored private var seenIDs: Set<Item.ID> = []
-
-    init(afterPage: Int = 0, order: ((Item, Item) -> Bool)? = nil) {
-        self.order = order
-        page = afterPage
-        hasMore = afterPage > 0
+    init(
+        afterPage: Int = 0,
+        maxConsecutiveEmptyPages: Int = PagedFeedState<Item, Int>.defaultMaxConsecutiveEmptyPages,
+        order: ((Item, Item) -> Bool)? = nil
+    ) {
+        self.state = PagedFeedState(
+            initialCursor: afterPage,
+            hasMore: afterPage > 0,
+            hasLoaded: afterPage > 0,
+            maxConsecutiveEmptyPages: maxConsecutiveEmptyPages,
+            order: order
+        )
     }
 
     func reload(stopOnEmptyFailure: Bool = false, _ fetch: @escaping FetchPage) async {
-        _ = await loadFirstPage(staged: false, stopOnEmptyFailure: stopOnEmptyFailure, fetch)
+        _ = await state.loadFirstPage(
+            initialCursor: 0,
+            staged: false,
+            stopOnEmptyFailure: stopOnEmptyFailure
+        ) { currentPage, loadedCount in
+            let requested = currentPage + 1
+            let result = try await fetch(requested, loadedCount)
+            return .init(
+                items: result.items,
+                nextCursor: requested,
+                hasMore: result.hasMore,
+                rawItemCount: result.rawItemCount
+            )
+        }
     }
 
     func stageRefresh(_ fetch: @escaping FetchPage) async -> Bool {
-        await loadFirstPage(staged: true, fetch)
-    }
-
-    private func loadFirstPage(staged: Bool, stopOnEmptyFailure: Bool = false, _ fetch: @escaping FetchPage) async -> Bool {
-        guard !isLoading, stagedPage == nil, !Task.isCancelled else { return false }
-        let request = UUID()
-        requestID = request
-        loadMoreTask?.cancel()
-        loadMoreTask = nil
-        activeFetch?.cancel()
-        isLoadingMore = false
-        isLoading = true
-        errorMessage = nil
-        defer {
-            if requestID == request {
-                isLoading = false
-                activeFetch = nil
-            }
-        }
-        do {
-            let result = try await fetchPage(1, loadedCount: 0, using: fetch)
-            guard requestID == request, !Task.isCancelled else { return false }
-            stagedPage = result
-            if !staged { commitRefresh() }
-            return true
-        } catch {
-            guard requestID == request, !Task.isCancelled, !error.isCancellation else { return false }
-            if stopOnEmptyFailure && items.isEmpty { hasMore = false }
-            errorMessage = error.loadFailureDescription
-            return false
+        await state.loadFirstPage(initialCursor: 0, staged: true) { currentPage, loadedCount in
+            let requested = currentPage + 1
+            let result = try await fetch(requested, loadedCount)
+            return .init(
+                items: result.items,
+                nextCursor: requested,
+                hasMore: result.hasMore,
+                rawItemCount: result.rawItemCount
+            )
         }
     }
 
     func commitRefresh() {
-        guard let stagedPage else { return }
-        items = []
-        seenIDs.removeAll(keepingCapacity: true)
-        loadedCount = 0
-        page = 0
-        append(stagedPage)
-        paginationError = nil
-        generation += 1
-        self.stagedPage = nil
+        state.commitStagedRefresh()
     }
 
     func discardRefresh(cancellingLoad: Bool = true) {
-        stagedPage = nil
-        if cancellingLoad && isLoading {
-            requestID = UUID()
-            loadMoreTask?.cancel()
-            loadMoreTask = nil
-            activeFetch?.cancel()
-            activeFetch = nil
-            isLoading = false
-        }
+        state.discardStagedRefresh(cancellingLoad: cancellingLoad)
     }
 
     func resetForNewOrder(_ order: @escaping (Item, Item) -> Bool) {
-        discardRefresh()
-        requestID = UUID()
-        loadMoreTask?.cancel()
-        loadMoreTask = nil
-        activeFetch?.cancel()
-        activeFetch = nil
-        isLoadingMore = false
-        items = []
-        seenIDs.removeAll(keepingCapacity: true)
-        self.order = order
-        page = 0
-        loadedCount = 0
-        hasMore = false
-        errorMessage = nil
-        paginationError = nil
+        state.reset(cursor: 0, hasMore: false, hasLoaded: false, order: .some(order))
     }
 
     func loadMore(_ fetch: @escaping FetchPage) async {
-        guard canLoadMore, !Task.isCancelled else { return }
-        let request = requestID
-        isLoadingMore = true
-        paginationError = nil
-        // 尾行滑出视口时会取消其 SwiftUI `.task`，分页任务由模型独立持有，
-        // 仅在刷新、切换排序或重置时取消，避免快速滚动导致后续尾行撞上 isLoadingMore 而永久停滞。
-        let task = Task { [weak self] in
-            guard let self else { return }
-            await self.performLoadMore(request: request, fetch: fetch)
+        await state.loadMore { currentPage, loadedCount in
+            let nextPage = currentPage + 1
+            let result = try await fetch(nextPage, loadedCount)
+            return .init(
+                items: result.items,
+                nextCursor: nextPage,
+                hasMore: result.hasMore,
+                rawItemCount: result.rawItemCount,
+                reportedPageNumber: result.number,
+                expectedPageNumber: nextPage
+            )
         }
-        loadMoreTask = task
-        await task.value
-    }
-
-    private func performLoadMore(request: UUID, fetch: @escaping FetchPage) async {
-        defer {
-            if requestID == request {
-                isLoadingMore = false
-                activeFetch = nil
-                loadMoreTask = nil
-            }
-        }
-
-        // 整页被跳过或只有重复项时，继续请求下一页，因为没有新行能触发翻页。
-        let previousCount = items.count
-        do {
-            repeat {
-                try Task.checkCancellation()
-                let nextPage = page + 1
-                let result = try await fetchPage(nextPage, loadedCount: loadedCount, using: fetch)
-                guard requestID == request, !Task.isCancelled else { return }
-                if let reportedPage = result.number, reportedPage > 0, reportedPage != nextPage {
-                    // 服务端重复返回旧页时不再推进本地游标。
-                    hasMore = false
-                    return
-                }
-                append(result)
-            } while hasMore && items.count == previousCount
-        } catch {
-            guard requestID == request, !Task.isCancelled, !error.isCancellation else { return }
-            paginationError = error.loadFailureDescription
-        }
-    }
-
-    private func fetchPage(_ page: Int, loadedCount: Int, using fetch: @escaping FetchPage) async throws -> Page {
-        let task = Task {
-            try Task.checkCancellation()
-            return try await fetch(page, loadedCount)
-        }
-        activeFetch = task
-        return try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: {
-            task.cancel()
-        }
-    }
-
-    private func append(_ result: Page) {
-        items.append(contentsOf: result.items.filter { seenIDs.insert($0.id).inserted })
-        if let order { items.sort(by: order) }
-        page += 1
-        loadedCount += result.rawItemCount
-        hasMore = result.hasMore
     }
 }

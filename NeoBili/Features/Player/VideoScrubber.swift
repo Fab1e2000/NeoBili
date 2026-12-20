@@ -27,12 +27,17 @@ struct VideoScrubber: View {
     var previewVideo: VideoPreviewID? = nil
     var chapters: [VideoChapter] = []
     let onEditingChanged: (Bool) -> Void
+    @Environment(NowPlayingStore.self) private var nowPlaying: NowPlayingStore?
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var isEditing = false
     @State private var draft: Double = 0
 
     private var total: Double { duration.isFinite && duration > 0 ? duration : 1 }
     private func clamped(_ value: Double) -> Double { value.isFinite ? min(max(value, 0), total) : 0 }
+    static func bufferedFraction(buffered: Double, duration: Double) -> CGFloat {
+        guard buffered.isFinite, buffered > 0, duration.isFinite, duration > 0 else { return 0 }
+        return CGFloat(min(max(buffered / duration, 0), 1))
+    }
 
     var body: some View {
         Slider(value: Binding(
@@ -56,6 +61,17 @@ struct VideoScrubber: View {
         .controlSize(.small)
         .tint(.white)
         .frame(height: 48)
+        .background {
+            let fraction = Self.bufferedFraction(buffered: buffered, duration: duration)
+            if fraction > 0 {
+                ScrubberBufferedTrack(
+                    fraction: fraction,
+                    isEditing: isEditing,
+                    layoutDirection: layoutDirection
+                )
+                .equatable()
+            }
+        }
         .overlay {
             if !chapters.isEmpty, duration.isFinite, duration > 0 {
                 let currentPosition = isEditing ? draft : clamped(position)
@@ -75,6 +91,18 @@ struct VideoScrubber: View {
             return VideoScrubPreviewPosition(bounds: anchor, video: previewVideo, seconds: draft, duration: total)
         }
         .contentShape(Rectangle())
+        .onChange(of: nowPlaying?.isVideoPageInteractionInProgress) { _, interacting in
+            if interacting == true, isEditing {
+                isEditing = false
+                onEditingChanged(false)
+            }
+        }
+        .onDisappear {
+            if isEditing {
+                isEditing = false
+                onEditingChanged(false)
+            }
+        }
         .accessibilityLabel("播放进度")
         .accessibilityIdentifier("player.scrubber")
         .accessibilityValue(String(localized: "\(PlaybackTime.text(isEditing ? draft : position))，共 \(PlaybackTime.text(duration))"))
@@ -105,6 +133,27 @@ private struct ScrubberChapterMarkers: View, Equatable {
                     context.fill(Path(roundedRect: marker, cornerRadius: 0.75), with: .color(.white.opacity(0.90)))
                 }
             }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct ScrubberBufferedTrack: View, Equatable {
+    let fraction: CGFloat
+    let isEditing: Bool
+    let layoutDirection: LayoutDirection
+
+    var body: some View {
+        Canvas { context, size in
+            let inset: CGFloat = isEditing ? 9 : 3
+            let trackWidth = max(0, size.width - inset * 2)
+            let filledWidth = trackWidth * min(max(fraction, 0), 1)
+            guard filledWidth > 0.5 else { return }
+            let trackHeight: CGFloat = isEditing ? 5.5 : 3.5
+            let x = layoutDirection == .rightToLeft ? size.width - inset - filledWidth : inset
+            let rect = CGRect(x: x, y: (size.height - trackHeight) / 2, width: filledWidth, height: trackHeight)
+            context.fill(Path(roundedRect: rect, cornerRadius: trackHeight / 2), with: .color(.white.opacity(0.28)))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

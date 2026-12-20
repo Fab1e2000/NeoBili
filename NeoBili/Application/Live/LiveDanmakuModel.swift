@@ -116,8 +116,11 @@ final class LiveDanmakuModel {
         stop()
         roomID = newRoomID
         connectGeneration += 1
-        stream.start(roomID: newRoomID) { [weak self] event in self?.receive(event) }
         let generation = connectGeneration
+        stream.start(roomID: newRoomID) { [weak self] event in
+            guard let self, self.connectGeneration == generation else { return }
+            self.receive(event, generation: generation)
+        }
         historyTask = Task { await loadSuperChats(roomID: newRoomID, generation: generation) }
     }
 
@@ -152,7 +155,10 @@ final class LiveDanmakuModel {
 
     // MARK: - 连接
 
-    func receive(_ event: LiveDanmakuEvent) {
+    func receive(_ event: LiveDanmakuEvent, generation: Int? = nil) {
+        if let generation {
+            guard roomID > 0, generation == connectGeneration else { return }
+        }
         switch event {
         case .connection(let state): connection = state
         case .popularity(let value): popularity = value
@@ -187,9 +193,11 @@ final class LiveDanmakuModel {
             pendingMessages.removeFirst(pendingMessages.count - Self.messageTrimmedCount)
         }
         guard messageFlushTask == nil else { return }
+        let generation = connectGeneration
         messageFlushTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            self?.flushMessages()
+            guard let self, self.connectGeneration == generation else { return }
+            self.flushMessages()
         }
     }
 

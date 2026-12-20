@@ -183,8 +183,8 @@ struct LiveRoomIntroductionCard: View {
 
 enum LiveRoomText {
     private static let cache = Mutex<[String: String?]>([:])
-    private static let brRegex = try! NSRegularExpression(pattern: #"<br\s*/?>"#, options: .caseInsensitive)
-    private static let tagRegex = try! NSRegularExpression(pattern: #"<[^>]+>"#)
+    private static let brRegex = try? NSRegularExpression(pattern: #"<br\s*/?>"#, options: .caseInsensitive)
+    private static let tagRegex = try? NSRegularExpression(pattern: #"<[^>]+>"#)
 
     static func readable(_ html: String?) -> String? {
         guard let html, !html.isEmpty else { return nil }
@@ -197,14 +197,10 @@ enum LiveRoomText {
                 result = trimmed.isEmpty ? nil : trimmed
             } else {
                 let mutable = NSMutableString(string: prefix)
-                brRegex.replaceMatches(in: mutable, range: NSRange(location: 0, length: mutable.length), withTemplate: "\n")
-                tagRegex.replaceMatches(in: mutable, range: NSRange(location: 0, length: mutable.length), withTemplate: "")
-                let text = (mutable as String)
-                    .replacingOccurrences(of: "&nbsp;", with: " ")
-                    .replacingOccurrences(of: "&amp;", with: "&")
-                    .replacingOccurrences(of: "&lt;", with: "<")
-                    .replacingOccurrences(of: "&gt;", with: ">")
-                    .replacingOccurrences(of: "&quot;", with: "\"")
+                brRegex?.replaceMatches(in: mutable, range: NSRange(location: 0, length: mutable.length), withTemplate: "\n")
+                tagRegex?.replaceMatches(in: mutable, range: NSRange(location: 0, length: mutable.length), withTemplate: "")
+                let text = CommentTextEntities.decode(mutable as String)
+                    .replacingOccurrences(of: "\u{00A0}", with: " ")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 result = text.isEmpty ? nil : text
             }

@@ -65,13 +65,21 @@ struct GeetestView: View {
         func makeWebView() -> WKWebView {
             let configuration = WKWebViewConfiguration()
             configuration.websiteDataStore = .nonPersistent()
-            configuration.userContentController.add(self, name: "geetest")
+            configuration.userContentController.add(WeakScriptMessageHandler(self), name: "geetest")
             let web = WKWebView(frame: .zero, configuration: configuration)
             web.navigationDelegate = self
             web.isOpaque = false
             web.backgroundColor = .systemBackground
             web.scrollView.backgroundColor = .systemBackground
             return web
+        }
+
+        static func dismantle(_ webView: WKWebView, coordinator: Coordinator) {
+            coordinator.cancel()
+            webView.stopLoading()
+            webView.navigationDelegate = nil
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: "geetest")
+            webView.configuration.userContentController.removeAllUserScripts()
         }
 
         func beginLoading(timeout: Duration = .seconds(35)) {
@@ -135,7 +143,7 @@ struct GeetestView: View {
         // JSON encoding also protects quotes/newlines in server-supplied challenge values.
         let settings: [String: Any] = ["gt": gt, "challenge": challenge, "product": "bind", "https": true,
             "offline": false, "new_captcha": true, "width": "300px", "lang": language, "timeout": 30_000]
-        let data = try! JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys])
+        let data = (try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys])) ?? Data("{}".utf8)
         let config = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "<", with: "\\u003c")
         // Regression runs use an injected local SDK fixture, never the public CAPTCHA service.
         let sdk = RuntimePolicy.isRegression ? "" : """
@@ -213,9 +221,19 @@ private struct GeetestWebContent: UIViewRepresentable {
     }
     func updateUIView(_ view: WKWebView, context: Context) {}
     static func dismantleUIView(_ view: WKWebView, coordinator: GeetestView.Coordinator) {
-        coordinator.cancel()
-        view.stopLoading()
-        view.navigationDelegate = nil
-        view.configuration.userContentController.removeScriptMessageHandler(forName: "geetest")
+        GeetestView.Coordinator.dismantle(view, coordinator: coordinator)
+    }
+}
+
+/// 打破 `WKUserContentController -> WKScriptMessageHandler` 的强引用环，确保未触发 dismantle 时也不会泄漏 Coordinator。
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private weak var target: (any WKScriptMessageHandler)?
+
+    init(_ target: any WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
     }
 }

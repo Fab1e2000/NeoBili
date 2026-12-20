@@ -23,7 +23,7 @@ public struct ApplicationServices: Sendable {
 
     public init(
         currentAppBuvid: @escaping @Sendable () async -> String = { "" },
-        exportDiagnostics: @escaping @Sendable () async throws -> URL = { throw ServiceError.unconfigured("exportDiagnostics") },
+        exportDiagnostics: @escaping @Sendable () async throws -> URL = ServiceError.unconfiguredOp("exportDiagnostics"),
         telemetry: TelemetryService = TelemetryService(),
         authentication: AuthenticationService = AuthenticationService(),
         session: SessionService,
@@ -60,9 +60,55 @@ public struct ApplicationServices: Sendable {
     }
 }
 
+public struct LinkService: Sendable {
+    public var resolve: @Sendable (URL) async throws -> URL?
+
+    public init(resolve: @escaping @Sendable (URL) async throws -> URL? = ServiceError.unconfiguredOp("Links.resolve")) {
+        self.resolve = resolve
+    }
+}
+
+public enum RuntimePolicy {
+    public static var isRegression: Bool {
+        #if NEOBILI_REGRESSION
+        true
+        #else
+        false
+        #endif
+    }
+}
+
 public enum ServiceError: LocalizedError {
     case unconfigured(String)
     public var errorDescription: String? {
         switch self { case .unconfigured(let operation): "Service not configured: \(operation)" }
+    }
+
+    public static func unconfiguredOp<R>(_ name: String) -> @Sendable () async throws -> R {
+        { throw ServiceError.unconfigured(name) }
+    }
+    public static func unconfiguredOp<A, R>(_ name: String) -> @Sendable (A) async throws -> R {
+        { _ in throw ServiceError.unconfigured(name) }
+    }
+    public static func unconfiguredOp<A, B, R>(_ name: String) -> @Sendable (A, B) async throws -> R {
+        { _, _ in throw ServiceError.unconfigured(name) }
+    }
+    public static func unconfiguredOp<A, B, C, R>(_ name: String) -> @Sendable (A, B, C) async throws -> R {
+        { _, _, _ in throw ServiceError.unconfigured(name) }
+    }
+    public static func unconfiguredOp<A, B, C, D, R>(_ name: String) -> @Sendable (A, B, C, D) async throws -> R {
+        { _, _, _, _ in throw ServiceError.unconfigured(name) }
+    }
+    public static func unconfiguredOp<A, B, C, D, E, R>(_ name: String) -> @Sendable (A, B, C, D, E) async throws -> R {
+        { _, _, _, _, _ in throw ServiceError.unconfigured(name) }
+    }
+    public static func unconfiguredOp<A, B, C, D, E, F, R>(_ name: String) -> @Sendable (A, B, C, D, E, F) async throws -> R {
+        { _, _, _, _, _, _ in throw ServiceError.unconfigured(name) }
+    }
+    public static func unconfiguredSyncOp<A, B, R>(_ name: String) -> @Sendable (A, B) throws -> R {
+        { _, _ in throw ServiceError.unconfigured(name) }
+    }
+    public static func unconfiguredSyncOp<A, B, C, D, R>(_ name: String) -> @Sendable (A, B, C, D) throws -> R {
+        { _, _, _, _ in throw ServiceError.unconfigured(name) }
     }
 }

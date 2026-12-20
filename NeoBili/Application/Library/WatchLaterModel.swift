@@ -29,7 +29,8 @@ final class WatchLaterModel {
     var errorMessage: String? { list.errorMessage }
     var entranceGeneration: Int { list.entranceGeneration }
     var contentRevision: Int { list.contentRevision }
-    var selectedIDs: Set<Int> {
+    var progressRevision: Int { list.progressRevision }
+    var selectedIDs: Set<WatchLaterItem.ID> {
         get { list.selectedIDs }
         set { list.selectedIDs = newValue }
     }
@@ -125,11 +126,14 @@ final class WatchLaterModel {
         if selectedIDs.contains(item.id) { selectedIDs.remove(item.id) } else { selectedIDs.insert(item.id) }
     }
 
-    func remove(ids: Set<Int>, confirm: @MainActor () async -> Bool) async -> String? {
+    func remove(ids: Set<WatchLaterItem.ID>, confirm: @MainActor () async -> Bool) async -> String? {
         let session = client.session()
         guard owner == session else { return nil }
         return await list.removeBatch(ids: ids, canRemove: { $0.aid != nil },
             isCurrent: { ownsList(session) }, confirm: confirm,
-            write: { try await client.remove($0.id, session) })
+            write: { item in
+                guard let aid = item.aid else { return }
+                try await client.remove(aid, session)
+            })
     }
 }

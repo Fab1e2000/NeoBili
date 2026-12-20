@@ -4,7 +4,7 @@ import Foundation
 import AVFAudio
 
 extension ApplicationServices {
-    private static let liveCastBackend = LiveCastBackend()
+    private static let liveCastBackend = LiveCastBackend(offlineCache: OfflineCacheComposition.repository.service)
 
     static let live = makeLive(identity: .shared, client: .shared, session: AppNetwork.session,
                               diagnostics: .shared, network: .shared, recommendationSession: .shared,
@@ -43,7 +43,9 @@ extension ApplicationServices {
 }
 
 extension HomeFeedAccount {
-    static func current() async -> Self { await ApplicationServices.live.session.homeAccount() }
+    static func current() async -> Self {
+        return await ApplicationServices.live.session.homeAccount()
+    }
 }
 
 extension ApplicationServices {
@@ -70,7 +72,7 @@ extension PlaybackDependencies {
         relations: .shared,
         systemMedia: SystemNowPlayingCenter.shared,
         cachedDimension: { PortraitVideoStore.shared.dimension(bvid: $0, cid: $1) },
-        offlineProgress: PlaybackProgressStore(defaults: UserDefaults(suiteName: "neobili.offline-progress")!)
+        offlineProgress: PlaybackProgressStore.offline()
     )
 }
 

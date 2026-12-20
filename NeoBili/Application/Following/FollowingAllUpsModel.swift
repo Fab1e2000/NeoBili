@@ -7,15 +7,25 @@ import Observation
 @Observable
 final class FollowingAllUpsModel {
     typealias Loader = @Sendable (Int, Int) async throws -> FollowingsPage
-    private(set) var ups: [FollowedUp] = []
-    private(set) var isLoading = false
-    private(set) var errorMessage: String?
-    private(set) var hasMore = true
-    private var page = 0
+
+    private struct Cursor {
+        var page: Int
+        var signatures: Set<Set<Int>>
+        var knownMIDs: Set<Int>
+    }
+
+    private let state = PagedFeedState<FollowedUp, Cursor>(
+        initialCursor: Cursor(page: 0, signatures: [], knownMIDs: []),
+        hasMore: true
+    )
+
+    var ups: [FollowedUp] { state.items }
+    var isLoading: Bool { state.isLoading || state.isLoadingMore }
+    var errorMessage: String? { state.errorMessage }
+    var hasMore: Bool { state.hasMore }
+
     private let mid: Int
     private let loader: Loader
-    private var pageSignatures: Set<Set<Int>> = []
-    @ObservationIgnored private var knownMIDs: Set<Int> = []
 
     convenience init(mid: Int, services: ApplicationServices) {
         self.init(mid: mid) { mid, page in
@@ -35,65 +45,52 @@ final class FollowingAllUpsModel {
 
     func refresh() async {
         guard !isLoading, !Task.isCancelled else { return }
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
-        do {
-            try Task.checkCancellation()
-            let result = try await loader(mid, 1)
-            try Task.checkCancellation()
-            let signature = Set(result.ups.map(\.mid))
-            var seen = Set<Int>()
-            let fresh = result.ups.filter { seen.insert($0.mid).inserted }
-            page = 1
-            pageSignatures = signature.isEmpty ? [] : [signature]
-            knownMIDs = seen
-            ups = fresh
-            hasMore = !signature.isEmpty && fresh.count < result.total
-        } catch {
-            guard !Task.isCancelled, !error.isCancellation else { return }
-            errorMessage = error.loadFailureDescription
+        let mid = self.mid
+        let loader = self.loader
+        _ = await state.loadFirstPage(
+            initialCursor: Cursor(page: 0, signatures: [], knownMIDs: []),
+            staged: false
+        ) { cursor, _ in
+            try await Self.fetchBatch(mid: mid, from: cursor, loader: loader)
         }
     }
 
     func loadMoreIfNeeded(current up: FollowedUp, isLastVisible: Bool = false) async {
         guard (isLastVisible || up.mid == ups.last?.mid), errorMessage == nil, hasMore, !isLoading, !Task.isCancelled else { return }
-        // A tail cell can disappear and reappear while the page is in flight.
-        // Let the request finish even if SwiftUI cancels the cell's task.
-        let task = Task {
-            guard (isLastVisible || up.mid == ups.last?.mid), errorMessage == nil else { return }
-            await loadMore()
-        }
-        await task.value
+        await loadMore()
     }
 
     func loadMore() async {
-        guard hasMore, !isLoading, !Task.isCancelled else { return }
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
-        do {
-            // A shifting follow list can overlap page boundaries. Keep scanning
-            // duplicate-only pages without requiring the unchanged last cell to reappear.
-            while hasMore {
-                try Task.checkCancellation()
-                let result = try await loader(mid, page + 1)
-                try Task.checkCancellation()
-                page += 1
-                let signature = Set(result.ups.map(\.mid))
-                guard !signature.isEmpty, pageSignatures.insert(signature).inserted else {
-                    hasMore = false
-                    return
-                }
-                let additions = result.ups.filter { knownMIDs.insert($0.mid).inserted }
-                ups.append(contentsOf: additions)
-                hasMore = ups.count < result.total
-                if !additions.isEmpty { return }
-            }
-        } catch {
-            guard !Task.isCancelled, !error.isCancellation else { return }
-            errorMessage = error.loadFailureDescription
+        let mid = self.mid
+        let loader = self.loader
+        await state.loadMore(updatesErrorMessage: true) { cursor, _ in
+            try await Self.fetchBatch(mid: mid, from: cursor, loader: loader)
         }
+    }
+
+    private static func fetchBatch(
+        mid: Int,
+        from cursor: Cursor,
+        loader: Loader
+    ) async throws -> PagedFeedState<FollowedUp, Cursor>.PageBatch {
+        let nextPage = cursor.page + 1
+        let result = try await loader(mid, nextPage)
+        var signatures = cursor.signatures
+        var known = cursor.knownMIDs
+        let signature = Set(result.ups.map(\.mid))
+        guard !signature.isEmpty, signatures.insert(signature).inserted else {
+            return .init(
+                items: [],
+                nextCursor: Cursor(page: nextPage, signatures: signatures, knownMIDs: known),
+                hasMore: false
+            )
+        }
+        let additions = result.ups.filter { known.insert($0.mid).inserted }
+        return .init(
+            items: additions,
+            nextCursor: Cursor(page: nextPage, signatures: signatures, knownMIDs: known),
+            hasMore: known.count < result.total
+        )
     }
 }
 

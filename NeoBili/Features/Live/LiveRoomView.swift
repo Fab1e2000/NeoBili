@@ -22,8 +22,7 @@ struct LiveRoomView: View {
     @State private var controlsVisible = false
     @State private var controlsSafeAreaInsets = EdgeInsets()
     @State private var requestedQuality: Int?
-    @State private var hideTask: Task<Void, Never>?
-    @State private var keepsControlsForMenu = false
+    @State private var autoHide = PlayerControlsAutoHideController()
     @State private var isCastPickerPresented = false
     @State private var isShareSheetPresented = false
     @State private var manualCastTarget: CastSessionModel.HandoffTarget?
@@ -127,7 +126,7 @@ struct LiveRoomView: View {
         .onChange(of: voiceOverEnabled) { scheduleHide(afterInteraction: false) }
         .onChange(of: player.displayAspectRatio) { if isFullScreen { applyFullScreenOrientation() } }
         .onDisappear {
-            hideTask?.cancel()
+            autoHide.cancel()
             if !keepsPlaybackOnDismiss {
                 player.stop()
             }
@@ -229,7 +228,8 @@ struct LiveRoomView: View {
                     onBack: { if isFullScreen { toggleFullScreen() } else { if let onReturn { onReturn() } else { dismiss() } } },
                     onTogglePlayback: togglePlayback,
                     onToggleFullScreen: toggleFullScreen,
-                    onMenuInteraction: { hideTask?.cancel(); keepsControlsForMenu = true; controlsVisible = true },
+                    onMenuInteraction: { autoHide.beginMenuInteraction { controlsVisible = true } },
+                    onMenuDismiss: { autoHide.endMenuInteraction(canAutoHide: canAutoHideControls) { controlsVisible = false } },
                     menuElements: {
                         let isCastDisabled = player.isOffline || player.preferredCastCandidate() == nil
                         return [
@@ -346,7 +346,7 @@ struct LiveRoomView: View {
     }
 
     private func reconnect() {
-        keepsControlsForMenu = false
+        autoHide.clearMenuHold()
         controlsVisible = true
         player.requestLoad(quality: requestedQuality)
     }
@@ -370,13 +370,12 @@ struct LiveRoomView: View {
             orientation == .portrait ? .portrait : .landscape, owner: orientationOwner)
     }
 
+    private var canAutoHideControls: Bool {
+        controlsVisible && player.isPlaying && !voiceOverEnabled && !UIAccessibility.isVoiceOverRunning
+    }
+
     private func scheduleHide(afterInteraction: Bool = true) {
-        hideTask?.cancel()
-        if afterInteraction { keepsControlsForMenu = false }
-        guard !keepsControlsForMenu, controlsVisible, player.isPlaying, !voiceOverEnabled else { return }
-        hideTask = Task {
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled else { return }
+        autoHide.schedule(afterInteraction: afterInteraction, canAutoHide: canAutoHideControls) {
             controlsVisible = false
         }
     }

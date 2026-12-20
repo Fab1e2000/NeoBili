@@ -3,8 +3,6 @@ import SwiftUI
 
 /// 观看历史按游标分页；转场源挂在每张卡片的 Button 上。
 struct HistoryView: View {
-    /// 作为底部标签页的根页面挂载（不显示刷新按钮）。
-    var isTabRoot = false
     @Environment(\.applicationServices) private var services
     @Environment(AccountStore.self) private var account
     @Environment(\.videoPreparation) private var preparation
@@ -19,7 +17,6 @@ struct HistoryView: View {
     @State private var refresh = ListRefreshController()
     @State private var filterMemo = FilteredVideosMemo<HistoryItem>()
     @State private var menuRegistry = ResolvedMenuRegistry<String>()
-    @State private var confirmsBatchRemoval = false
 
     private var visibleItems: [HistoryItem] {
         filterMemo.videos(model.items, revision: model.contentRevision,
@@ -28,125 +25,56 @@ struct HistoryView: View {
 
     var body: some View {
         let visibleItems = visibleItems
-        let paginationIDs = Set(visibleItems.suffix(5).map(\.id))
-        Group {
-            if visibleItems.isEmpty, model.items.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering) {
-                LoadingTaskAnchor()
-            } else if let errorMessage = model.errorMessage, model.items.isEmpty {
-                ContentUnavailableView {
-                    Label("历史加载失败", systemImage: AppSymbol.loadFailure)
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("重试") { Task { await model.reload(services: services) } }
-                        .secondaryActionGlassStyle()
-                }
-            } else if !model.hasMore, visibleItems.isEmpty {
-                ContentUnavailableView(
-                    model.items.isEmpty ? "还没有观看记录" : "没有可显示的视频",
-                    systemImage: model.items.isEmpty ? AppSymbol.history : AppSymbol.filteredEmpty
-                )
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(visibleItems) { item in
-                            row(item, loadsNextPage: paginationIDs.contains(item.id))
-                                .removalFillTransition()
-                        }
-                        if model.isLoadingMore || (model.hasMore && model.errorMessage == nil && !model.isSelecting) {
-                            LoadingTaskAnchor()
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .task(id: model.contentRevision) {
-                                    await model.loadMoreIfNeeded(services: services, refreshing: refresh.isRefreshing)
-                                }
-                        }
-                        if let errorMessage = model.errorMessage, !model.items.isEmpty {
-                            InlineLoadFailure(title: "无法加载更多历史记录", message: errorMessage,
-                                              isRetryDisabled: model.isLoading || model.isLoadingMore) {
-                                Task { await model.loadNextPage(services: services, refreshing: refresh.isRefreshing) }
-                            }
-                        }
-                    }
-                    .background {
-                        ResolvedMenuInstaller(registry: menuRegistry, menu: rowMenu)
-                    }
-                    // 删除看源列表的身份：过滤只改可见行，不触发补位。翻页是末尾追加，同样不动画。
-                    .removalFill(ids: model.items.map(\.id), enabled: animatesExit, scope: .removalAndInlineRestore)
-                    // 与推荐页一致：松手后旧卡片淡出，新内容到了再换入。
-                    .opacity(animatesExit ? refresh.contentOpacity : 1)
-                    .allowsHitTesting(refresh.contentOpacity == 1)
-                    .background {
-                        ListPullRefresh(enabled: canRefresh, onRefresh: startRefresh)
-                    }
-                }
-                .scrollEdgeEffectHidden(!model.isSelecting, for: .bottom)
-                .scrollBounceBehavior(.always, axes: .vertical)
-                .accessibilityAction(named: "刷新历史记录", startRefresh)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemGroupedBackground))
-        // 左缘一小条是触控死区：点击不生效，避免滑动返回时误触卡片。
-        .leftEdgeTapDeadZone()
+        let busy = model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing
+        SelectableVideoList(
+            allItemIDs: model.items.map(\.id),
+            visibleItems: visibleItems,
+            hasPendingDimensions: model.items.hasPendingVideoDimensions(hidesPortraitVideos, filtering: filtering),
+            isInitialLoading: model.isLoading,
+            errorMessage: model.errorMessage,
+            hasMore: model.hasMore,
+            isLoadingMore: model.isLoadingMore,
+            contentRevision: model.contentRevision,
+            entranceGeneration: model.entranceGeneration,
+            entrancePrefix: "history",
+            animationSource: .history,
+            refresh: refresh,
+            canRefresh: canRefresh,
+            refreshAccessibilityTitle: "刷新历史记录",
+            emptyTitle: "还没有观看记录",
+            emptySymbol: AppSymbol.history,
+            filteredEmptySymbol: AppSymbol.filteredEmpty,
+            initialFailureTitle: "历史加载失败",
+            paginationFailureTitle: "无法加载更多历史记录",
+            menuRegistry: menuRegistry,
+            rowMenu: rowMenu,
+            isSelecting: $model.isSelecting,
+            selectedIDs: $model.selectedIDs,
+            isSelectionDisabled: busy,
+            isSelectionBusy: busy,
+            selectButtonIdentifier: "history.select",
+            removeBarTitle: "删除所选",
+            confirmAlertTitle: "删除所选历史记录？",
+            confirmActionTitle: { "删除 \($0) 项" },
+            confirmAlertMessage: { Text("将从历史记录中移除已选的 \($0) 个视频。") },
+            onRetryInitial: { Task { await model.reload(services: services) } },
+            onRetryPagination: { Task { await model.loadNextPage(services: services, refreshing: refresh.isRefreshing) } },
+            onAutoPaginate: { await model.loadMoreIfNeeded(services: services, refreshing: refresh.isRefreshing) },
+            onStartRefresh: startRefresh,
+            onConfirmBatchRemoval: { _ in
+                Task { await model.removeSelected(services: services, account: account, feedback: feedback, refreshing: refresh.isRefreshing) }
+            },
+            rowContent: row
+        )
         .navigationTitle("历史记录")
-        .toolbar {
-            if !visibleItems.isEmpty || model.isSelecting {
-                ToolbarItem(placement: .topBarTrailing) {
-                    LibrarySelectionToolbarButton(
-                        isSelecting: model.isSelecting,
-                        isDisabled: model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
-                        identifier: "history.select"
-                    ) {
-                        model.isSelecting.toggle()
-                        model.selectedIDs = []
-                    }
-                }
-            }
-        }
-        .overlay {
-            if model.isLoading, model.items.isEmpty { LoadingTaskAnchor() }
-        }
         .task {
             if account.isLoggedIn { await model.loadIfNeeded(services: services) }
         }
-        .listEntrance(ids: visibleItems.map { "history:\($0.id)" }, generation: model.entranceGeneration, source: .history)
         .onDisappear { refresh.reset(discard: model.discardStagedPage) }
         .resolvePortraitVideos(model.items, batchID: model.entranceGeneration, providesEntrance: false) {
             guard model.hasMore, model.errorMessage == nil else { return model.items }
             await model.loadNextPage(services: services, refreshing: refresh.isRefreshing)
             return model.items
-        }
-        .videoCardAnimationSource(.history)
-        .safeAreaBar(edge: .bottom) {
-            if model.isSelecting {
-                let selectableIDs = Set(visibleItems.map(\.id))
-                LibrarySelectionBar(
-                    count: model.selectedIDs.count,
-                    totalCount: selectableIDs.count,
-                    isBusy: model.isRemovingBatch || model.isLoading || model.isLoadingMore || refresh.isRefreshing,
-                    removeTitle: "删除所选",
-                    toggleAll: {
-                        AppHaptics.selection()
-                        if selectableIDs.isSubset(of: model.selectedIDs), !selectableIDs.isEmpty {
-                            model.selectedIDs.subtract(selectableIDs)
-                        } else {
-                            model.selectedIDs.formUnion(selectableIDs)
-                        }
-                    },
-                    done: { model.isSelecting = false; model.selectedIDs = [] }
-                ) {
-                    confirmsBatchRemoval = true
-                }
-            }
-        }
-        .alert("删除所选历史记录？", isPresented: $confirmsBatchRemoval) {
-            Button("取消", role: .cancel) {}
-            Button("删除 \(model.selectedIDs.count) 项", role: .destructive) {
-                Task { await model.removeSelected(services: services, account: account, feedback: feedback, refreshing: refresh.isRefreshing) }
-            }
-        } message: {
-            Text("将从历史记录中移除已选的 \(model.selectedIDs.count) 个视频。")
         }
         .onChange(of: account.sessionID) { _, _ in
             model.reset()

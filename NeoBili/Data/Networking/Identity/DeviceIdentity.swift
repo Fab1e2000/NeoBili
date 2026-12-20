@@ -147,11 +147,21 @@ public actor DeviceIdentity {
                                    accountID: cachedDedeUserID.flatMap(Int.init))
     }
 
-    func saveLogin(_ cookies: LoginModels.LoginCookies, accessKey: String?) async {
+    @discardableResult
+    func saveLogin(_ cookies: LoginModels.LoginCookies, accessKey: String?) async -> Bool {
+        guard accountPersistence.saveLegacyLogin(cookies, accessKey: accessKey) else { return false }
         let oldEpoch = cachedTelemetryEpoch ?? ""
-        replaceLoginCookies(sessdata: cookies.sessdata, biliJct: cookies.biliJct, dedeUserID: cookies.dedeUserID)
-        setAccessKey(accessKey)
+        discardRenewal()
+        credentialSessionID.withLock { $0 = UUID() }
+        replaceTelemetryEpoch(UUID().uuidString)
+        appSessionID = String(format: "%08x", UInt32.random(in: 0...UInt32.max))
+        cachedSessdata = cookies.sessdata
+        cachedBiliJct = cookies.biliJct
+        cachedDedeUserID = cookies.dedeUserID
+        cachedAccessKey = accessKey
+        needsAppCredentialMigration = false
         await ticketService?.invalidateAccount(prefix: oldEpoch + "|")
+        return true
     }
 
     /// 当前是否带着可用的登录凭据（只看本地有没有 Cookie，不验证有效性）。
@@ -347,24 +357,11 @@ public actor DeviceIdentity {
     /// 登录成功后写入凭据。SESSDATA 的值本来就是 URL 转义过的
     ///（含 %2C 等），原样存、原样发即可，不要再做一次编解码。
     func setLoginCookies(sessdata: String, biliJct: String, dedeUserID: String) async {
-        let oldEpoch = cachedTelemetryEpoch ?? ""
-        replaceLoginCookies(sessdata: sessdata, biliJct: biliJct, dedeUserID: dedeUserID)
-        await ticketService?.invalidateAccount(prefix: oldEpoch + "|")
+        await saveLogin(.init(sessdata: sessdata, biliJct: biliJct, dedeUserID: dedeUserID), accessKey: nil)
     }
 
     private func replaceTelemetryEpoch(_ value: String) {
         cachedTelemetryEpoch = accountPersistence.replaceTelemetryEpoch(value)
-    }
-
-    private func replaceLoginCookies(sessdata: String, biliJct: String, dedeUserID: String) {
-        discardRenewal()
-        credentialSessionID.withLock { $0 = UUID() }
-        replaceTelemetryEpoch(UUID().uuidString)
-        appSessionID = String(format: "%08x", UInt32.random(in: 0...UInt32.max))
-        cachedSessdata = sessdata
-        cachedBiliJct = biliJct
-        cachedDedeUserID = dedeUserID
-        accountPersistence.writeLegacyCookies(sessdata: sessdata, csrf: biliJct, accountID: dedeUserID)
     }
 
     /// App 登录返回的凭据；旧 Cookie-only 会话可缺少此值。

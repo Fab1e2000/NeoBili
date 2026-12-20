@@ -117,6 +117,7 @@ public struct FavMedia: Decodable, Identifiable, Hashable, Sendable, VideoDimens
     }
 
     public var isVideo: Bool { type == 2 }
+    public var formattedDuration: String { VideoDuration.formatted(seconds: duration ?? 0, emptyWhenNonPositive: true) }
 
     public var asVideoSummary: VideoSummary? {
         guard isVideo, let bvid, !bvid.isEmpty, let upper else { return nil }
@@ -225,6 +226,7 @@ public struct HistoryItem: Decodable, Identifiable, Hashable, Sendable, VideoDim
 
     /// 只展示普通视频稿件（business == "archive"）；直播/专栏等打不开详情页。
     public var isVideo: Bool { history.business == "archive" && history.bvid?.isEmpty == false }
+    public var formattedDuration: String { VideoDuration.formatted(seconds: duration ?? 0, emptyWhenNonPositive: true) }
 
     /// 删除历史的 kid 格式为「业务名_条目号」；条目号优先使用 kid，缺失时使用 history.oid。
     public var kidParam: String {
@@ -288,7 +290,21 @@ public struct WatchLaterItem: Decodable, Identifiable, Hashable, Sendable, Video
         }
     }
 
-    public var id: Int { aid ?? bvid.hashValue }
+    public var stableID: String {
+        if let bvid, !bvid.isEmpty { return bvid }
+        if let aid { return "av\(aid)" }
+        return "wl:\(cid ?? 0):\(addAt ?? 0):\(title)"
+    }
+
+    public var id: Int {
+        if let aid { return aid }
+        if let bvid, let decoded = VideoIdentifier.aid(bvid: bvid) { return decoded }
+        return VideoIdentifier.deterministicFallbackID(for: stableID)
+    }
+
+    public var formattedDuration: String {
+        VideoDuration.formatted(seconds: duration ?? 0, emptyWhenNonPositive: true)
+    }
 
     public var asVideoSummary: VideoSummary? {
         guard let bvid, !bvid.isEmpty else { return nil }
@@ -321,5 +337,34 @@ public struct WatchLaterItem: Decodable, Identifiable, Hashable, Sendable, Video
         public let mid: Int?
         public let name: String?
         public let face: String?
+    }
+}
+
+public struct WatchLaterListPage: Sendable {
+    public var items: [WatchLaterItem]
+    public var nextKey: String = ""
+    public var splitKey: String = ""
+    public var hasMore = false
+
+    public init(
+        items: [WatchLaterItem],
+        nextKey: String = "",
+        splitKey: String = "",
+        hasMore: Bool = false
+    ) {
+        self.items = items
+        self.nextKey = nextKey
+        self.splitKey = splitKey
+        self.hasMore = hasMore
+    }
+}
+
+public struct HomeFeedAccount: Equatable, Sendable {
+    public let accountID: Int?
+    public let hasAppCredential: Bool
+
+    public init(accountID: Int? = nil, hasAppCredential: Bool) {
+        self.accountID = accountID
+        self.hasAppCredential = hasAppCredential
     }
 }

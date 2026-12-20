@@ -47,16 +47,30 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
     var onCopyBvid: ((String) -> Void)? = nil
     var onOpenLink: ((URL) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.appThemeColor) private var themeColor
+    @Environment(\.appThemeUIAccentColor) private var uiAccentColor
+    @Environment(\.openURL) private var openURL
+    @Environment(\.commentTimeJump) private var commentTimeJump
 
     func makeUIView(context: Context) -> IntroductionView { IntroductionView() }
     func updateUIView(_ view: IntroductionView, context: Context) {
         view.configure(title: title, metadata: metadata, bvid: bvid,
                        description: desc, expanded: isExpanded, typeSize: typeSize,
-                       accentColor: UIColor(themeColor))
+                       accentColor: uiAccentColor)
         view.onToggle = onToggle
         view.onCopyBvid = onCopyBvid
-        view.onOpenLink = onOpenLink
+        if let onOpenLink {
+            view.onOpenLink = onOpenLink
+        } else {
+            let jump = commentTimeJump
+            let open = openURL
+            view.onOpenLink = { url in
+                if let seconds = CommentTimeLinks.seconds(from: url) {
+                    jump?(seconds)
+                } else {
+                    open(url)
+                }
+            }
+        }
     }
 
     /// 标题下方的信息行：播放 · 弹幕 · 发布时间。
@@ -84,9 +98,11 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
         private static let bodyParagraphSpacing: CGFloat = 8
         /// 标题字号，按 title3 的档位随动态字体缩放。
         private static let titlePointSize: CGFloat = 18
-        /// 元信息与展开箭头统一使用系统次级标签色，正文用 80% 主文字色。
+        /// 元信息与展开箭头统一使用系统次级标签色，正文用 80% 动态主文字色。
         private static let metadataColor = UIColor.secondaryLabel
-        private static let descriptionColor = UIColor.label.withAlphaComponent(0.8)
+        static let descriptionColor = UIColor { traits in
+            UIColor.label.resolvedColor(with: traits).withAlphaComponent(0.8)
+        }
 
         private final class HitExpandedCapsuleButton: UIButton {
             override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -103,8 +119,13 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
         private let bvidButton = HitExpandedCapsuleButton(type: .system)
         private var descriptionView: UITextView?
         private var bvidText = ""
+        private var rawDescriptionInput: String?
         private var descriptionText = ""
         private var accentColor: UIColor = AppTheme.current.uiAccentColor
+
+        var currentDescriptionAttributedText: NSAttributedString? {
+            descriptionView?.attributedText
+        }
         private var needsDescriptionUpdate = false
         private var typeSize: DynamicTypeSize?
         private var expanded = false
@@ -154,6 +175,10 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
             tap.cancelsTouchesInView = false
             tap.delegate = self
             addGestureRecognizer(tap)
+
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+                self.refreshDescriptionAppearanceForTraitChange()
+            }
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -175,7 +200,7 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
             let titleChanged = titleLabel.text != title
             let metadataChanged = metadataLabel.text != metadata
             let bvidChanged = bvidText != trimmedBvid
-            let descriptionChanged = descriptionText != description
+            let descriptionChanged = rawDescriptionInput != description
             let expandedChanged = self.expanded != expanded
             guard fontChanged || accentChanged || titleChanged || metadataChanged || bvidChanged || descriptionChanged || expandedChanged else {
                 return false
@@ -205,9 +230,12 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
                 updateBvidButton(typeSize: typeSize)
             }
             if descriptionChanged {
-                descriptionText = description
+                rawDescriptionInput = description
+                // 单遍解码 HTML 实体（如 `&amp;` -> `&`），既避免 `&amp;#34;` 二次解码，也让简介内带多参数的 URL 正常识别。
+                let decoded = CommentTextEntities.decode(description)
+                descriptionText = decoded
                 needsDescriptionUpdate = true
-                hasDescription = !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                hasDescription = !decoded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
             if fontChanged || titleChanged || metadataChanged
                 || previouslyHadDescription != hasDescription || previouslyHadBvid != hasBvid || bvidChanged {
@@ -319,6 +347,18 @@ struct NativeVideoIntroductionCard: UIViewRepresentable {
                 attributed.append(NSAttributedString(string: source.substring(from: cursor), attributes: baseAttributes))
             }
             view.attributedText = attributed
+        }
+
+        private func refreshDescriptionAppearanceForTraitChange() {
+            guard expanded, hasDescription, let view = descriptionView, let typeSize else { return }
+            let selectedRange = view.selectedRange
+            view.linkTextAttributes = [.foregroundColor: accentColor]
+            applyFormattedDescription(to: view, typeSize: typeSize)
+            if selectedRange.location != NSNotFound,
+               NSMaxRange(selectedRange) <= view.attributedText.length {
+                view.selectedRange = selectedRange
+            }
+            view.setNeedsDisplay()
         }
 
         private func measuredTitleHeight(lines: Int, width: CGFloat) -> CGFloat {

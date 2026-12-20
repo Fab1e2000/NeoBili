@@ -43,14 +43,37 @@ struct OfflineSubtitleMenu: View {
 struct OfflineSubtitleOverlay: View {
     let player: PlayerViewModel
     let controlsVisible: Bool
+
     var body: some View {
-        let track = player.offline?.subtitles.first { $0.id == player.selectedSubtitleID }
-        let text = track?.text(at: player.currentTime) ?? ""
+        if let selectedID = player.selectedSubtitleID,
+           let track = player.offline?.subtitles.first(where: { $0.id == selectedID }) {
+            OfflineSubtitleCueLeaf(
+                track: track,
+                controlsVisible: controlsVisible,
+                readTime: { player.currentTime }
+            )
+        }
+    }
+}
+
+/// 仅此叶子节点在启用字幕时订阅高频 `currentTime`，避免未开字幕或时间推进时重算上层页面。
+private struct OfflineSubtitleCueLeaf: View {
+    let track: OfflineSubtitleTrack
+    let controlsVisible: Bool
+    let readTime: @MainActor () -> Double
+
+    var body: some View {
+        let text = track.text(at: readTime())
         if !text.isEmpty {
-            Text(text).font(.app(.callout, weight: .medium)).multilineTextAlignment(.center)
-                .foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 4)
+            Text(text)
+                .font(.app(.callout, weight: .medium))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
                 .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
-                .padding(.horizontal, 16).padding(.bottom, controlsVisible ? 78 : 18)
+                .padding(.horizontal, 16)
+                .padding(.bottom, controlsVisible ? 78 : 18)
                 .allowsHitTesting(false)
         }
     }

@@ -22,11 +22,9 @@ private struct SpacePage: View {
     let up: FollowedUp
     private let services: ApplicationServices
 
-    @Environment(\.videoPreparation) private var preparation
     @Environment(NowPlayingStore.self) private var nowPlaying
     @Environment(AccountStore.self) private var account
     @Environment(ActionFeedback.self) private var feedback
-    @Environment(\.videoTransitionNamespace) private var videoTransition
     @Environment(\.searchTabNavigation) private var searchTabNavigation
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -412,7 +410,7 @@ private struct SpacePage: View {
             }
             .padding(.vertical, 20)
         } else if visibleVideos.isEmpty {
-            if let message = viewModel.videoPages.paginationError, !viewModel.videoPages.items.isEmpty {
+            if let message = viewModel.videoPages.paginationError {
                 InlineLoadFailure(title: "更多投稿加载失败", message: message,
                                   isRetryDisabled: viewModel.videoPages.isLoading) {
                     Task { await viewModel.loadReplacementPage() }
@@ -425,7 +423,7 @@ private struct SpacePage: View {
                         systemImage: "video.slash"
                     )
                 } actions: {
-                    if !viewModel.videoPages.items.isEmpty, viewModel.videoPages.canLoadMore {
+                    if viewModel.videoPages.canLoadMore {
                         Button("加载更多") { Task { await viewModel.loadReplacementPage() } }
                             .secondaryActionGlassStyle()
                     }
@@ -433,8 +431,27 @@ private struct SpacePage: View {
                 .padding(.vertical, 20)
             }
         } else {
-            ForEach(visibleVideos) { video in
-                Button {
+            PaginatedVideoList(items: visibleVideos, footer: PaginatedLoadMoreFooter(
+                    isLoadingMore: viewModel.videoPages.isLoadingMore,
+                    paginationError: viewModel.videoPages.paginationError,
+                    failureTitle: "更多投稿加载失败",
+                    isRetryDisabled: viewModel.videoPages.isLoading,
+                    showsManualLoadMore: viewModel.videoPages.canLoadMore,
+                    onLoadMore: { Task { await viewModel.loadReplacementPage() } }
+                )) { video, _ in
+                PaginatedVideoCardRow(
+                    bvid: video.bvid,
+                    aid: video.aid,
+                    coverURL: URL.biliSecure(video.pic),
+                    title: video.title,
+                    // 整页都是同一个 UP 的稿件，作者名那一行改放发布时间更有用。
+                    author: video.created > 0 ? video.created.biliRelativeTimeText : video.author,
+                    playCount: video.play,
+                    durationText: video.length,
+                    transitionSourceID: "space-video-\(video.bvid)",
+                    entranceIdentity: video.bvid,
+                    horizontalInset: SpaceHeaderLayout.horizontalInset
+                ) {
                     let route = VideoDetailRoute(
                         bvid: video.bvid,
                         cover: video.pic,
@@ -446,46 +463,13 @@ private struct SpacePage: View {
                         replyCount: video.comment
                     )
                     nowPlaying.open(route, from: "space-video-\(video.bvid)")
-                } label: {
-                    VideoListCard(
-                        coverURL: URL.biliSecure(video.pic),
-                        title: video.title,
-                        // 整页都是同一个 UP 的稿件，作者名那一行改放发布时间更有用。
-                        author: video.created > 0 ? video.created.biliRelativeTimeText : video.author,
-                        playCount: video.play,
-                        durationText: video.length
-                    )
                 }
-                .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
-                .contextMenu {
-                    CopyBvidMenuButton(bvid: video.bvid)
-                    WatchLaterMenuButton(aid: video.aid > 0 ? video.aid : nil, bvid: video.bvid)
-                }
-                .videoEntranceIdentity(video.bvid)
-                .videoTransitionSource("space-video-\(video.bvid)", in: videoTransition)
-                .padding(.horizontal, SpaceHeaderLayout.horizontalInset)
-                .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
                 .task(id: viewModel.videoPages.generation) {
                     await viewModel.loadMoreVideosIfNeeded(
                         current: video,
                         hidingKnownPortraitVideos: hidesPortraitVideos
                     )
                 }
-                // 空间投稿列表里没有 cid，预取要先取一次详情再取播放地址。
-                .task { await preparation.prefetchWhenSettled(bvid: video.bvid) }
-            }
-
-            if viewModel.videoPages.isLoadingMore {
-                LoadingTaskAnchor().padding()
-            } else if let message = viewModel.videoPages.paginationError {
-                InlineLoadFailure(title: "更多投稿加载失败", message: message,
-                                  isRetryDisabled: viewModel.videoPages.isLoading) {
-                    Task { await viewModel.loadReplacementPage() }
-                }
-            } else if viewModel.videoPages.canLoadMore {
-                Button("加载更多") { Task { await viewModel.loadReplacementPage() } }
-                    .secondaryActionGlassStyle()
-                    .padding()
             }
         }
     }
@@ -502,9 +486,16 @@ private struct SpacePage: View {
                 Task { await model.reload() }
             }
         } else if model.collections.isEmpty {
-            if list.hasLoadedCurrentOrder && !list.isLoading {
-                ContentUnavailableView("没有合集和系列", systemImage: "rectangle.stack")
-                    .padding(.vertical, 20)
+            if list.hasLoadedCurrentOrder && !list.isLoading && !list.isLoadingMore {
+                ContentUnavailableView {
+                    Label("没有合集和系列", systemImage: "rectangle.stack")
+                } actions: {
+                    if list.canLoadMore {
+                        Button("加载更多") { Task { await model.loadMore() } }
+                            .secondaryActionGlassStyle()
+                    }
+                }
+                .padding(.vertical, 20)
             } else {
                 LoadingTaskAnchor().padding(.vertical, 40)
             }
@@ -539,17 +530,14 @@ private struct SpacePage: View {
             .task(id: list.generation) { await model.loadMoreIfNeeded(current: collection) }
         }
 
-        if list.isLoadingMore {
-            LoadingTaskAnchor().padding()
-        } else if let message = list.paginationError {
-            InlineLoadFailure(title: "更多合集和系列加载失败", message: message, isRetryDisabled: list.isLoading) {
-                Task { await model.loadMore() }
-            }
-        } else if model.collections.isEmpty && list.canLoadMore {
-            Button("加载更多") { Task { await model.loadMore() } }
-                .secondaryActionGlassStyle()
-                .padding()
-        }
+        PaginatedLoadMoreFooter(
+            isLoadingMore: list.isLoadingMore,
+            paginationError: list.paginationError,
+            failureTitle: "更多合集和系列加载失败",
+            isRetryDisabled: list.isLoading,
+            showsManualLoadMore: !model.collections.isEmpty && list.canLoadMore,
+            onLoadMore: { Task { await model.loadMore() } }
+        )
     }
 
     // MARK: - 动态

@@ -8,8 +8,7 @@ extension BiliAPI {
     ///   - progress: 弹幕出现在视频里的时间（秒）。
     @discardableResult
     func shootDanmaku(cid: Int, bvid: String, message: String, progress: TimeInterval, mode: Int) async throws -> Int? {
-        let csrf = await identity.csrfToken ?? ""
-        let result: DanmakuPostResult = try await client.post(path: "x/v2/dm/post", form: [
+        let result: DanmakuPostResult = try await client.postAuthenticated(path: "x/v2/dm/post", form: [
             "type": "1",
             "oid": String(cid),
             "bvid": bvid,
@@ -20,8 +19,7 @@ extension BiliAPI {
             "fontsize": "25",
             "pool": "0",
             // 带上 rnd 时发送冷却是 5 秒，不带是 90 秒。
-            "rnd": String(Int(Date().timeIntervalSince1970 * 1_000_000)),
-            "csrf": csrf
+            "rnd": String(Int(Date().timeIntervalSince1970 * 1_000_000))
         ])
         return result.dmid
     }

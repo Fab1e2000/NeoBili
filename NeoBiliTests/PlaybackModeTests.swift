@@ -9,14 +9,19 @@ final class PlaybackModeTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        suiteName = "PlaybackModeTests-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)!
+        MainActor.assumeIsolated {
+            let name = "PlaybackModeTests-\(UUID().uuidString)"
+            suiteName = name
+            defaults = UserDefaults(suiteName: name)!
+        }
     }
 
     override func tearDown() {
-        defaults.removePersistentDomain(forName: suiteName)
-        defaults = nil
-        suiteName = nil
+        MainActor.assumeIsolated {
+            defaults.removePersistentDomain(forName: suiteName)
+            defaults = nil
+            suiteName = nil
+        }
         super.tearDown()
     }
 

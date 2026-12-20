@@ -9,9 +9,7 @@ struct SearchResultsView: View {
     let viewModel: SearchViewModel
     var onOpenVideo: (() -> Void)? = nil
 
-    @Environment(\.videoPreparation) private var preparation
     @Environment(NowPlayingStore.self) private var nowPlaying
-    @Environment(\.videoTransitionNamespace) private var videoTransition
     @Environment(\.videoFiltering) private var filtering
     @Environment(\.hidesPortraitVideos) private var hidesPortraitVideos
     @State private var filterMemo = FilteredVideosMemo<SearchResultItem>()
@@ -25,56 +23,36 @@ struct SearchResultsView: View {
         let visibleResults = self.visibleResults
         ScrollView {
             LazyVStack(spacing: 0) {
-                ForEach(visibleResults) { item in
-                    Group {
-                        Button {
-                            nowPlaying.open(
-                                VideoDetailRoute(
-                                    bvid: item.bvid,
-                                    cover: item.pic,
-                                    title: item.plainTitle,
-                                    artist: item.author, playbackEntry: .search,
-                                    dimension: item.dimension,
-                                    replyCount: item.review
-                                ),
-                                from: "search-\(item.bvid)"
-                            )
-                            onOpenVideo?()
-                        } label: {
-                            VideoListCard(
-                                coverURL: item.secureCoverURL,
+                PaginatedVideoList(items: visibleResults, footer: visibleResults.isEmpty ? nil : PaginatedLoadMoreFooter(
+                        isLoadingMore: false,
+                        paginationError: viewModel.loadMoreError,
+                        failureTitle: "无法加载更多搜索结果",
+                        onLoadMore: { Task { await viewModel.loadMore() } },
+                        automaticLoadID: viewModel.hasMore ? viewModel.pageNumber : nil,
+                        onAutomaticLoad: { await viewModel.loadMore() }
+                    )) { item, _ in
+                    PaginatedVideoCardRow(
+                        bvid: item.bvid,
+                        coverURL: item.secureCoverURL,
+                        title: item.plainTitle,
+                        author: item.author,
+                        playCount: item.play,
+                        durationText: item.duration,
+                        transitionSourceID: "search-\(item.bvid)",
+                        entranceIdentity: item.bvid
+                    ) {
+                        nowPlaying.open(
+                            VideoDetailRoute(
+                                bvid: item.bvid,
+                                cover: item.pic,
                                 title: item.plainTitle,
-                                author: item.author,
-                                playCount: item.play,
-                                durationText: item.duration
-                            )
-                        }
-                        .buttonStyle(CardPressStyle(cornerRadius: VideoListCardLayout.cardCornerRadius))
-                        // 搜索结果没有 avid，稍后再看接口用 bvid 也能加。
-                        .contextMenu {
-                            CopyBvidMenuButton(bvid: item.bvid)
-                            WatchLaterMenuButton(bvid: item.bvid)
-                        }
-                        // 与首页完全同款的转场源挂载（紧跟 buttonStyle）。
-                        .videoEntranceIdentity(item.bvid)
-                        .videoTransitionSource("search-\(item.bvid)", in: videoTransition)
-                        .padding(.horizontal, VideoListCardLayout.pageHorizontalInset)
-                        .padding(.vertical, VideoListCardLayout.cardVerticalSpacing)
-                        // 搜索结果里没有 cid，所以预取要先取一次详情再取播放地址。
-                        // 详情会一起缓存下来，进入视频页时不会重复请求。
-                        .task { await preparation.prefetchWhenSettled(bvid: item.bvid) }
-                    }
-                }
-                if !visibleResults.isEmpty {
-                    if let message = viewModel.loadMoreError {
-                        InlineLoadFailure(title: "无法加载更多搜索结果", message: message) {
-                            Task { await viewModel.loadMore() }
-                        }
-                    } else if viewModel.hasMore {
-                        LoadingTaskAnchor()
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .task(id: viewModel.pageNumber) { await viewModel.loadMore() }
+                                artist: item.author, playbackEntry: .search,
+                                dimension: item.dimension,
+                                replyCount: item.review
+                            ),
+                            from: "search-\(item.bvid)"
+                        )
+                        onOpenVideo?()
                     }
                 }
             }
@@ -96,7 +74,7 @@ struct SearchResultsView: View {
                         .secondaryActionGlassStyle()
                 }
             } else if visibleResults.isEmpty {
-                if viewModel.results.isEmpty {
+                if viewModel.results.isEmpty && !viewModel.hasMore && viewModel.loadMoreError == nil {
                     ContentUnavailableView.search(text: viewModel.submittedKeyword)
                 } else if let message = viewModel.loadMoreError {
                     ContentUnavailableView {

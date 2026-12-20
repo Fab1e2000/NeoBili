@@ -473,6 +473,7 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
             guard let self, self.interactionGeneration == generation else { return }
             if cancelled {
                 self.cancelEarlyMiniPlayerReveal()
+                self.cancelPostSettlementRestore()
             }
             if let active = self.activeVideoController, let controller, active !== controller {
                 return
@@ -802,9 +803,13 @@ final class VideoZoomPageController: UIHostingController<AnyView> {
             self.onInteractivePopCommitted?()
         }
         coordinator.animate(alongsideTransition: nil) { [weak self] context in
-            if let self, !self.isSuperseded, !context.isCancelled, !self.hasCommittedDismissal {
-                self.hasCommittedDismissal = true
-                self.onInteractivePopCommitted?()
+            if let self, !self.isSuperseded {
+                if context.isCancelled {
+                    self.hasCommittedDismissal = false
+                } else if !self.hasCommittedDismissal {
+                    self.hasCommittedDismissal = true
+                    self.onInteractivePopCommitted?()
+                }
             }
             self?.onInteractivePopEnded?(generation, context.isCancelled)
         }
@@ -859,6 +864,7 @@ private struct VideoPageEnvironmentBridge: ViewModifier {
             .environment(\.imageViewerFileAccess, source.imageViewerFileAccess)
             .environment(\.imageViewerMediaClient, source.imageViewerMediaClient)
             .environment(\.appThemeColor, source.appThemeColor)
+            .environment(\.appThemeUIAccentColor, source.appThemeUIAccentColor)
             .environment(\.appThemeFillColor, source.appThemeFillColor)
             .environment(\.tabContentOpacity, source.tabContentOpacity)
             .environment(\.isMinePresented, source.isMinePresented)

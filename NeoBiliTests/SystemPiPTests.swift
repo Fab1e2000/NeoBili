@@ -753,14 +753,16 @@ final class SystemPiPTests: XCTestCase {
         )
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
-        let rootController = UIHostingController(rootView: AnyView(Color.clear))
+        var namespace: Namespace.ID?
+        let rootController = UIHostingController(rootView: AnyView(ZoomNamespaceFixture { namespace = $0 }))
         window.rootViewController = rootController
         window.makeKeyAndVisible()
+        rootController.view.layoutIfNeeded()
         defer { window.isHidden = true }
 
         let cardView = VideoZoomSourceContainerView(frame: CGRect(x: 16, y: 120, width: 175, height: 150))
-        cardView.homeSuperview = rootController.view
-        rootController.view.addSubview(cardView)
+        cardView.homeSuperview = window
+        window.addSubview(cardView)
 
         let registry = VideoZoomSourceRegistry()
         registry.register(cardView, for: "card-return-zoom")
@@ -768,7 +770,7 @@ final class SystemPiPTests: XCTestCase {
         let coordinator = VideoZoomNavigationCoordinator(
             nowPlaying: store,
             zoomSources: registry,
-            namespace: Namespace().wrappedValue
+            namespace: try XCTUnwrap(namespace)
         )
         coordinator.rootController = rootController
 

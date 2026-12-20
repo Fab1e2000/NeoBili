@@ -7,7 +7,9 @@ extension AccountSessionClient {
             // Startup/foreground services renew independently of cached account restoration.
             return await identity.accountSnapshot()
         },
-        save: { await identity.saveLogin($0, accessKey: $1) },
+        save: {
+            guard await identity.saveLogin($0, accessKey: $1) else { throw AppLoginRenewal.Failure.storage }
+        },
         clear: { await identity.clearLoginCookies() },
         profile: client.myProfile,
         exchangeAppCredential: {

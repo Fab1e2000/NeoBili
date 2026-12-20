@@ -124,17 +124,25 @@ enum DLNAXMLCodec {
     }
 
     static func soapEnvelope(serviceType: String, action: String, arguments: [(String, String)]) -> String {
+        let safeServiceType = escapeXML(serviceType)
+        let safeAction = sanitizeXMLTagName(action)
         let bodyArgs = arguments.map { key, value in
-            "<\(key)>\(value)</\(key)>"
+            let safeKey = sanitizeXMLTagName(key)
+            return "<\(safeKey)>\(escapeXML(value))</\(safeKey)>"
         }.joined()
         return """
         <?xml version="1.0" encoding="utf-8"?>
         <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
         <s:Body>
-        <u:\(action) xmlns:u="\(serviceType)">\(bodyArgs)</u:\(action)>
+        <u:\(safeAction) xmlns:u="\(safeServiceType)">\(bodyArgs)</u:\(safeAction)>
         </s:Body>
         </s:Envelope>
         """
+    }
+
+    private static func sanitizeXMLTagName(_ raw: String) -> String {
+        let filtered = raw.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+        return filtered.isEmpty ? "Arg" : filtered
     }
 
     /// 格式化为 UPnP REL_TIME（HH:MM:SS）。

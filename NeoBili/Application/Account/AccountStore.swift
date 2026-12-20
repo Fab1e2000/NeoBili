@@ -28,6 +28,8 @@ final class AccountStore {
     private(set) var needsAppReauthorization = false
     private(set) var isExchangingAppCredential = false
     private(set) var appCredentialError: String?
+    // 仅冷启动时延后创建首页和直播页。后续登录不应卸载已有列表。
+    private(set) var hasRestoredLocalSession = false
     private(set) var isRestoringSession = true
     private(set) var isRefreshingProfile = false
     private(set) var sessionError: String?
@@ -40,22 +42,33 @@ final class AccountStore {
     private let relationStore: UserRelationStore
     private var refreshID = UUID()
     private var didStartRestoring = false
+    private var pendingAuthFailure = false
+    @ObservationIgnored private var authFailureCooldown: CooldownGate
     @ObservationIgnored private var profileRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var credentialObserver: AnyCancellable?
+    @ObservationIgnored private var authFailureObserver: AnyCancellable?
     @ObservationIgnored private var networkMonitor: NWPathMonitor?
     private static let profileKey = "neobili.cachedAccountProfile"
 
     init(client: AccountSessionClient = .live, defaults: UserDefaults = .standard,
          likeStore: VideoLikeStore = .shared, relationStore: UserRelationStore = .shared,
-         monitorNetwork: Bool = true) {
+         monitorNetwork: Bool = true,
+         authFailureCooldownInterval: TimeInterval = 5,
+         now: @escaping () -> Date = Date.init) {
         self.client = client
         self.defaults = defaults
         self.likeStore = likeStore
         self.relationStore = relationStore
+        self.authFailureCooldown = CooldownGate(interval: authFailureCooldownInterval, now: now)
         credentialObserver = NotificationCenter.default.publisher(for: .appCredentialStateDidChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in await self?.refreshAppCredentialState() }
+            }
+        authFailureObserver = NotificationCenter.default.publisher(for: .runtimeAuthFailureDetected)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in await self?.verifySessionAfterAuthFailure() }
             }
         if monitorNetwork {
             let monitor = NWPathMonitor()
@@ -79,7 +92,11 @@ final class AccountStore {
         let session = sessionID
         let snapshot = await client.credentials()
         guard sessionID == session else { return }
-        defer { if sessionID == session { isRestoringSession = false } }
+        defer {
+            if sessionID == session {
+                finishLocalSessionRestoration()
+            }
+        }
         guard snapshot.hasCredentials else {
             defaults.removeObject(forKey: Self.profileKey)
             return
@@ -93,9 +110,23 @@ final class AccountStore {
            cached.mid == snapshot.accountID {
             profile = cached
         }
-        isRestoringSession = false
+        finishLocalSessionRestoration()
         await refreshProfile()
+    }
 
+    /// 业务请求运行期遇到 `-101`（未登录 / Cookie 失效）时的防抖核验入口：
+    /// 强制通过 `/nav` 校验真实登录态；确认失效时清理僵尸登录态并置 `sessionExpired = true` 唤起 `AppAuthorizationRecovery`。
+    func verifySessionAfterAuthFailure() async {
+        if isRestoringSession || isRefreshingProfile {
+            pendingAuthFailure = true
+            return
+        }
+        guard isLoggedIn else { return }
+        guard authFailureCooldown.tryAcquire() else { return }
+        let session = sessionID
+        await refreshProfile()
+        guard sessionID == session, isLoggedIn else { return }
+        await refreshAppCredentialState()
     }
 
     /// Renewal can finish after account restoration; update the existing observed store.
@@ -119,7 +150,12 @@ final class AccountStore {
         let request = UUID()
         refreshID = request
         isRefreshingProfile = true
-        defer { if refreshID == request { isRefreshingProfile = false } }
+        defer {
+            if refreshID == request {
+                isRefreshingProfile = false
+                drainPendingAuthFailure()
+            }
+        }
         do {
             let payload = try await client.profile()
             guard sessionID == session, refreshID == request, !Task.isCancelled else { return }
@@ -150,18 +186,16 @@ final class AccountStore {
         }
     }
 
-    func completeLogin(_ cookies: LoginModels.LoginCookies, accessKey: String? = nil) async {
-        beginSessionChange()
+    func completeLogin(_ cookies: LoginModels.LoginCookies, accessKey: String? = nil) async throws {
         let session = sessionID
-        isRestoringSession = true
-        await client.save(cookies, accessKey)
-        guard sessionID == session else { return }
+        try await client.save(cookies, accessKey)
+        guard sessionID == session else { throw CancellationError() }
+        beginSessionChange()
         isLoggedIn = true
         accountID = Int(cookies.dedeUserID)
         hasAppCredential = accessKey?.isEmpty == false
+        finishLocalSessionRestoration()
         await startDetachedProfileRefresh().value
-        guard sessionID == session else { return }
-        isRestoringSession = false
     }
 
     /// 调用注入的凭据补授权操作。生产适配器提示短信授权；保留此入口供兼容调用与回归。
@@ -203,7 +237,7 @@ final class AccountStore {
             await startDetachedProfileRefresh().value
         } else if authorizationOnly {
             try await completeAppAuthorization(value.cookies, accessKey: value.accessKey, expectedSessionID: expectedSessionID)
-        } else { await completeLogin(value.cookies, accessKey: value.accessKey) }
+        } else { try await completeLogin(value.cookies, accessKey: value.accessKey) }
     }
 
     /// 补授权只保存同账号的 App token，不清 Cookie，也不切换账号。
@@ -234,6 +268,18 @@ final class AccountStore {
         sessionExpired = true
     }
 
+    private func finishLocalSessionRestoration() {
+        isRestoringSession = false
+        hasRestoredLocalSession = true
+        drainPendingAuthFailure()
+    }
+
+    private func drainPendingAuthFailure() {
+        guard pendingAuthFailure, !isRestoringSession, !isRefreshingProfile else { return }
+        pendingAuthFailure = false
+        Task { @MainActor [weak self] in await self?.verifySessionAfterAuthFailure() }
+    }
+
     /// 独立于登录弹窗视图生命周期的资料刷新任务：即使登录成功后弹窗立刻关闭，也不取消正在飞行的 nav 请求。
     private func startDetachedProfileRefresh() -> Task<Void, Never> {
         profileRefreshTask?.cancel()
@@ -250,8 +296,10 @@ final class AccountStore {
         profileRefreshTask = nil
         sessionID = UUID()
         refreshID = UUID()
+        authFailureCooldown.reset()
+        pendingAuthFailure = false
         isRefreshingProfile = false
-        isRestoringSession = false
+        finishLocalSessionRestoration()
         isLoggedIn = false
         accountID = nil
         hasAppCredential = false

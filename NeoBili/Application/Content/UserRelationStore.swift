@@ -5,20 +5,55 @@ import Foundation
 private final class UserRelationSlot {
     var overrideValue: Bool?
     var serverValue: Bool?
+    @ObservationIgnored var accessOrder: UInt64 = 0
+
+    var isEmptyDefault: Bool {
+        overrideValue == nil && serverValue == nil
+    }
 }
 
 /// 会话内的 UP 主关注关系共享中心，同步视频详情页、个人空间页与直播间的关注状态。
 @MainActor
 @Observable
 final class UserRelationStore {
+    static let defaultMaxEmptySlots = 256
+
     private(set) var sessionID = UUID()
+    private let maxEmptySlots: Int
     @ObservationIgnored private var slots: [Int: UserRelationSlot] = [:]
+    @ObservationIgnored private var accessCounter: UInt64 = 0
+
+    var slotCountForTesting: Int { slots.count }
+
+    init(maxEmptySlots: Int = UserRelationStore.defaultMaxEmptySlots) {
+        self.maxEmptySlots = max(16, maxEmptySlots)
+    }
 
     private func slot(for mid: Int) -> UserRelationSlot {
-        if let existing = slots[mid] { return existing }
+        accessCounter &+= 1
+        if let existing = slots[mid] {
+            existing.accessOrder = accessCounter
+            return existing
+        }
+        pruneEmptySlotsIfNeeded(allowingNewSlot: true)
         let created = UserRelationSlot()
+        created.accessOrder = accessCounter
         slots[mid] = created
         return created
+    }
+
+    private func pruneEmptySlotsIfNeeded(allowingNewSlot: Bool = false) {
+        let limit = allowingNewSlot ? max(1, maxEmptySlots - 1) : maxEmptySlots
+        let emptyMIDs = slots.compactMap { mid, slot -> (Int, UInt64)? in
+            guard slot.isEmptyDefault else { return nil }
+            return (mid, slot.accessOrder)
+        }
+        guard emptyMIDs.count > limit else { return }
+        let excess = emptyMIDs.count - limit
+        let evicted = emptyMIDs.sorted { $0.1 < $1.1 }.prefix(excess)
+        for (mid, _) in evicted {
+            slots.removeValue(forKey: mid)
+        }
     }
 
     func resetSession() {
@@ -28,6 +63,7 @@ final class UserRelationStore {
             slot.serverValue = nil
         }
         slots.removeAll()
+        accessCounter = 0
     }
 
     /// 本地显式关注/取关覆盖值；未发生本地写入时为 `nil`。
@@ -62,10 +98,11 @@ final class UserRelationStore {
     func setOverride(mid: Int, isFollowing: Bool?, sessionID: UUID? = nil) {
         guard mid > 0 else { return }
         if let sessionID, sessionID != self.sessionID { return }
-        if isFollowing == nil, let existing = slots[mid] {
-            existing.overrideValue = nil
-        } else if let isFollowing {
+        if let isFollowing {
             slot(for: mid).overrideValue = isFollowing
+        } else if let existing = slots[mid] {
+            existing.overrideValue = nil
+            pruneEmptySlotsIfNeeded()
         }
     }
 }

@@ -50,6 +50,7 @@ private struct FollowingPage: View {
     @State private var selectionTransitionTask: Task<Void, Never>?
     /// 已点选、正在淡出旧动态或等待数据的目标；头像条立即高亮它。
     @State private var pendingSelectionID: FollowingSelection.ID?
+    @State private var pendingSelectionFeed: DynamicFeedModel?
     /// 目标动态需要联网加载时才显示小菊花，缓存命中的切换不闪提示。
     @State private var isSelectionLoading = false
 
@@ -301,7 +302,7 @@ private struct FollowingPage: View {
 
     /// 轻点头像立即切换：旧动态淡出的同时取数据，两者都结束后换上新动态再淡入。
     private func select(_ target: FollowingSelection) {
-        // 点回当前页面：取消尚未完成的切换，把淡出的动态恢复出来。
+        // 点回当前页面：取消尚未完成的切换，丢弃暂存数据并把淡出的动态恢复出来。
         if target.id == viewModel.selectedTarget.id {
             guard pendingSelectionID != nil else {
                 if let up = target.up { path.append(.space(up)) }
@@ -309,6 +310,8 @@ private struct FollowingPage: View {
             }
             selectionTransitionTask?.cancel()
             selectionTransitionTask = nil
+            pendingSelectionFeed?.discardStagedRefresh()
+            pendingSelectionFeed = nil
             pendingSelectionID = nil
             isSelectionLoading = false
             withAnimation(reduceMotion ? nil : .easeIn(duration: fadeInDuration)) { feedOpacity = 1 }
@@ -317,9 +320,11 @@ private struct FollowingPage: View {
         guard pendingSelectionID != target.id else { return }
         cancelRefreshAnimation()
         selectionTransitionTask?.cancel()
-        pendingSelectionID = target.id
+        pendingSelectionFeed?.discardStagedRefresh()
         let model = viewModel
         let targetFeed = model.feed(for: target)
+        pendingSelectionID = target.id
+        pendingSelectionFeed = targetFeed
         // 有更新的 UP 主总是重新拉取：既拿到新动态，也让服务端清除他的红点。
         let hadUpdate = model.beginSelection(target)
         let needsLoad = targetFeed.entries.isEmpty || hadUpdate
@@ -336,22 +341,23 @@ private struct FollowingPage: View {
                 // 被下一次点选取消时，菊花归新的切换管。
                 if !Task.isCancelled { isSelectionLoading = false }
             }
-            guard !Task.isCancelled else { targetFeed.commitStagedRefresh(id: stagingID); return }
+            guard !Task.isCancelled else { targetFeed.discardStagedRefresh(); return }
             if exitDuration > 0 {
                 let remaining = max(0, exitDuration - (ProcessInfo.processInfo.systemUptime - exitStart))
                 do {
                     try await Task.sleep(for: .seconds(remaining))
                 } catch {
-                    targetFeed.commitStagedRefresh(id: stagingID)
+                    targetFeed.discardStagedRefresh()
                     return
                 }
             }
-            guard !Task.isCancelled else { targetFeed.commitStagedRefresh(id: stagingID); return }
+            guard !Task.isCancelled else { targetFeed.discardStagedRefresh(); return }
             // 同一帧提交目标和数据，避免闪过空状态或半成品列表。
             let animatesEnter = !reduceMotion
             withAnimation(nil) {
                 targetFeed.commitStagedRefresh(id: stagingID)
                 model.select(target)
+                if pendingSelectionFeed === targetFeed { pendingSelectionFeed = nil }
                 pendingSelectionID = nil
                 listPosition.scrollTo(edge: .top)
                 feedGeneration += 1
@@ -375,6 +381,8 @@ private struct FollowingPage: View {
     private func cancelSelectionTransition() {
         selectionTransitionTask?.cancel()
         selectionTransitionTask = nil
+        pendingSelectionFeed?.discardStagedRefresh()
+        pendingSelectionFeed = nil
         pendingSelectionID = nil
         isSelectionLoading = false
         feedOpacity = 1

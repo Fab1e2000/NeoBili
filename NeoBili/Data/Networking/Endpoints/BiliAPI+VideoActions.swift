@@ -16,9 +16,10 @@ extension BiliAPI {
 
     /// Existing dynamic-feed interaction: its App tracker has not been established yet.
     func likeVideo(aid: Int, like: Bool) async throws {
-        let csrf = await identity.csrfToken ?? ""
-        try await client.post(path: "x/web-interface/archive/like",
-            form: ["aid": String(aid), "like": like ? "1" : "2", "csrf": csrf])
+        try await client.postAuthenticated(
+            path: "x/web-interface/archive/like",
+            form: ["aid": String(aid), "like": like ? "1" : "2"]
+        )
     }
 
     /// App operation codes: 0 likes, 1 removes the like; web uses 1/2.
@@ -72,31 +73,28 @@ extension BiliAPI {
     /// 一次性调整这个视频在各个收藏夹里的归属。
     /// 两个列表都可以为空，服务端按「加入这些、移出那些」处理。
     func updateFavorites(aid: Int, addFolderIDs: [Int], removeFolderIDs: [Int], expectedSessionID: UUID? = nil) async throws {
-        let csrf = await identity.csrfToken ?? ""
-        try await client.post(
+        try await client.postAuthenticated(
             path: "x/v3/fav/resource/deal",
             form: [
                 "rid": String(aid),
                 "type": "2",
                 "add_media_ids": addFolderIDs.map(String.init).joined(separator: ","),
-                "del_media_ids": removeFolderIDs.map(String.init).joined(separator: ","),
-                "csrf": csrf
-            ], expectedSessionID: expectedSessionID
+                "del_media_ids": removeFolderIDs.map(String.init).joined(separator: ",")
+            ],
+            expectedSessionID: expectedSessionID
         )
     }
 
     /// 拉黑 UP 主。参数照 PiliPlus `VideoHttp.relationMod`（act=5）。
     func blockUser(mid: Int) async throws {
-        let csrf = await identity.csrfToken ?? ""
-        try await client.post(
+        try await client.postAuthenticated(
             path: "x/relation/modify",
             form: [
                 "fid": String(mid),
                 "act": "5",
                 "re_src": "11",
                 "gaia_source": "web_main",
-                "spmid": "333.1387",
-                "csrf": csrf
+                "spmid": "333.1387"
             ],
             additionalHeaders: [
                 "Origin": "https://space.bilibili.com",
@@ -110,16 +108,14 @@ extension BiliAPI {
     /// 这个接口会校验来源站点，所以要把 Origin/Referer 换成 space 站——沿用
     /// 全站默认的 www 来源会被拒。`re_src=11` 表示来源是视频播放页。
     func modifyRelation(mid: Int, follow: Bool) async throws {
-        let csrf = await identity.csrfToken ?? ""
-        try await client.post(
+        try await client.postAuthenticated(
             path: "x/relation/modify",
             form: [
                 "fid": String(mid),
                 "act": follow ? "1" : "2",
                 "re_src": "11",
                 "gaia_source": "web_main",
-                "spmid": "333.788",
-                "csrf": csrf
+                "spmid": "333.788"
             ],
             additionalHeaders: [
                 "Origin": "https://space.bilibili.com",

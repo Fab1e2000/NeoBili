@@ -425,15 +425,17 @@ final class DetailAndNavigationBugFixTests: XCTestCase {
         )
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
-        let rootController = UIHostingController(rootView: AnyView(Color.clear))
+        var namespace: Namespace.ID?
+        let rootController = UIHostingController(rootView: AnyView(ZoomNamespaceFixture { namespace = $0 }))
         window.rootViewController = rootController
         window.makeKeyAndVisible()
+        rootController.view.layoutIfNeeded()
         defer { window.isHidden = true }
 
         let coordinator = VideoZoomNavigationCoordinator(
             nowPlaying: store,
             zoomSources: VideoZoomSourceRegistry(),
-            namespace: Namespace().wrappedValue
+            namespace: try XCTUnwrap(namespace)
         )
         coordinator.rootController = rootController
 

@@ -155,46 +155,56 @@ struct ResolvedMenuInstaller<ID: Hashable>: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UIContextMenuInteractionDelegate, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
         var registry: ResolvedMenuRegistry<ID>
-        private var interaction: UIContextMenuInteraction!
-        private let press = StationaryLongPress()
+        private lazy var interaction = UIContextMenuInteraction(delegate: self)
         private weak var observedWindow: UIWindow?
+        private weak var observedPress: StationaryLongPress?
 
         init(registry: ResolvedMenuRegistry<ID>) {
             self.registry = registry
             super.init()
-            interaction = UIContextMenuInteraction(delegate: self)
-            press.minimumPressDuration = 0.25
-            press.cancelsTouchesInView = false
-            press.delaysTouchesBegan = false
-            press.delaysTouchesEnded = false
-            press.delegate = self
         }
 
         func attach(from view: UIView) {
-            guard let scroll = view.enclosingScrollView() else { return }
+            guard let scroll = view.enclosingScrollView(), let window = view.window else {
+                if view.enclosingScrollView() == nil {
+                    interaction.view?.removeInteraction(interaction)
+                }
+                detachWindowPress()
+                return
+            }
             if interaction.view !== scroll {
                 interaction.view?.removeInteraction(interaction)
                 scroll.addInteraction(interaction)
             }
-            guard let window = view.window, observedWindow !== window else { return }
-            press.view?.removeGestureRecognizer(press)
-            window.addGestureRecognizer(press)
+            guard observedWindow !== window || observedPress?.view !== window else { return }
+            detachWindowPress()
+            observedPress = WindowStationaryLongPressPool.acquire(for: window, owner: self)
             observedWindow = window
         }
 
         func detach() {
             interaction.view?.removeInteraction(interaction)
-            press.view?.removeGestureRecognizer(press)
+            detachWindowPress()
+        }
+
+        private func detachWindowPress() {
+            if let observedWindow {
+                WindowStationaryLongPressPool.release(from: observedWindow, owner: self)
+            }
+            observedPress = nil
             observedWindow = nil
         }
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
             guard let scroll = interaction.view, let window = scroll.window else { return nil }
             // 快速切换卡片时，UIKit 可能仍传来旧菜单的位置。只读取这次仍按着的手指。
-            let point = press.numberOfTouches > 0 && press.view?.window === window
-                ? press.location(in: scroll) : location
+            let point = if let press = observedPress, press.numberOfTouches > 0, press.view === window {
+                press.location(in: scroll)
+            } else {
+                location
+            }
             guard let id = registry.marker(at: point, in: scroll)?.id else { return nil }
             let token = ResolvedMenuToken(id: id)
             return UIContextMenuConfiguration(identifier: token, previewProvider: nil) { [registry] _ in
@@ -209,8 +219,6 @@ struct ResolvedMenuInstaller<ID: Hashable>: UIViewRepresentable {
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction, previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
             preview(for: configuration, in: interaction.view)
         }
-
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 
         private func preview(for configuration: UIContextMenuConfiguration, in scroll: UIView?) -> UITargetedPreview? {
             guard let scroll, scroll.window != nil, let token = configuration.identifier as? ResolvedMenuToken<ID>,
@@ -251,9 +259,85 @@ private final class ResolvedMenuToken<ID: Hashable>: NSObject, NSCopying {
 }
 
 /// 系统预览手势不能取消这次长按，否则第二下落点登记不上。
-private final class StationaryLongPress: UILongPressGestureRecognizer {
+final class StationaryLongPress: UILongPressGestureRecognizer, UIGestureRecognizerDelegate {
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        minimumPressDuration = 0.25
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+}
+
+/// 每个 `UIWindow` 全局最多只挂载一个共享的 `StationaryLongPress`，并在最后一个列表宿主离窗时自动卸载，
+/// 彻底避免多列表常驻或页面进出导致 `UIWindow.gestureRecognizers` 无限叠手势。
+@MainActor
+enum WindowStationaryLongPressPool {
+    @MainActor
+    private final class Entry {
+        weak var window: UIWindow?
+        let recognizer: StationaryLongPress
+        let owners = NSHashTable<AnyObject>.weakObjects()
+
+        init(window: UIWindow) {
+            self.window = window
+            self.recognizer = StationaryLongPress(target: nil, action: nil)
+        }
+    }
+
+    private static var entries: [ObjectIdentifier: Entry] = [:]
+
+    static func acquire(for window: UIWindow, owner: AnyObject) -> StationaryLongPress {
+        pruneStaleEntries()
+        let key = ObjectIdentifier(window)
+        let entry: Entry
+        if let existing = entries[key], existing.window === window {
+            entry = existing
+        } else {
+            let created = Entry(window: window)
+            entries[key] = created
+            entry = created
+        }
+        entry.owners.add(owner)
+        if entry.recognizer.view !== window {
+            entry.recognizer.view?.removeGestureRecognizer(entry.recognizer)
+            window.addGestureRecognizer(entry.recognizer)
+        }
+        return entry.recognizer
+    }
+
+    static func release(from window: UIWindow, owner: AnyObject) {
+        let key = ObjectIdentifier(window)
+        guard let entry = entries[key] else { return }
+        entry.owners.remove(owner)
+        if entry.owners.allObjects.isEmpty || entry.window == nil {
+            entry.recognizer.view?.removeGestureRecognizer(entry.recognizer)
+            entries.removeValue(forKey: key)
+        }
+        pruneStaleEntries()
+    }
+
+    static func recognizerCount(on window: UIWindow) -> Int {
+        window.gestureRecognizers?.filter { $0 is StationaryLongPress }.count ?? 0
+    }
+
+    private static func pruneStaleEntries() {
+        for (key, entry) in entries where entry.window == nil || entry.owners.allObjects.isEmpty {
+            entry.recognizer.view?.removeGestureRecognizer(entry.recognizer)
+            entries.removeValue(forKey: key)
+        }
+    }
 }
 
 private extension UIView {

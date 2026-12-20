@@ -602,15 +602,17 @@ final class CommentsViewModel {
     func toggleLike(_ comment: Comment, isLoggedIn: Bool) async {
         guard isLoggedIn else { actionMessage = String(localized: "请先登录"); return }
         guard !likingRpids.contains(comment.id), !deletedIDs.contains(comment.id) else { return }
+        let expectedSession = services.session.currentID()
         likingRpids.insert(comment.id)
         defer { likingRpids.remove(comment.id) }
+        let previousOverride = likeOverrides[comment.id]
         let wasLiked = isLiked(comment)
         likeOverrides[comment.id] = !wasLiked
         updateRootRows([comment.id])
         do { try await services.comment.likeComment(oid: oid, type: type, rpid: comment.id, like: !wasLiked) }
         catch {
-            guard !deletedIDs.contains(comment.id) else { return }
-            likeOverrides[comment.id] = wasLiked
+            guard services.session.currentID() == expectedSession, !deletedIDs.contains(comment.id) else { return }
+            likeOverrides[comment.id] = previousOverride
             updateRootRows([comment.id])
             if !error.isCancellation { actionMessage = error.localizedDescription }
         }

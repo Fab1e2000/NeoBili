@@ -10,6 +10,7 @@ public struct OfflineCacheService: Sendable {
     public var playback: @Sendable (String) async throws -> OfflinePlaybackDescriptor
     public var setOnlinePlaybackActive: @Sendable (Bool) async -> Void
     public var releasePlayback: @Sendable (UUID) async -> Void
+    public var acquireFileLease: @Sendable (URL) async -> UUID?
 
     public init(
         updates: @escaping @Sendable () async -> AsyncStream<OfflineCacheSnapshot> = { AsyncStream { $0.finish() } },
@@ -20,10 +21,11 @@ public struct OfflineCacheService: Sendable {
         delete: @escaping @Sendable ([String]) async throws -> Void = { _ in throw OfflineCacheError.unconfigured },
         playback: @escaping @Sendable (String) async throws -> OfflinePlaybackDescriptor = { _ in throw OfflineCacheError.unconfigured },
         releasePlayback: @escaping @Sendable (UUID) async -> Void = { _ in },
-        setOnlinePlaybackActive: @escaping @Sendable (Bool) async -> Void = { _ in }
+        setOnlinePlaybackActive: @escaping @Sendable (Bool) async -> Void = { _ in },
+        acquireFileLease: @escaping @Sendable (URL) async -> UUID? = { _ in nil }
     ) {
         self.updates = updates; self.enqueue = enqueue; self.pause = pause; self.resume = resume
         self.cancel = cancel; self.delete = delete; self.playback = playback; self.releasePlayback = releasePlayback
-        self.setOnlinePlaybackActive = setOnlinePlaybackActive
+        self.setOnlinePlaybackActive = setOnlinePlaybackActive; self.acquireFileLease = acquireFileLease
     }
 }

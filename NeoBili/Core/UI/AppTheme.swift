@@ -125,6 +125,7 @@ private struct AppThemeModifier: ViewModifier {
         let theme = AppTheme.selected(themeID)
         content
             .environment(\.appThemeColor, theme.color)
+            .environment(\.appThemeUIAccentColor, theme.uiAccentColor)
             .environment(\.appThemeFillColor, theme.fillColor)
             .accentColor(theme.color)
             .tint(theme.color)
@@ -139,5 +140,6 @@ extension View {
 
 extension EnvironmentValues {
     @Entry var appThemeColor: Color = AppTheme.selected(AppTheme.defaultID).color
+    @Entry var appThemeUIAccentColor: UIColor = AppTheme.selected(AppTheme.defaultID).uiAccentColor
     @Entry var appThemeFillColor: Color = AppTheme.selected(AppTheme.defaultID).fillColor
 }

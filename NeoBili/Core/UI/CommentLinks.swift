@@ -12,8 +12,8 @@ enum BiliLinkDestination: Equatable {
 /// Link ranges are selected before replacing titles, so URL timestamps and title
 /// text can never become accidental playback links. All ranges use UTF-16.
 enum CommentLinks {
-    private static let detector = try! NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-    private static let videoID = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9])(?:BV[1-9A-HJ-NP-Za-km-z]{10}|[Aa][Vv][0-9]+)(?![A-Za-z0-9])"#)
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    private static let videoID = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9])(?:BV[1-9A-HJ-NP-Za-km-z]{10}|[Aa][Vv][0-9]+)(?![A-Za-z0-9])"#)
     private static let shortLinkHosts: Set<String> = [
         "b23.tv", "www.b23.tv",
         "bili2233.cn", "www.bili2233.cn",
@@ -65,6 +65,7 @@ enum CommentLinks {
         let url: URL
     }
 
+    // 正文及跳转词已在输入处解码。路由和重定向只解析 URL，避免将字面 &amp;t 误当作时间参数。
     static func webURL(_ raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
@@ -346,10 +347,11 @@ enum CommentLinks {
     }
 
     private static func metadataDestination(token: String, value: CommentJumpLink) -> URL? {
-        if let rawApp = value.appURLSchema, let appURL = URL(string: rawApp), destination(appURL) != nil {
+        if let rawApp = value.appURLSchema.map(CommentTextEntities.decode),
+           let appURL = URL(string: rawApp), destination(appURL) != nil {
             return appURL
         }
-        if let rawURL = value.url {
+        if let rawURL = value.url.map(CommentTextEntities.decode) {
             if let direct = URL(string: rawURL), destination(direct) != nil { return direct }
             if let web = webURL(rawURL) { return web }
         }
@@ -441,25 +443,30 @@ enum CommentLinks {
             }
         }
         var detectedLinkRanges: [NSRange] = []
-        if hints.hasURLPunctuation {
+        if hints.hasURLPunctuation, let detector {
             let matches = detector.matches(in: text, range: full)
             detectedLinkRanges.reserveCapacity(matches.count)
             for match in matches {
                 detectedLinkRanges.append(match.range)
-                guard let url = match.url, webURL(url.absoluteString) != nil else { continue }
-                insert(match.range, title: source.substring(with: match.range), url: url)
+                let matchedText = source.substring(with: match.range)
+                let candidateURL = webURL(matchedText) ?? match.url.flatMap { webURL($0.absoluteString) }
+                guard let url = candidateURL else { continue }
+                insert(match.range, title: matchedText, url: url)
             }
         }
-        if hints.hasVideoIDPrefix {
+        if hints.hasVideoIDPrefix, let videoID {
             for match in videoID.matches(in: text, range: full) {
                 let token = source.substring(with: match.range)
-                insert(match.range, title: token, url: URL(string: "https://www.bilibili.com/video/\(token)")!)
+                if let url = URL(string: "https://www.bilibili.com/video/\(token)") {
+                    insert(match.range, title: token, url: url)
+                }
             }
         }
         if includesTimes && hints.hasColon {
             for match in CommentTimeLinks.matches(in: text, excludingLinkRanges: detectedLinkRanges) {
-                insert(match.range, title: source.substring(with: match.range),
-                       url: URL(string: "neobili://comment-time/\(match.seconds)")!)
+                if let url = URL(string: "neobili://comment-time/\(match.seconds)") {
+                    insert(match.range, title: source.substring(with: match.range), url: url)
+                }
             }
         }
         return links.sorted { $0.range.location < $1.range.location }

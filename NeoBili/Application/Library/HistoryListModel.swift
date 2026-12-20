@@ -1,8 +1,31 @@
+import Foundation
 import NeoBiliDomain
 
 typealias HistoryListModel = LibraryListState<HistoryItem, (max: Int, viewAt: Int)>
 
 extension HistoryListModel {
+    /// 优先采用本机最新保存的播放进度，其次回退到历史接口进度，供历史列表进度条即时更新。
+    func resolvedProgressFraction(for item: HistoryItem, progressStore: PlaybackProgressStore = .shared) -> Double? {
+        _ = progressRevision
+        let total = Double(item.duration ?? 0)
+        guard total > 0 else { return nil }
+        if let bvid = item.history.bvid, !bvid.isEmpty {
+            let local: TimeInterval
+            if let cid = item.history.cid, cid > 0 {
+                local = progressStore.resumePosition(bvid: bvid, cid: cid, duration: total)
+            } else {
+                local = progressStore.latestProgress(bvid: bvid)?.position ?? 0
+            }
+            if local > 0 {
+                return min(max(local / total, 0), 1)
+            }
+        }
+        if let server = item.progress {
+            if server < 0 { return 1 }
+            if server > 0 { return min(max(Double(server) / total, 0), 1) }
+        }
+        return nil
+    }
     func loadIfNeeded(services: ApplicationServices) async {
         guard items.isEmpty, !isLoading else { return }
         await reload(services: services)

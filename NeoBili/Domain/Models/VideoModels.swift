@@ -88,9 +88,7 @@ public struct VideoSummary: Decodable, Identifiable, Hashable, VideoDimensionPro
     }
 
     public var formattedDuration: String {
-        let minutes = duration / 60
-        let seconds = duration % 60
-        return String(format: "%d:%02d", minutes, seconds)
+        VideoDuration.formatted(seconds: duration)
     }
 
     public init(
@@ -240,14 +238,7 @@ public struct VideoPart: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public var formattedDuration: String {
-        guard duration > 0 else { return "" }
-        let hours = duration / 3600
-        let minutes = (duration % 3600) / 60
-        let seconds = duration % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
-        }
-        return String(format: "%d:%02d", minutes, seconds)
+        VideoDuration.formatted(seconds: duration, emptyWhenNonPositive: true)
     }
 }
 
