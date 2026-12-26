@@ -86,6 +86,36 @@ final class NestedVideoZoomNavigationTests: XCTestCase {
         )
     }
 
+    func testEdgePopDoesNotPushMissingPageDuringSwiftUIUpdate() async throws {
+        let defaults = makeDefaults()
+        let store = NowPlayingStore(defaults: defaults, dependencies: makeDependencies(defaults: defaults))
+        defer { store.closeAll() }
+        let (window, nav, coordinator) = try mountHarness(store: store, defaults: defaults)
+        defer { window.isHidden = true }
+        store.open(VideoDetailRoute(bvid: "BV1EDGE", cid: 101, title: "视频", artist: "UP", aid: 1001),
+                   from: "BV1EDGE")
+        await waitUntil { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
+        let page = try XCTUnwrap(nav.topViewController as? VideoZoomPageController)
+
+        // 模拟交互 pop 已从导航栈移除页面，但手指还没松开。跳过非交互 pop 的自动提交。
+        let generation = try XCTUnwrap(page.onInteractivePopBegan?())
+        page.isSuperseded = true
+        nav.popViewController(animated: false)
+        page.isSuperseded = false
+        XCTAssertTrue(store.isVideoPageInteractionInProgress)
+        coordinator.syncPresentationIfNeeded(in: nav)
+        XCTAssertEqual(nav.viewControllers.count, 1)
+        guard nav.viewControllers.count == 1 else { return }
+
+        // 取消时 UIKit 放回原页，下一次同步不应创建新页面。
+        nav.pushViewController(page, animated: false)
+        page.onInteractivePopEnded?(generation, true)
+        coordinator.syncPresentationIfNeeded(in: nav)
+        XCTAssertTrue(nav.topViewController === page)
+        XCTAssertFalse(store.isVideoPageInteractionInProgress)
+        XCTAssertTrue(store.isExpanded)
+    }
+
     func testNestedZoomFromSpaceSubpageRestoresAndAutoResumesPreviousVideo() async throws {
         let defaults = makeDefaults()
         let store = NowPlayingStore(defaults: defaults, dependencies: makeDependencies(defaults: defaults))

@@ -160,10 +160,14 @@ private struct DynamicVoteSheet: View {
         defer { isLoading = false }
         do {
             let result = try await services.community.dynamicVoteInfo(id: vote.id)
+            guard !Task.isCancelled else { return }
             response = result
             if !submitted { selection = Set(result.myVotes) }
             message = nil
-        } catch { message = error.localizedDescription }
+        } catch {
+            guard !Task.isCancelled, !error.isCancellation else { return }
+            message = error.localizedDescription
+        }
     }
 
     private func submit() async {

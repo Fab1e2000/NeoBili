@@ -77,7 +77,11 @@ struct WatchLaterView: View {
         }
         .onDisappear { refresh.reset(discard: model.discardStagedRefresh) }
         .onChange(of: account.sessionID) { refresh.reset(discard: model.discardStagedRefresh) }
-        .resolvePortraitVideos(items, batchID: model.entranceGeneration, providesEntrance: false)
+        .resolvePortraitVideos(items, batchID: model.entranceGeneration, providesEntrance: false) {
+            guard !refresh.isRefreshing, model.hasMore, model.errorMessage == nil else { return model.items }
+            await model.load()
+            return model.items
+        }
     }
 
     private var animatesExit: Bool { !reduceMotion && VideoCardAnimationSource.watchLater.supportedPhases.contains(.exit) }

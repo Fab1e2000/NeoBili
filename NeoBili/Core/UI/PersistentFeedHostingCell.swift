@@ -6,12 +6,16 @@ import UIKit
 final class PersistentFeedHostingCell: UICollectionViewCell {
     private var host: UIHostingController<AnyView>?
     /// 隔离系统 zoom 变换的独立承载层，绝不把 `contentView` 直接交给转场。
-    private let zoomContainer = VideoZoomSourceContainerView()
+    private var zoomContainer = VideoZoomSourceContainerView()
     private weak var zoomRegistry: VideoZoomSourceRegistry?
     private var zoomSourceID: String?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        installZoomContainer()
+    }
+
+    private func installZoomContainer() {
         zoomContainer.backgroundColor = .clear
         zoomContainer.homeSuperview = contentView
         zoomContainer.frame = contentView.bounds
@@ -42,8 +46,28 @@ final class PersistentFeedHostingCell: UICollectionViewCell {
     }
 
     func restoreZoomContainerIfNeeded(reattachIfNeeded: Bool = false) {
+        if zoomContainer.wasUsedAsZoomSource, zoomRegistry?.isTransitionActive != true {
+            replaceZoomContainer()
+        }
         guard zoomContainer.isDisplacedFromHome else { return }
         zoomContainer.restoreToHome(reattachIfNeeded: reattachIfNeeded)
+    }
+
+    // 系统可能继续定位旧转场源，即使它的模型层 frame 已经正常。
+    // 只替换交给过 zoom 的外壳，保留卡片宿主，避免下一张卡跟着旧位置走。
+    private func replaceZoomContainer() {
+        let previous = zoomContainer
+        previous.homeSuperview = nil
+        zoomContainer = VideoZoomSourceContainerView()
+        UIView.performWithoutAnimation {
+            installZoomContainer()
+            if let host {
+                zoomContainer.addSubview(host.view)
+                host.view.frame = zoomContainer.bounds
+            }
+            previous.removeFromSuperview()
+        }
+        if let zoomSourceID { zoomRegistry?.register(zoomContainer, for: zoomSourceID) }
     }
 
     override func prepareForReuse() {
@@ -53,7 +77,11 @@ final class PersistentFeedHostingCell: UICollectionViewCell {
             self.zoomSourceID = nil
         }
         zoomRegistry = nil
-        zoomContainer.restoreToHome(reattachIfNeeded: true)
+        if zoomContainer.wasUsedAsZoomSource {
+            replaceZoomContainer()
+        } else {
+            zoomContainer.restoreToHome(reattachIfNeeded: true)
+        }
     }
 
     func setContent(_ content: AnyView) {

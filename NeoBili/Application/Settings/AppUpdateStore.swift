@@ -159,7 +159,7 @@ final class AppUpdateStore {
     }
 
     @ObservationIgnored private var cachedInstallerChecked = false
-    @ObservationIgnored private var cachedInstalledInstaller: ExternalInstaller?
+    private var cachedInstalledInstaller: ExternalInstaller?
 
     var installedInstaller: ExternalInstaller? {
         if cachedInstallerChecked { return cachedInstalledInstaller }

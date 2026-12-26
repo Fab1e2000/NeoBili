@@ -9,7 +9,7 @@ struct AboutSettingsView: View {
         Form {
             Section {
                 LabeledContent("版本", value: appVersion)
-                LabeledContent("播放内核", value: "mpv (MPVKit)")
+                LabeledContent("播放内核", value: "AVPlayer")
                 NavigationLink("开源许可与致谢") {
                     OpenSourceNoticesView()
                 }
@@ -144,7 +144,7 @@ private struct OpenSourceNoticesView: View {
         }
     }
 
-    private func license(_ title: String, resource: String) -> some View {
+    private func license(_ title: LocalizedStringKey, resource: String) -> some View {
         NavigationLink(title) {
             ScrollView {
                 if let url = Bundle.main.url(forResource: resource, withExtension: "txt"),
@@ -157,7 +157,7 @@ private struct OpenSourceNoticesView: View {
                     Text("无法读取许可文本")
                 }
             }
-            .settingsPage(LocalizedStringKey(title))
+            .settingsPage(title)
         }
     }
 }

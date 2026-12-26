@@ -6,6 +6,7 @@ import UIKit
 struct AppUpdateSheet: View {
     let store: AppUpdateStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appThemeFillColor) private var themeFillColor
     @State private var sharePackageItem: ShareablePackage?
     @State private var installerLaunchFailed = false
@@ -37,6 +38,10 @@ struct AppUpdateSheet: View {
         }
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
+        .onAppear { store.refreshInstalledInstaller() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { store.refreshInstalledInstaller() }
+        }
         .onChange(of: store.downloadState, initial: true) { _, state in
             if case .readyToShare(let fileURL) = state {
                 sharePackageItem = ShareablePackage(url: fileURL)

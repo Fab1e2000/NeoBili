@@ -276,10 +276,18 @@ private final class GridThumbnailSourceView: UIView {
                     self.failureIcon.isHidden = true
                     return
                 } catch {
-                    guard !Task.isCancelled else { return }
+                    if Task.isCancelled {
+                        if let self, self.currentURL == url, self.requestedPixelSize == targetSize, self.imageView.image == nil {
+                            self.requestedPixelSize = nil
+                        }
+                        return
+                    }
                     guard attempt < 2 else {
-                        if let self, self.currentURL == url, self.imageView.image == nil {
-                            self.failureIcon.isHidden = false
+                        if let self, self.currentURL == url, self.requestedPixelSize == targetSize {
+                            self.requestedPixelSize = nil
+                            if self.imageView.image == nil {
+                                self.failureIcon.isHidden = false
+                            }
                         }
                         return
                     }

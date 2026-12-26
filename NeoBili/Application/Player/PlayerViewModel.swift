@@ -564,9 +564,18 @@ final class PlayerViewModel {
                     guard !isStopped, !Task.isCancelled, engineID == replayEngineID else { return }
                     if !suppressesLocalPlaybackForCasting {
                         replaySession.play()
+                        isPlaying = true
+                        dependencies.systemMedia.updatePlaybackState(
+                            isPlaying: true,
+                            sessionID: systemMediaSessionID, rate: playbackRate
+                        )
                     } else {
                         replaySession.pause()
                         isPlaying = false
+                        dependencies.systemMedia.updatePlaybackState(
+                            isPlaying: false,
+                            sessionID: systemMediaSessionID, rate: 0
+                        )
                     }
                 } catch {
                     guard !isStopped, engineID == replayEngineID else { return }
@@ -575,12 +584,12 @@ final class PlayerViewModel {
             }
         } else {
             session.play()
+            isPlaying = true
+            dependencies.systemMedia.updatePlaybackState(
+                isPlaying: true,
+                sessionID: systemMediaSessionID, rate: playbackRate
+            )
         }
-        isPlaying = true
-        dependencies.systemMedia.updatePlaybackState(
-            isPlaying: true,
-            sessionID: systemMediaSessionID, rate: playbackRate
-        )
     }
 
     func togglePlayPause() {

@@ -469,6 +469,9 @@ struct CastPlaybackOverlay: View {
                     ),
                     in: 0...max(1, castSession.duration),
                     onEditingChanged: { editing in
+                        if editing {
+                            scrubPosition = castSession.currentTime
+                        }
                         castSession.isScrubbing = editing
                         if !editing {
                             let target = scrubPosition

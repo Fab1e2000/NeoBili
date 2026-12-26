@@ -33,6 +33,7 @@ public actor WBISigner {
     /// 同一时间只允许一个 nav 请求。多个接口同时启动时，其余的会复用这一个结果，
     /// 否则首屏会连着发好几次相同的密钥请求，把真正要用的接口挤到后面。
     private var refreshTask: Task<String, Error>?
+    private var generation: UInt64 = 0
     private var networkMonitor: NWPathMonitor?
 
     deinit {
@@ -80,11 +81,13 @@ public actor WBISigner {
 
     /// 主动失效当前 WBI 密钥与失败冷却（例如接口返回 -352 / -403 疑似密钥轮换时调用）。
     public func invalidate() async {
+        generation &+= 1
+        refreshTask?.cancel()
+        refreshTask = nil
         cachedMixinKey = nil
         cachedAt = nil
         lastFailedUptime = nil
         lastError = nil
-        refreshTask = nil
         defaults.removeObject(forKey: mixinKeyDefaultsKey)
         defaults.removeObject(forKey: savedAtDefaultsKey)
     }
@@ -146,15 +149,23 @@ public actor WBISigner {
             return try await refreshTask.value
         }
 
+        let capturedGeneration = generation
         let task = Task { () throws -> String in
             let (imgKey, subKey) = try await fetchKeyFragments()
             return try Self.makeMixinKey(imgKey: imgKey, subKey: subKey)
         }
         refreshTask = task
-        defer { refreshTask = nil }
+        defer {
+            if generation == capturedGeneration {
+                refreshTask = nil
+            }
+        }
 
         do {
             let key = try await task.value
+            guard generation == capturedGeneration else {
+                return try await mixinKeyValue()
+            }
             let now = nowProvider()
             cachedMixinKey = key
             cachedAt = now
@@ -164,8 +175,10 @@ public actor WBISigner {
             defaults.set(now.timeIntervalSince1970, forKey: savedAtDefaultsKey)
             return key
         } catch {
-            lastFailedUptime = monotonicClock()
-            lastError = error
+            if generation == capturedGeneration {
+                lastFailedUptime = monotonicClock()
+                lastError = error
+            }
             throw error
         }
     }

@@ -163,6 +163,11 @@ private struct SMSSecurityContainerView: View {
             onError: { state = .failed }
         )
         .id(attempt)
+        .task(id: attempt) {
+            guard state == .loading else { return }
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            if state == .loading { state = .failed }
+        }
         .allowsHitTesting(state == .ready)
         .background(Color(uiColor: .systemBackground))
         .overlay {

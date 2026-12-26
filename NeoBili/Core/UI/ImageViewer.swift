@@ -587,9 +587,11 @@ struct ImageViewer: View {
         isSaving = true
         defer { isSaving = false }
 
-        if model.canLoadOriginal(index) {
+        let needsOriginal = model.canLoadOriginal(index)
+        if needsOriginal {
             await model.loadOriginal(index)
         }
+        let hasOriginal = !needsOriginal || model.originals[index] != nil
         let targetFile = model.originals[index] ?? model.previews[index]
         let fallbackImage = payload.placeholders[index]
         guard targetFile != nil || fallbackImage != nil else {
@@ -600,8 +602,13 @@ struct ImageViewer: View {
         let result = await mediaClient.saveToPhotos(targetFile, fallbackImage)
         switch result {
         case .saved:
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            showToast(String(localized: "已保存到相册"))
+            if hasOriginal {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                showToast(String(localized: "已保存到相册"))
+            } else {
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                showToast(String(localized: "原图加载失败，已保存预览图"))
+            }
         case .permissionDenied:
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
             showToast(String(localized: "请在系统设置中允许访问相册"))

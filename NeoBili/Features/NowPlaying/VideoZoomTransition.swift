@@ -5,6 +5,7 @@ import UIKit
 /// 并在放回原父视图或重新进入窗口时自动重置可能残留的位移/缩放/透明度，避免列表滚动后出现白洞、
 /// 卡片错位或冷启动首次退出后卡片短暂消失。
 final class VideoZoomSourceContainerView: UIView {
+    fileprivate(set) var wasUsedAsZoomSource = false
     weak var homeSuperview: UIView?
     private var hasScheduledDeferredRestore = false
 
@@ -166,6 +167,7 @@ final class VideoZoomSourceRegistry {
               view.bounds.width > 0.5, view.bounds.height > 0.5 else {
             return nil
         }
+        (view as? VideoZoomSourceContainerView)?.wasUsedAsZoomSource = true
         return view
     }
 

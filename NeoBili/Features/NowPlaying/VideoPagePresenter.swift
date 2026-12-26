@@ -281,6 +281,13 @@ final class VideoZoomNavigationCoordinator: NSObject, UINavigationControllerDele
 
     func syncPresentationIfNeeded(in nav: UINavigationController) {
         guard let root = rootController else { return }
+        // 侧滑开始后 UIKit 会先移除栈顶，SwiftUI 此时仍可能要求展示原页。
+        // 等手势决定去留，避免重建同一层并使原手势的结束回调失效。
+        if let nowPlaying, let top = desiredLayers.last,
+           top.id == nowPlaying.activeLayerID,
+           nowPlaying.isVideoPageInteractionInProgress || nowPlaying.isVideoPageDismissalInProgress {
+            return
+        }
         let currentStack = nav.viewControllers.dropFirst().compactMap { $0 as? VideoZoomPageController }
 
         if desiredLayers.isEmpty {

@@ -72,6 +72,59 @@ enum LivePacketCodec {
         return try? (body as NSData).decompressed(using: .zlib) as Data
     }
 
+    /// protover 3 的 Brotli 解压。
+    static func decompressBrotli(body: Data) -> Data? {
+        guard !body.isEmpty else { return Data() }
+        let dummy = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+        defer { dummy.deallocate() }
+        var stream = compression_stream(
+            dst_ptr: dummy,
+            dst_size: 0,
+            src_ptr: UnsafePointer(dummy),
+            src_size: 0,
+            state: nil
+        )
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_BROTLI) == COMPRESSION_STATUS_OK else {
+            return nil
+        }
+        defer { compression_stream_destroy(&stream) }
+
+        let chunkSize = 16_384
+        let maxOutputBytes = 16 * 1024 * 1024
+        let dstBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+        defer { dstBuffer.deallocate() }
+
+        var output = Data()
+        return body.withUnsafeBytes { rawBuffer -> Data? in
+            guard let baseAddress = rawBuffer.bindMemory(to: UInt8.self).baseAddress else {
+                return Data()
+            }
+            stream.src_ptr = baseAddress
+            stream.src_size = rawBuffer.count
+
+            while true {
+                stream.dst_ptr = dstBuffer
+                stream.dst_size = chunkSize
+                let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                let produced = chunkSize - stream.dst_size
+                if produced > 0 {
+                    guard output.count + produced <= maxOutputBytes else { return nil }
+                    output.append(dstBuffer, count: produced)
+                }
+                switch status {
+                case COMPRESSION_STATUS_OK:
+                    if produced == 0 && stream.src_size == 0 {
+                        return nil
+                    }
+                case COMPRESSION_STATUS_END:
+                    return output
+                default:
+                    return nil
+                }
+            }
+        }
+    }
+
     private static func append<T: FixedWidthInteger>(_ value: T, to data: inout Data) {
         withUnsafeBytes(of: value) { data.append(contentsOf: $0) }
     }

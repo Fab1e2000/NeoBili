@@ -257,7 +257,8 @@ struct DanmakuMessageRow: View, Equatable {
     /// 表情显示高度：用服务端下发的原始宽高比，无尺寸信息时按 32pt。
     private var emoteHeight: CGFloat {
         guard let size = message.emoteSize, size.height > 0 else { return 32 }
-        return min(40, max(20, size.height == size.width ? 32 : 32))
+        let scaled = size.height <= 40 ? size.height : size.height * 0.5
+        return min(40, max(20, scaled))
     }
 
     private var textColor: Color {

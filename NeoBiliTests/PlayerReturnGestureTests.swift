@@ -203,6 +203,40 @@ final class PlayerReturnGestureTests: XCTestCase {
         XCTAssertNil(registry.sourceView(for: "BV1TEST"))
     }
 
+    func testHomeCardRetiresZoomSourceBeforeScrollingAndReuse() throws {
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { !$0.isHidden })
+        let registry = VideoZoomSourceRegistry()
+        let cell = PersistentFeedHostingCell(frame: CGRect(x: 190, y: 400, width: 180, height: 210))
+        window.addSubview(cell)
+        defer { cell.removeFromSuperview() }
+        cell.setContent(AnyView(Text("A")))
+        cell.bindZoomSource(id: "A", registry: registry)
+        let original = try XCTUnwrap(registry.sourceView(for: "A"))
+        let host = try XCTUnwrap(original.subviews.first)
+        registry.isTransitionInProgress = { true }
+        cell.restoreZoomContainerIfNeeded(reattachIfNeeded: true)
+        XCTAssertTrue(host.superview === original)
+        registry.isTransitionInProgress = { false }
+        cell.restoreZoomContainerIfNeeded(reattachIfNeeded: true)
+        let current = try XCTUnwrap(registry.registeredView(for: "A"))
+        XCTAssertFalse(current === original)
+        XCTAssertTrue(host.superview === current)
+        cell.restoreZoomContainerIfNeeded(reattachIfNeeded: true)
+        XCTAssertTrue(host.superview === current)
+
+        XCTAssertTrue(registry.sourceView(for: "A") === current)
+        cell.prepareForReuse()
+        cell.bindZoomSource(id: "B", registry: registry)
+        cell.frame.origin = .zero
+        current.center = CGPoint(x: 280, y: 505)
+        registry.restoreAllSourceGeometries(reattachIfNeeded: true)
+        XCTAssertNil(registry.registeredView(for: "A"))
+        XCTAssertNil(current.superview)
+        XCTAssertTrue(host.superview === registry.registeredView(for: "B"))
+        XCTAssertEqual(host.convert(host.bounds, to: window), cell.frame)
+    }
+
     func testZoomSourceContainerRestoresDisplacedGeometryAfterTransition() {
         let home = UIView(frame: CGRect(x: 0, y: 0, width: 180, height: 210))
         let other = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))

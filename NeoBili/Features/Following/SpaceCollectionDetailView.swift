@@ -73,36 +73,36 @@ struct SpaceCollectionDetailView: View {
                 ContentUnavailableView(model.archives.isEmpty ? "没有分集" : "没有可显示的视频", systemImage: "video.slash")
                     .padding(.vertical, 20)
             }
-        }
-
-        PaginatedVideoList(items: visible, footer: PaginatedLoadMoreFooter(
-                isLoadingMore: list.isLoadingMore && !visible.isEmpty,
-                paginationError: list.paginationError,
-                failureTitle: "更多分集加载失败",
-                isRetryDisabled: list.isLoading,
-                showsManualLoadMore: list.canLoadMore,
-                onLoadMore: { Task { await model.loadReplacementPage() } }
-            )) { video, _ in
-            PaginatedVideoCardRow(
-                bvid: video.bvid,
-                aid: video.aid,
-                coverURL: URL.biliSecure(video.pic),
-                title: video.title,
-                author: video.pubdate > 0 ? video.pubdate.biliRelativeTimeText : "",
-                playCount: video.viewCount,
-                durationText: video.durationText,
-                transitionSourceID: "space-collection-\(video.bvid)",
-                animatesEntrance: false
-            ) {
-                nowPlaying.open(
-                    VideoDetailRoute(bvid: video.bvid, cover: video.pic, title: video.title,
-                                     artist: authorName, aid: video.aid, playbackEntry: .spaceVideo,
-                                     dimension: video.dimension),
-                    from: "space-collection-\(video.bvid)"
-                )
-            }
-            .task(id: list.generation) {
-                await model.loadMoreIfNeeded(current: video, hidingKnownPortraitVideos: hidesPortraitVideos)
+        } else {
+            PaginatedVideoList(items: visible, footer: PaginatedLoadMoreFooter(
+                    isLoadingMore: list.isLoadingMore && !visible.isEmpty,
+                    paginationError: list.paginationError,
+                    failureTitle: "更多分集加载失败",
+                    isRetryDisabled: list.isLoading,
+                    showsManualLoadMore: list.canLoadMore,
+                    onLoadMore: { Task { await model.loadReplacementPage() } }
+                )) { video, _ in
+                PaginatedVideoCardRow(
+                    bvid: video.bvid,
+                    aid: video.aid,
+                    coverURL: URL.biliSecure(video.pic),
+                    title: video.title,
+                    author: video.pubdate > 0 ? video.pubdate.biliRelativeTimeText : "",
+                    playCount: video.viewCount,
+                    durationText: video.durationText,
+                    transitionSourceID: "space-collection-\(video.bvid)",
+                    animatesEntrance: false
+                ) {
+                    nowPlaying.open(
+                        VideoDetailRoute(bvid: video.bvid, cover: video.pic, title: video.title,
+                                         artist: authorName, aid: video.aid, playbackEntry: .spaceVideo,
+                                         dimension: video.dimension),
+                        from: "space-collection-\(video.bvid)"
+                    )
+                }
+                .task(id: list.generation) {
+                    await model.loadMoreIfNeeded(current: video, hidingKnownPortraitVideos: hidesPortraitVideos)
+                }
             }
         }
     }

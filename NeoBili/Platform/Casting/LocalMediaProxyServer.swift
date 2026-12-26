@@ -24,6 +24,11 @@ actor LocalMediaProxyServer {
         var token: String?
     }
 
+    private static let fileIOQueue = DispatchQueue(
+        label: "com.elsterlee.NeoBili.cast-proxy.file-io",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
     private let queue = DispatchQueue(label: "com.elsterlee.NeoBili.cast-proxy", qos: .userInitiated)
     private let upstreamSession: URLSession
     private let allowedUpstreamDomains: Set<String>
@@ -523,20 +528,15 @@ actor LocalMediaProxyServer {
         guard await send(Data(headerLines.joined(separator: "\r\n").utf8), over: connection) else { return }
         guard !isHead, length > 0 else { return }
 
-        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return }
-        defer { try? handle.close() }
-        do {
-            try handle.seek(toOffset: UInt64(start))
-        } catch {
-            return
-        }
-
+        var currentOffset = UInt64(start)
         var remaining = length
-        let chunkSize = 65_536
+        let chunkSize = 262_144
         while remaining > 0, !Task.isCancelled {
             let toRead = Int(min(Int64(chunkSize), remaining))
-            guard let chunk = try? handle.read(upToCount: toRead), !chunk.isEmpty else { break }
+            guard let chunk = await readFileChunk(at: fileURL, offset: currentOffset, count: toRead),
+                  !chunk.isEmpty else { break }
             guard await send(chunk, over: connection) else { break }
+            currentOffset += UInt64(chunk.count)
             remaining -= Int64(chunk.count)
         }
     }
@@ -692,6 +692,24 @@ actor LocalMediaProxyServer {
 
     static func decodeBase64URL(_ encoded: String) -> URL? {
         HLSPlaylistRewriter.decodeBase64URL(encoded)
+    }
+
+    private static func readFileChunk(at fileURL: URL, offset: UInt64, count: Int) async -> Data? {
+        await withCheckedContinuation { continuation in
+            fileIOQueue.async {
+                guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                defer { try? handle.close() }
+                if offset > 0, (try? handle.seek(toOffset: offset)) == nil {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let data = try? handle.read(upToCount: count)
+                continuation.resume(returning: data)
+            }
+        }
     }
 
     private static func guessMimeType(for url: URL) -> String {

@@ -568,13 +568,17 @@ public actor DeviceIdentity {
         request.setValue(BiliHeaders.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(BiliHeaders.referer, forHTTPHeaderField: "Referer")
         do {
-            let (data, _) = try await rawTransport(request)
+            let (data, response) = try await rawTransport(request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                return
+            }
             let decoded = try JSONDecoder().decode(SPIResponse.self, from: data)
-            if let b3 = decoded.data?.b3 {
+            guard decoded.code == 0 else { return }
+            if let b3 = decoded.data?.b3, !b3.isEmpty {
                 cachedBuvid3 = b3
                 defaults.set(b3, forKey: buvid3Key)
             }
-            if let b4 = decoded.data?.b4 {
+            if let b4 = decoded.data?.b4, !b4.isEmpty {
                 cachedBuvid4 = b4
                 defaults.set(b4, forKey: buvid4Key)
             }

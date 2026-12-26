@@ -13,6 +13,15 @@ import UIKit
 /// 3. 重写 B 站直播 `.m3u8`（含 fMP4 直播的 `#EXT-X-MAP` 与 `#EXT-X-KEY`），让 `AVPlayer` 直播原生 HLS。
 actor LocalPlaybackProxyServer {
     static let shared = LocalPlaybackProxyServer()
+    private static let fileIOQueue = DispatchQueue(
+        label: "com.elsterlee.NeoBili.playback-proxy.file-io",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+
+    private final class StreamCancelFlag: Sendable {
+        let value = Atomic(false)
+    }
 
     struct PublishedPlayback: Sendable {
         let token: String
@@ -247,9 +256,7 @@ actor LocalPlaybackProxyServer {
 
     private func readPrefixBytes(from url: URL, count: Int, headers: [String: String]) async throws -> (Data, HTTPURLResponse?) {
         if url.isFileURL {
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            return ((try handle.read(upToCount: count)) ?? Data(), nil)
+            return (try await Self.readFileChunk(at: url, offset: 0, count: count), nil)
         }
         var request = URLRequest(url: url)
         request.setValue("bytes=0-\(max(count - 1, 0))", forHTTPHeaderField: "Range")
@@ -593,9 +600,15 @@ actor LocalPlaybackProxyServer {
             }
 
         case .remoteMedia(let remoteURL, let headers, let mimeType, let isHLS):
-            if leaf == "seg",
-               let encoded = components.queryItems?.first(where: { $0.name == "u" })?.value,
-               let targetURL = decodeBase64URL(encoded) {
+            if leaf == "blocked" {
+                await sendSimpleResponse(connection, status: "403 Forbidden")
+            } else if leaf == "seg",
+                      let encoded = components.queryItems?.first(where: { $0.name == "u" })?.value {
+                guard let targetURL = decodeBase64URL(encoded),
+                      isAllowedSegmentURL(targetURL, streamOrigin: remoteURL) else {
+                    await sendSimpleResponse(connection, status: "403 Forbidden")
+                    return
+                }
                 let targetIsHLS = isLikelyHLS(targetURL)
                 await serveRemote(
                     connection: connection,
@@ -737,27 +750,28 @@ actor LocalPlaybackProxyServer {
         let headerData = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
         guard await send(connection, data: headerData), !isHead else { return }
 
-        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return }
-        defer { try? handle.close() }
         do {
-            try handle.seek(toOffset: UInt64(range.start))
+            var currentOffset = UInt64(range.start)
             // 若本次请求正好是 init 分片，小体积直接读出并按需修正 hev1 -> hvc1。
             if let initRange = patchHEV1InitRange,
-               UInt64(range.start) == initRange.lowerBound,
+               currentOffset == initRange.lowerBound,
                UInt64(range.end + 1) == initRange.upperBound,
                range.length <= 262_144 {
-                if var data = try handle.read(upToCount: Int(range.length)), !data.isEmpty {
+                var data = try await readFileChunk(at: fileURL, offset: currentOffset, count: Int(range.length))
+                if !data.isEmpty {
                     patchHEV1ToHVC1IfNeeded(&data)
                     _ = await send(connection, data: data)
                 }
                 return
             }
             var remaining = range.length
-            let chunkSize = 65_536
+            let chunkSize = 262_144
             while remaining > 0, !Task.isCancelled {
                 let toRead = Int(min(Int64(chunkSize), remaining))
-                guard let chunk = try handle.read(upToCount: toRead), !chunk.isEmpty else { break }
+                let chunk = try await readFileChunk(at: fileURL, offset: currentOffset, count: toRead)
+                guard !chunk.isEmpty else { break }
                 guard await send(connection, data: chunk) else { break }
+                currentOffset += UInt64(chunk.count)
                 remaining -= Int64(chunk.count)
             }
         } catch {
@@ -911,83 +925,111 @@ actor LocalPlaybackProxyServer {
         ].joined(separator: "\r\n") + "\r\n\r\n"
         guard await send(connection, data: Data(header.utf8)), !isHead else { return }
 
-        let cancelled = Atomic(false)
-        let sendFailed = Atomic(false)
-        let result: Result<Void, Error> = await withTaskCancellationHandler {
-            await Task.detached(priority: .userInitiated) {
-                Result {
-                    try DASHCastRemuxer.stream(
-                        videoURL: videoURL,
-                        audioURL: audioURL,
-                        headers: headers,
-                        startPosition: startPosition,
-                        isCancelled: { cancelled.load(ordering: .acquiring) || sendFailed.load(ordering: .acquiring) },
-                        onChunk: { chunk in
-                            guard !cancelled.load(ordering: .acquiring),
-                                  !sendFailed.load(ordering: .acquiring) else { return false }
-                            let framed = encodeChunked(chunk)
-                            let ok = sendSynchronously(connection, data: framed)
-                            if !ok { sendFailed.store(true, ordering: .releasing) }
-                            return ok
-                        }
-                    )
-                }
-            }.value
-        } onCancel: {
-            cancelled.store(true, ordering: .releasing)
-            connection.cancel()
+        let gate = LocalMediaProxyServer.BoundedChunkGate(maxPendingBytes: 256 * 1024, lowWatermarkBytes: 128 * 1024)
+        let (chunks, continuation) = AsyncStream<Data>.makeStream()
+        let cancelled = StreamCancelFlag()
+        let isCancelled: @Sendable () -> Bool = { cancelled.value.load(ordering: .sequentiallyConsistent) }
+
+        continuation.onTermination = { _ in
+            cancelled.value.store(true, ordering: .sequentiallyConsistent)
+            gate.abort()
         }
-        if case .success = result, !cancelled.load(ordering: .acquiring), !sendFailed.load(ordering: .acquiring) {
-            _ = await send(connection, data: Data("0\r\n\r\n".utf8))
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { continuation.finish() }
+            do {
+                try DASHCastRemuxer.stream(
+                    videoURL: videoURL,
+                    audioURL: audioURL,
+                    headers: headers,
+                    startPosition: startPosition,
+                    isCancelled: isCancelled,
+                    onChunk: { chunk in
+                        guard !isCancelled() else { return false }
+                        let framed = encodeChunked(chunk)
+                        guard gate.reserve(framed.count) else { return false }
+                        continuation.yield(framed)
+                        return !isCancelled()
+                    }
+                )
+            } catch {
+                cancelled.value.store(true, ordering: .sequentiallyConsistent)
+                gate.abort()
+            }
+        }
+
+        await withTaskCancellationHandler {
+            var completedCleanly = true
+            for await framed in chunks {
+                if Task.isCancelled {
+                    completedCleanly = false
+                    break
+                }
+                let ok = await send(connection, data: framed)
+                gate.release(framed.count)
+                if !ok {
+                    completedCleanly = false
+                    break
+                }
+            }
+            let producerFailed = cancelled.value.exchange(true, ordering: .sequentiallyConsistent)
+            gate.abort()
+            if completedCleanly, !producerFailed, !Task.isCancelled {
+                _ = await send(connection, data: Data("0\r\n\r\n".utf8))
+            }
+        } onCancel: {
+            cancelled.value.store(true, ordering: .sequentiallyConsistent)
+            gate.abort()
+            connection.cancel()
         }
     }
 
     // MARK: - HLS 重写与 HEV1 兼容补丁
 
-    /// 重写直播 `.m3u8`：同时改写独立分片/子列表行，以及 `#EXT-X-MAP:URI="..."`、`#EXT-X-KEY:URI="..."` 中的 URI。
-    static func rewriteHLSPlaylist(_ content: String, baseURL: URL, proxyPrefix: String) -> String {
-        let lines = content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        var output: [String] = []
-        output.reserveCapacity(lines.count)
-        for rawLine in lines {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.isEmpty {
-                output.append("")
-            } else if line.hasPrefix("#") {
-                if line.contains("URI=\"") {
-                    output.append(rewriteURIAttribute(in: line, baseURL: baseURL, proxyPrefix: proxyPrefix))
-                } else {
-                    output.append(line)
-                }
-            } else if let resolved = URL(string: line, relativeTo: baseURL)?.absoluteURL {
-                output.append("\(proxyPrefix)/seg?u=\(encodeBase64URL(resolved.absoluteString))")
-            } else {
-                output.append(line)
-            }
+    /// 校验直播分片地址：禁止回环/私网/裸 IP，并仅允许授信 CDN 白名单或当前直播流同源域名。
+    static func isAllowedSegmentURL(_ target: URL, streamOrigin: URL) -> Bool {
+        if HTTPRequestParser.isAllowedUpstreamURL(target) {
+            return true
         }
-        return output.joined(separator: "\n") + "\n"
+        guard let scheme = target.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              target.user == nil, target.password == nil,
+              let host = target.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !host.isEmpty,
+              !HTTPRequestParser.isLoopbackOrPrivateHost(host),
+              !HTTPRequestParser.isIPLiteral(host),
+              let originHost = streamOrigin.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !originHost.isEmpty else {
+            return false
+        }
+        return host == originHost
     }
 
-    private static func rewriteURIAttribute(in line: String, baseURL: URL, proxyPrefix: String) -> String {
-        guard let uriRange = line.range(of: "URI=\"") else { return line }
-        let valueStart = uriRange.upperBound
-        guard let closingQuote = line[valueStart...].firstIndex(of: "\"") else { return line }
-        let rawURI = String(line[valueStart..<closingQuote])
-        guard let resolved = URL(string: rawURI, relativeTo: baseURL)?.absoluteURL else { return line }
-        let proxied = "\(proxyPrefix)/seg?u=\(encodeBase64URL(resolved.absoluteString))"
-        return String(line[..<valueStart]) + proxied + String(line[closingQuote...])
+    /// 重写直播 `.m3u8`：同时改写独立分片/子列表行，以及标签行内的所有 `URI="..."` 属性，并拦截非授信地址。
+    static func rewriteHLSPlaylist(_ content: String, baseURL: URL, proxyPrefix: String) -> String {
+        HLSPlaylistRewriter.rewrite(content, baseURL: baseURL, proxyPrefix: proxyPrefix) { candidate in
+            isAllowedSegmentURL(candidate, streamOrigin: baseURL)
+        } + "\n"
     }
 
     /// 苹果 `AVPlayer` 在 HLS fMP4 中要求 HEVC 采样项标记为 `hvc1`；
-    /// B 站部分 HEVC DASH 轨道在 init 段的 `stsd` 中写的是 `hev1`（但已含 `hvcC`），此处原地替换为 `hvc1`。
+    /// B 站部分 HEVC DASH 轨道在 init 段的 `stsd` 中写的是 `hev1`（但已含 `hvcC`），此处校验采样项盒边界与 `hvcC` 子盒后原地替换为 `hvc1`。
     static func patchHEV1ToHVC1IfNeeded(_ data: inout Data) {
         let needle = Data("hev1".utf8)
         let replacement = Data("hvc1".utf8)
-        guard data.count >= 16 else { return }
-        var searchStart = data.startIndex
-        while let range = data.range(of: needle, options: [], in: searchStart..<data.endIndex) {
-            // 仅在 box size 字段后（有效 4 字节对齐的 box type 位）替换，避免误伤无关字节。
-            if range.lowerBound >= data.startIndex + 4 {
+        let hvccMarker = Data("hvcC".utf8)
+        guard data.count >= 94 else { return }
+        var searchStart = data.startIndex + 4
+        while searchStart < data.endIndex,
+              let range = data.range(of: needle, options: [], in: searchStart..<data.endIndex) {
+            let sizeOffset = range.lowerBound - 4
+            let boxSize: UInt32 = (UInt32(data[sizeOffset]) << 24)
+                | (UInt32(data[sizeOffset + 1]) << 16)
+                | (UInt32(data[sizeOffset + 2]) << 8)
+                | UInt32(data[sizeOffset + 3])
+            if boxSize >= 94,
+               let boxSpan = Int(exactly: UInt64(sizeOffset - data.startIndex) + UInt64(boxSize)),
+               data.startIndex + boxSpan <= data.endIndex,
+               data.range(of: hvccMarker, options: [], in: (sizeOffset + 86)..<(data.startIndex + boxSpan)) != nil {
                 data.replaceSubrange(range, with: replacement)
             }
             searchStart = range.upperBound
@@ -1106,15 +1148,22 @@ actor LocalPlaybackProxyServer {
         }
     }
 
-    private static func sendSynchronously(_ connection: NWConnection, data: Data) -> Bool {
-        let semaphore = DispatchSemaphore(value: 0)
-        let ok = Atomic(false)
-        connection.send(content: data, completion: .contentProcessed { error in
-            ok.store(error == nil, ordering: .releasing)
-            semaphore.signal()
-        })
-        semaphore.wait()
-        return ok.load(ordering: .acquiring)
+    private static func readFileChunk(at fileURL: URL, offset: UInt64, count: Int) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            fileIOQueue.async {
+                do {
+                    let handle = try FileHandle(forReadingFrom: fileURL)
+                    defer { try? handle.close() }
+                    if offset > 0 {
+                        try handle.seek(toOffset: offset)
+                    }
+                    let data = (try handle.read(upToCount: count)) ?? Data()
+                    continuation.resume(returning: data)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 
     private static func encodeChunked(_ data: Data) -> Data {
@@ -1122,14 +1171,6 @@ actor LocalPlaybackProxyServer {
         framed.append(data)
         framed.append(Data("\r\n".utf8))
         return framed
-    }
-
-    private static func encodeBase64URL(_ string: String) -> String {
-        Data(string.utf8)
-            .base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
     }
 
     private static func decodeBase64URL(_ encoded: String) -> URL? {

@@ -44,6 +44,7 @@ final class SearchViewModel {
     @ObservationIgnored private var suggestionRequest = UUID()
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var initialPageLimit: Int?
     var pageNumber: Int { feed.cursor }
     var isLoadingMore: Bool { feed.isLoadingMore }
     var hasMore: Bool { feed.hasMore }
@@ -79,6 +80,7 @@ final class SearchViewModel {
         searchTask = nil
         generation = UUID()
         suggestionRequest = UUID()
+        initialPageLimit = nil
         feed.reset(cursor: 0)
         submittedKeyword = ""
         resultsRevision += 1
@@ -107,15 +109,15 @@ final class SearchViewModel {
         let request = generation
         searchTask = Task { [weak self] in
             guard let self else { return }
-            var initialPageLimit: Int?
             let success = await feed.loadFirstPage(initialCursor: 0, staged: false, skipInitialEmptyPages: true,
-                isCurrent: { [weak self] in self?.generation == request }) { [searchVideos] cursor, _ in
+                isCurrent: { [weak self] in self?.generation == request }) { [weak self, searchVideos] cursor, _ in
                 let next = cursor + 1
                 let page = try await searchVideos(keyword, next)
-                if next == 1 { initialPageLimit = page.numPages }
+                if next == 1, self?.generation == request { self?.initialPageLimit = page.numPages }
+                let limit = self?.initialPageLimit
                 let items = (page.result ?? []).filter { !$0.bvid.isEmpty }
                 let more = (page.numPages.map { next < $0 } ?? !items.isEmpty)
-                    && (initialPageLimit.map { next < $0 } ?? true)
+                    && (limit.map { next < $0 } ?? true)
                 return .init(items: items, nextCursor: next, hasMore: more)
             }
             guard generation == request else { return }
@@ -132,12 +134,14 @@ final class SearchViewModel {
         let request = generation
         let keyword = submittedKeyword
         let oldCount = results.count
+        let limit = initialPageLimit
         await feed.loadMore(isCurrent: { [weak self] in self?.generation == request }) { [searchVideos] cursor, _ in
             let next = cursor + 1
             let page = try await searchVideos(keyword, next)
             let items = (page.result ?? []).filter { !$0.bvid.isEmpty }
-            return .init(items: items, nextCursor: next,
-                         hasMore: page.numPages.map { next < $0 } ?? !items.isEmpty)
+            let more = (page.numPages.map { next < $0 } ?? !items.isEmpty)
+                && (limit.map { next < $0 } ?? true)
+            return .init(items: items, nextCursor: next, hasMore: more)
         }
         if generation == request, results.count != oldCount { resultsRevision += 1 }
     }

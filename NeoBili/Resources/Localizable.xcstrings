@@ -3606,12 +3606,6 @@
             "state" : "translated",
             "value" : "开启后，新推荐后面保留旧卡片；关闭后，下次刷新会替换整个列表。默认开启。"
           }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "開啟後，新推薦後面保留舊卡片；關閉後，下次重新整理會替換整個列表。預設開啟。"
-          }
         }
       }
     },
@@ -9261,6 +9255,126 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Share Downloaded Package"
+          }
+        }
+      }
+    },
+    "播放与投屏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Playback & Casting"
+          }
+        }
+      }
+    },
+    "字体" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fonts"
+          }
+        }
+      }
+    },
+    "参考项目" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "References"
+          }
+        }
+      }
+    },
+    "许可文本" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "License Texts"
+          }
+        }
+      }
+    },
+    "无法读取许可文本" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to read license text"
+          }
+        }
+      }
+    },
+    "Source Han Serif · 思源宋体" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Source Han Serif"
+          }
+        }
+      }
+    },
+    "PiliPlus · 接口与播放行为" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PiliPlus · API & Playback Reference"
+          }
+        }
+      }
+    },
+    "MeloX · 项目说明文档结构" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MeloX · Documentation Structure Reference"
+          }
+        }
+      }
+    },
+    "SIL Open Font License 1.1 · 思源宋体" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SIL Open Font License 1.1 · Source Han Serif"
+          }
+        }
+      }
+    },
+    "暂时没有推荐视频" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No recommended videos right now"
+          }
+        }
+      }
+    },
+    "删除离线缓存？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Offline Cache?"
+          }
+        }
+      }
+    },
+    "原图加载失败，已保存预览图" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Original failed to load; saved preview instead"
           }
         }
       }

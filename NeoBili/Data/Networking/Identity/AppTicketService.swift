@@ -122,6 +122,7 @@ public actor AppTicketService {
         ensureLoaded()
         guard status == "1", currentScope == scope else { return }
         if cache != nil { cache!.expiry = 0; persist() }
+        if failureCount == 0 { nextAttempt = 0 }
         schedule()
     }
 
@@ -173,8 +174,13 @@ public actor AppTicketService {
         guard self.generation == generation, currentScope == context.scope else { return }
         pending = nil
         if let result {
-            cache = Cache(scope: context.scope, ticket: result.ticket, expiry: clock() + result.ttl)
-            failureCount = 0; nextAttempt = 0; persist()
+            let ttl = max(0, result.ttl)
+            let now = clock()
+            cache = Cache(scope: context.scope, ticket: result.ticket, expiry: now + ttl)
+            let shortTTLCooldown = ttl <= 1800 ? max(30, ttl * 0.5) : 0
+            failureCount = 0
+            nextAttempt = shortTTLCooldown > 0 ? now + shortTTLCooldown : 0
+            persist()
         } else {
             failureCount = min(failureCount + 1, 15)
             nextAttempt = clock() + Double(failureCount) + min(max(jitter(), 0), 1)

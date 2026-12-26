@@ -28,6 +28,12 @@ enum LiveDanmakuFrameDecoding {
                         frames.append(contentsOf: dispatch(operation: operation, body: messageBody))
                     }
                 }
+            case 3:
+                if let decompressed = LivePacketCodec.decompressBrotli(body: body) {
+                    for (operation, messageBody) in LivePacketCodec.splitConcatenated(decompressed) {
+                        frames.append(contentsOf: dispatch(operation: operation, body: messageBody))
+                    }
+                }
             default: break
             }
             offset += header.totalLength
