@@ -337,9 +337,9 @@ struct VideoPage: View {
             guard isActiveLayer else { return }
             controlsVisibility.isVisible = false
             if !spacePath.isEmpty, !store.lastVideoChangeWasAutomatic { spacePath = NavigationPath() }
-            // 切到新视频时，如果上一条视频正收起在粉色标题栏或半折叠态，立刻平滑展开，
-            // 避免等待未知画幅期间顶部卡死在折叠状态。
-            if collapseMotion.distance > 0 {
+            // 切到未知画幅的新视频时（holdsReplacementLayout == true），平滑展开上一条视频的折叠态，
+            // 避免等待画幅期间顶部卡在折叠状态；已知画幅时由 VideoCollapseShell 单一事务统一动画展开。
+            if store.holdsReplacementLayout, collapseMotion.distance > 0 {
                 withAnimation(reduceMotion ? nil : VideoPageAnimation.height) {
                     collapseMotion.distance = 0
                 }

@@ -52,126 +52,106 @@ struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: View, Page
     }
 
     var body: some View {
-        InlineVideoHeightTransition(height: target.expandedHeight, distance: targetDistance) { height, offset in
-            let layout = InlineVideoCollapseLayout(expandedHeight: height, standardHeight: standardHeight,
-                                                   allowsCompact: allowsCompact,
-                                                   allowsLoadingCompact: allowsLoadingCompact)
-            let hidden = !isFullScreen && layout.hidesVideo(for: offset)
-            VStack(spacing: 0) {
-                CollapsibleVideoSlot(
-                    distance: offset,
-                    layout: layout,
-                    phase: phase,
-                    isFullScreen: isFullScreen,
-                    size: geometrySize,
-                    content: video
+        let layout = target
+        let offset = targetDistance
+        let hidden = !isFullScreen && layout.hidesVideo(for: offset)
+        VStack(spacing: 0) {
+            CollapsibleVideoSlot(
+                distance: offset,
+                layout: layout,
+                phase: phase,
+                isFullScreen: isFullScreen,
+                size: geometrySize,
+                content: video
+            )
+            .background {
+                VideoZoomRegionAnchor(
+                    isBlocked: !spacePathEmpty || isFullScreen,
+                    leadingReturnWidth: isFullScreen ? 0 : VideoZoomDismissPolicy.defaultLeadingReturnWidth
                 )
-                .background {
-                    VideoZoomRegionAnchor(
-                        isBlocked: !spacePathEmpty || isFullScreen,
-                        leadingReturnWidth: isFullScreen ? 0 : VideoZoomDismissPolicy.defaultLeadingReturnWidth
-                    )
-                        .allowsHitTesting(false)
-                }
+                    .allowsHitTesting(false)
+            }
 
-                if !isFullScreen {
-                    // 悬浮玻璃胶囊固定在播放器下方，列表内容真正从下方滑过并由顶部柔化边缘自然过渡。
-                    detailError
-                    let effectiveBarHeight = showsSectionBar ? sectionBarHeight : 0
-                    let canvasHeight = max(0, geometrySize.height + safeAreaInsets.bottom
-                                           - layout.minimumHeight
-                                           - (hasDetailError ? detailErrorHeight : 0))
-                    ZStack(alignment: .top) {
-                        ZStack {
-                            if awaitsPageEntrance && selectedSection == .description {
-                                // 系统 zoom 期间保持干净留白，动画停稳后再挂载滚动画布并整体淡入。
-                                Color.clear
-                                    .transition(.opacity)
-                            } else {
-                                VideoSectionCanvas(
-                                    owner: owner,
-                                    height: canvasHeight,
-                                    minimumHeight: max(0, canvasHeight - effectiveBarHeight
-                                                       - (layout.expandedHeight - layout.minimumHeight)
-                                                       + layout.maximumDistance(for: phase)),
-                                    // 原生列表持有逻辑折叠距离，顶部预留同时计入悬浮顶栏高度与本帧可见画幅。
-                                    reservation: layout.containerHeight(for: offset) - layout.minimumHeight
-                                        + effectiveBarHeight + collapseMotion.distance,
-                                    selectedSection: selectedSection,
-                                    enabled: canInteractWithVideoCollapse,
-                                    store: store,
-                                    motion: collapseMotion
-                                ) {
-                                    pages.environment(\.commentBottomInset, safeAreaInsets.bottom)
-                                }
+            if !isFullScreen {
+                // 悬浮玻璃胶囊固定在播放器下方，列表内容真正从下方滑过并由顶部柔化边缘自然过渡。
+                detailError
+                let effectiveBarHeight = showsSectionBar ? sectionBarHeight : 0
+                let canvasHeight = max(0, geometrySize.height + safeAreaInsets.bottom
+                                       - target.minimumHeight
+                                       - (hasDetailError ? detailErrorHeight : 0))
+                let stableMinimumHeight = max(0, canvasHeight - effectiveBarHeight
+                                              - (target.expandedHeight - target.minimumHeight)
+                                              + target.maximumDistance(for: phase))
+                // 高度过渡期间固定使用目标预留高度，避免逐帧触发简介/评论列表重排与边距抖动；
+                // 静止与手动滚动时与当前可见高度 + 折叠距离完全等价。
+                let stableReservation = target.expandedHeight - target.minimumHeight + effectiveBarHeight
+                ZStack(alignment: .top) {
+                    ZStack {
+                        if awaitsPageEntrance && selectedSection == .description {
+                            // 系统 zoom 期间保持干净留白，动画停稳后再挂载滚动画布并整体淡入。
+                            Color.clear
                                 .transition(.opacity)
+                        } else {
+                            VideoSectionCanvas(
+                                owner: owner,
+                                height: canvasHeight,
+                                minimumHeight: stableMinimumHeight,
+                                reservation: stableReservation,
+                                selectedSection: selectedSection,
+                                enabled: canInteractWithVideoCollapse,
+                                store: store,
+                                motion: collapseMotion
+                            ) {
+                                pages.environment(\.commentBottomInset, safeAreaInsets.bottom)
                             }
+                            .transition(.opacity)
                         }
-                        .animation(contentFade, value: awaitsPageEntrance)
+                    }
+                    .animation(contentFade, value: awaitsPageEntrance)
 
-                        if showsSectionBar {
-                            NativeVideoSectionBar(content: sectionBar, edge: collapseMotion.topScrollEdge)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                    if showsSectionBar {
+                        NativeVideoSectionBar(content: sectionBar, edge: collapseMotion.topScrollEdge)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(uiColor: .systemBackground))
-                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: contentCornerRadius,
-                                                      topTrailingRadius: contentCornerRadius, style: .continuous))
-                    .background(alignment: .top) {
-                        CollapsedThemeStrip(distance: offset, layout: layout, phase: phase,
-                                            color: themeFillColor, height: contentCornerRadius)
-                    }
-                    // 简介和相关视频、评论区与视频画面盖同一条左缘死区，
-                    // 防止边缘误触点开相关视频。
-                    .leftEdgeTapDeadZone()
-                    .opacity(transitioningFullscreen ? 0 : 1)
-                    .transition(.opacity)
                 }
-            }
-            // 内容真正延伸到下边缘；输入栏用实测安全区抬高，不留整条不透明底栏。
-            .frame(width: geometrySize.width,
-                   height: geometrySize.height + (isFullScreen ? 0 : safeAreaInsets.bottom),
-                   alignment: .top)
-            .overlay(alignment: .top) {
-                if !isFullScreen {
-                    CollapseChromeSlot(distance: offset, layout: layout, phase: phase,
-                                       topInset: safeAreaInsets.top,
-                                       player: player, onBack: store.goBack, onExpand: onExpand)
+                .transaction(value: change) { $0.animation = nil }
+                .transaction(value: owner) { $0.animation = nil }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(uiColor: .systemBackground))
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: contentCornerRadius,
+                                                  topTrailingRadius: contentCornerRadius, style: .continuous))
+                .background(alignment: .top) {
+                    CollapsedThemeStrip(distance: offset, layout: layout, phase: phase,
+                                        color: themeFillColor, height: contentCornerRadius)
                 }
+                // 简介和相关视频、评论区与视频画面盖同一条左缘死区，
+                // 防止边缘误触点开相关视频。
+                .leftEdgeTapDeadZone()
+                .opacity(transitioningFullscreen ? 0 : 1)
+                .transition(.opacity)
             }
-            .onChange(of: hidden, initial: true) { _, isHidden in
-                collapseMotion.updatePresentation(isVideoHidden: isHidden, expandedHeight: height)
+        }
+        // 内容真正延伸到下边缘；输入栏用实测安全区抬高，不留整条不透明底栏。
+        .frame(width: geometrySize.width,
+               height: geometrySize.height + (isFullScreen ? 0 : safeAreaInsets.bottom),
+               alignment: .top)
+        .overlay(alignment: .top) {
+            if !isFullScreen {
+                CollapseChromeSlot(distance: offset, layout: layout, phase: phase,
+                                   topInset: safeAreaInsets.top,
+                                   player: player, onBack: store.goBack, onExpand: onExpand)
             }
-            .onChange(of: height, initial: true) { _, currentHeight in
-                collapseMotion.updatePresentation(isVideoHidden: hidden, expandedHeight: currentHeight)
-            }
-            .transaction(value: change) { $0.animation = nil }
-            .transaction(value: owner) { $0.animation = nil }
+        }
+        .onChange(of: hidden, initial: true) { _, isHidden in
+            collapseMotion.updatePresentation(isVideoHidden: isHidden, expandedHeight: target.expandedHeight)
+        }
+        .onChange(of: target.expandedHeight, initial: true) { _, resolvedHeight in
+            collapseMotion.updatePresentation(isVideoHidden: hidden, expandedHeight: resolvedHeight)
         }
         .transaction(value: change) { transaction in
             if !transaction.disablesAnimations { transaction.animation = layoutAnimation }
         }
-    }
-}
-
-/// 播放器与原生滚动列表共用插值后的高度，使顶部预留也跟随每一帧。
-private struct InlineVideoHeightTransition<Content: View>: View, Animatable {
-    nonisolated var height: CGFloat
-    nonisolated var distance: CGFloat
-    @ViewBuilder var content: (CGFloat, CGFloat) -> Content
-
-    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(height, distance) }
-        set {
-            height = newValue.first
-            distance = newValue.second
-        }
-    }
-
-    var body: some View {
-        content(height, distance)
-            .transaction(value: animatableData) { $0.animation = nil }
+        .transaction(value: owner) { $0.animation = nil }
     }
 }
 
