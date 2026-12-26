@@ -15,6 +15,7 @@ struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: View, Page
     let previousLayout: InlineVideoCollapseLayout
     let standardHeight: CGFloat
     let allowsCompact: Bool
+    let allowsLoadingCompact: Bool
     let phase: InlineVideoPlaybackPhase
     let holdsLayout: Bool
     let resets: Bool
@@ -53,7 +54,8 @@ struct VideoCollapseShell<Video: View, DetailError: View, SectionBar: View, Page
     var body: some View {
         InlineVideoHeightTransition(height: target.expandedHeight, distance: targetDistance) { height, offset in
             let layout = InlineVideoCollapseLayout(expandedHeight: height, standardHeight: standardHeight,
-                                                   allowsCompact: allowsCompact)
+                                                   allowsCompact: allowsCompact,
+                                                   allowsLoadingCompact: allowsLoadingCompact)
             let hidden = !isFullScreen && layout.hidesVideo(for: offset)
             VStack(spacing: 0) {
                 CollapsibleVideoSlot(

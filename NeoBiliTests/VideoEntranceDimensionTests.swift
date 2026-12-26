@@ -216,16 +216,32 @@ final class VideoEntranceDimensionTests: XCTestCase {
         func makeCollapseLayout(aspectRatio: Double) -> InlineVideoCollapseLayout {
             let expanded = InlineVideoLayout.height(for: container, aspectRatio: aspectRatio)
             let allows = InlineVideoLayout.allowsCompact(expandedHeight: expanded, standardHeight: standardHeight)
-            return InlineVideoCollapseLayout(expandedHeight: expanded, standardHeight: standardHeight, allowsCompact: allows)
+            let allowsLoading = VideoFullscreenOrientation.preferred(for: aspectRatio) == .portrait && allows
+            return InlineVideoCollapseLayout(
+                expandedHeight: expanded,
+                standardHeight: standardHeight,
+                allowsCompact: allows,
+                allowsLoadingCompact: allowsLoading
+            )
         }
 
-        // 介于 16:9 与竖屏之间的比例（如 16:10、4:3、1:1）以及竖屏都可缩至标准 16:9 高度。
-        for ratio in [16.0 / 10.0, 4.0 / 3.0, 1.0, 9.0 / 16.0] {
+        // 16:10、4:3、1:1 在加载态固定展开，播放态可缩至标准 16:9 高度，暂停态可继续收进控制条。
+        for ratio in [16.0 / 10.0, 4.0 / 3.0, 1.0] {
             let layout = makeCollapseLayout(aspectRatio: ratio)
             XCTAssertGreaterThan(layout.compactTravel, 0, "比例 \(ratio) 应支持在播放态缩至标准 16:9 高度")
             XCTAssertEqual(layout.compactHeight, standardHeight, accuracy: 0.5)
+            XCTAssertEqual(layout.maximumDistance(for: .loading), 0, accuracy: 0.001)
             XCTAssertEqual(layout.maximumDistance(for: .playing), layout.compactTravel, accuracy: 0.5)
+            XCTAssertEqual(layout.maximumDistance(for: .paused), layout.expandedHeight - layout.minimumHeight, accuracy: 0.5)
         }
+
+        // 比 1:1 更窄的竖屏在加载态和播放态都可缩至标准 16:9 高度，暂停态可继续收进控制条。
+        let portraitLayout = makeCollapseLayout(aspectRatio: 9.0 / 16.0)
+        XCTAssertGreaterThan(portraitLayout.compactTravel, 0)
+        XCTAssertEqual(portraitLayout.compactHeight, standardHeight, accuracy: 0.5)
+        XCTAssertEqual(portraitLayout.maximumDistance(for: .loading), portraitLayout.compactTravel, accuracy: 0.5)
+        XCTAssertEqual(portraitLayout.maximumDistance(for: .playing), portraitLayout.compactTravel, accuracy: 0.5)
+        XCTAssertEqual(portraitLayout.maximumDistance(for: .paused), portraitLayout.expandedHeight - portraitLayout.minimumHeight, accuracy: 0.5)
 
         // 4:3 和 1:1 全屏仍保持横屏，不受详情页可缩小逻辑影响。
         XCTAssertEqual(VideoFullscreenOrientation.preferred(for: 4.0 / 3.0), .landscape)
@@ -237,5 +253,35 @@ final class VideoEntranceDimensionTests: XCTestCase {
             let layout = makeCollapseLayout(aspectRatio: ratio)
             XCTAssertEqual(layout.compactTravel, 0, accuracy: 0.001, "比例 \(ratio) 不应在播放态缩小")
         }
+    }
+
+    func testFirstFrameBeforePlayingSignalStaysLoadingInsteadOfPaused() {
+        XCTAssertEqual(
+            InlineVideoPlaybackPhase(
+                isPlaying: false,
+                hasRenderedFirstFrame: true,
+                isLoading: false,
+                isAwaitingPlaybackStart: true
+            ),
+            .loading
+        )
+        XCTAssertEqual(
+            InlineVideoPlaybackPhase(
+                isPlaying: true,
+                hasRenderedFirstFrame: true,
+                isLoading: false,
+                isAwaitingPlaybackStart: false
+            ),
+            .playing
+        )
+        XCTAssertEqual(
+            InlineVideoPlaybackPhase(
+                isPlaying: false,
+                hasRenderedFirstFrame: true,
+                isLoading: false,
+                isAwaitingPlaybackStart: false
+            ),
+            .paused
+        )
     }
 }

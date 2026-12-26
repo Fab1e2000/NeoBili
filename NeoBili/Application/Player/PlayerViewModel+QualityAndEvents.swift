@@ -239,10 +239,12 @@ extension PlayerViewModel {
             if suppressesLocalPlaybackForCasting {
                 session.pause()
                 isPlaying = false
+                isAwaitingPlaybackStart = false
                 qualityPlaybackIntent = nil
             } else if let playing = qualityPlaybackIntent {
                 if playing { session.play() } else { session.pause() }
                 isPlaying = playing
+                isAwaitingPlaybackStart = playing
                 qualityPlaybackIntent = nil
             }
             syncDanmakuPauseState()
@@ -272,6 +274,7 @@ extension PlayerViewModel {
                 return
             }
             isPlaying = playing
+            if playing { isAwaitingPlaybackStart = false }
             syncDanmakuPauseState()
             reporting.startPlayerBehaviorIfReady(context: reportingContext)
             if !playing {
@@ -348,6 +351,7 @@ extension PlayerViewModel {
         case .ended:
             guard hasRenderedFirstFrame, !isLoading, !isSwitchingQuality else { return }
             isPlaying = false
+            isAwaitingPlaybackStart = false
             endTemporaryDoubleSpeed()
             isLoading = false
             danmaku?.setPaused(true)

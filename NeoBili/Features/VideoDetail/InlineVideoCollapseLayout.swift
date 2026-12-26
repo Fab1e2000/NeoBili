@@ -1,16 +1,23 @@
 import Foundation
 import CoreGraphics
 
-/// 内联播放器随消费的滚动距离连续缩小；播放/加载停在标准画幅，
-/// 只有已显示首帧的暂停视频才能继续缩至控制条并逐渐染色。
+/// 内联播放器随消费的滚动距离连续缩小；比 1:1 更窄的竖屏在加载与播放阶段均可缩至标准 16:9 画幅，
+/// 其余高于 16:9 的视频在加载与等待起播期间固定展开、开始播放后可缩至标准画幅，
+/// 暂停后才允许继续收至控制条并逐渐染色。
 struct InlineVideoCollapseLayout: Equatable {
     let expandedHeight: CGFloat
     let compactHeight: CGFloat
     let minimumHeight: CGFloat
+    let allowsLoadingCompact: Bool
 
     var compactTravel: CGFloat { expandedHeight - compactHeight }
 
-    init(expandedHeight: CGFloat, standardHeight: CGFloat, allowsCompact: Bool) {
+    init(
+        expandedHeight: CGFloat,
+        standardHeight: CGFloat,
+        allowsCompact: Bool,
+        allowsLoadingCompact: Bool = false
+    ) {
         let expanded = expandedHeight.isFinite && expandedHeight > 0 ? expandedHeight : 0
         let minimum = min(56, expanded)
         let standard = standardHeight.isFinite && standardHeight > 0
@@ -20,11 +27,13 @@ struct InlineVideoCollapseLayout: Equatable {
         self.expandedHeight = expanded
         self.minimumHeight = minimum
         self.compactHeight = allowsCompact ? min(expanded, standard) : expanded
+        self.allowsLoadingCompact = allowsCompact && allowsLoadingCompact
     }
 
     func maximumDistance(for phase: InlineVideoPlaybackPhase) -> CGFloat {
         switch phase {
-        case .loading, .playing: compactTravel
+        case .loading: allowsLoadingCompact ? compactTravel : 0
+        case .playing: compactTravel
         case .paused: expandedHeight - minimumHeight
         }
     }

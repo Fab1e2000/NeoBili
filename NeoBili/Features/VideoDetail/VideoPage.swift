@@ -129,7 +129,8 @@ struct VideoPage: View {
         return store.dismissalPlaybackPhase ?? InlineVideoPlaybackPhase(
             isPlaying: store.player?.isPlaying == true,
             hasRenderedFirstFrame: store.player?.hasRenderedFirstFrame == true,
-            isLoading: store.player?.isLoading ?? true
+            isLoading: store.player?.isLoading ?? true,
+            isAwaitingPlaybackStart: store.player?.isAwaitingPlaybackStart == true
         )
     }
 
@@ -254,8 +255,10 @@ struct VideoPage: View {
             )
             let standardHeight = Self.inlineVideoHeight(for: layoutSize)
             let allowsCompact = InlineVideoLayout.allowsCompact(expandedHeight: fullHeight, standardHeight: standardHeight)
+            let allowsLoadingCompact = isPortraitVideo && allowsCompact
             let target = InlineVideoCollapseLayout(expandedHeight: fullHeight, standardHeight: standardHeight,
-                                                   allowsCompact: allowsCompact)
+                                                   allowsCompact: allowsCompact,
+                                                   allowsLoadingCompact: allowsLoadingCompact)
             let owner = pageDescriptionScroll.id
             let holdsLayout = pageHoldsReplacementLayout
             // 内容身份随换片立即变化。布局身份等画幅就绪才接手，届时与展开一起插值。
@@ -268,6 +271,7 @@ struct VideoPage: View {
                 previousLayout: collapseLayout,
                 standardHeight: standardHeight,
                 allowsCompact: allowsCompact,
+                allowsLoadingCompact: allowsLoadingCompact,
                 phase: collapsePhase,
                 holdsLayout: holdsLayout,
                 resets: nextOwner != layoutOwner,
@@ -554,7 +558,9 @@ struct VideoPage: View {
     }
 
     private var compactVideoAction: (() -> Void)? {
-        guard canInteractWithVideoCollapse, collapseLayout.compactTravel > 0 else { return nil }
+        guard canInteractWithVideoCollapse,
+              collapsePhase != .loading || collapseLayout.allowsLoadingCompact,
+              collapseLayout.compactTravel > 0 else { return nil }
         return { toggleCompactVideo() }
     }
 

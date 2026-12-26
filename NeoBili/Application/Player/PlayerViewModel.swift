@@ -27,6 +27,8 @@ final class PlayerViewModel {
     var isLoading = true
     var errorMessage: String?
     var isPlaying = false
+    /// 起播请求已发出但首个 `.playing(true)` 尚未回传前，首帧就绪不应被误判为“用户已暂停”。
+    var isAwaitingPlaybackStart = true
     private(set) var playbackRate: Double = 1
     @ObservationIgnored var onPlaybackEnded: (@MainActor () -> Void)?
 
@@ -516,6 +518,7 @@ final class PlayerViewModel {
         danmaku?.setPaused(true)
         guard !isStopped else { return }
         if qualityPlaybackIntent != nil || !hasRenderedFirstFrame { qualityPlaybackIntent = false }
+        isAwaitingPlaybackStart = false
         session.pause()
         reporting.setPaused(true)
         isPlaying = false
@@ -545,6 +548,7 @@ final class PlayerViewModel {
             savePlaybackProgress()
             isLoading = true
             hasRenderedFirstFrame = false
+            isAwaitingPlaybackStart = true
             bufferedTime = 0
             recoveryTask?.cancel()
             let replaySession = session

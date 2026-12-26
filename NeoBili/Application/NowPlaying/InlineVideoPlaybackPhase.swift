@@ -4,8 +4,13 @@ enum InlineVideoPlaybackPhase: Equatable {
     case playing
     case paused
 
-    init(isPlaying: Bool, hasRenderedFirstFrame: Bool, isLoading: Bool) {
-        if !hasRenderedFirstFrame || isLoading {
+    init(
+        isPlaying: Bool,
+        hasRenderedFirstFrame: Bool,
+        isLoading: Bool,
+        isAwaitingPlaybackStart: Bool = false
+    ) {
+        if !hasRenderedFirstFrame || isLoading || (isAwaitingPlaybackStart && !isPlaying) {
             self = .loading
         } else {
             self = isPlaying ? .playing : .paused

@@ -627,7 +627,8 @@ final class NowPlayingStore {
         let phase = InlineVideoPlaybackPhase(
             isPlaying: isPlaying,
             hasRenderedFirstFrame: hasRenderedFirstFrame,
-            isLoading: isLoading
+            isLoading: isLoading,
+            isAwaitingPlaybackStart: player?.isAwaitingPlaybackStart == true
         )
         presentationPhase = .expanded(isInteracting: true, interactionPlayback: phase)
     }
@@ -661,7 +662,8 @@ final class NowPlayingStore {
         let snapshot = dismissalPlaybackPhase ?? InlineVideoPlaybackPhase(
             isPlaying: isPlaying,
             hasRenderedFirstFrame: hasRenderedFirstFrame,
-            isLoading: isLoading
+            isLoading: isLoading,
+            isAwaitingPlaybackStart: player?.isAwaitingPlaybackStart == true
         )
         let wasInteracting = isVideoPageInteractionInProgress
         let keepsSession = PiPPolicy.inAppMiniPlayerMode(
